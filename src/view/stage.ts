@@ -1,0 +1,106 @@
+import { Application, Assets, Container, Graphics, Rectangle, Sprite, Texture } from "pixi.js";
+import { active, advance } from "./tween";
+
+export interface AtlasJson { image: string; fallback: string; cell: number; cols: number; rows: number; frames: Record<string, [number, number]> }
+export const ASSET = (p: string) => new URL(`assets/${p}`, document.baseURI).href;
+
+/** Атлас нужен дважды: текстурами для Pixi и фоном для иконок в DOM. */
+export class Atlas {
+  private cache = new Map<string, Texture>();
+  private constructor(readonly json: AtlasJson, private base: Texture, readonly url: string) {}
+  static async load(name: string): Promise<Atlas> {
+    const json = (await (await fetch(ASSET(`atlas/${name}.json`))).json()) as AtlasJson;
+    let url = ASSET(`atlas/${json.image}`), base: Texture;
+    try { base = await loadTexture(url); } catch { url = ASSET(`atlas/${json.fallback}`); base = await loadTexture(url); }
+    return new Atlas(json, base, url);
+  }
+  has(frame: string) { return frame in this.json.frames; }
+  tex(frame: string): Texture {
+    let t = this.cache.get(frame);
+    if (!t) {
+      const f = this.json.frames[frame], c = this.json.cell;
+      t = f ? new Texture({ source: this.base.source, frame: new Rectangle(f[0] * c, f[1] * c, c, c) }) : Texture.WHITE;
+      this.cache.set(frame, t);
+    }
+    return t;
+  }
+  /** CSS для DOM-иконки: размер задаёт сам элемент. */
+  css(frame: string): string {
+    const f = this.json.frames[frame], { cols, rows } = this.json;
+    if (!f) return "";
+    const px = cols > 1 ? (f[0] / (cols - 1)) * 100 : 0, py = rows > 1 ? (f[1] / (rows - 1)) * 100 : 0;
+    return `background-image:url("${this.url}");background-size:${cols * 100}% ${rows * 100}%;background-position:${px}% ${py}%`;
+  }
+}
+export async function loadTexture(url: string): Promise<Texture> {
+  const t = await Assets.load<Texture>({ src: url, data: { autoGenerateMipmaps: true } });
+  t.source.scaleMode = "linear";
+  return t;
+}
+
+/** Один прозрачный холст поверх DOM-панелей: поле, усадьба, частицы и перелёты. */
+export class Stage {
+  app = new Application();
+  board = new Container();
+  manor = new Container();
+  fx = new Container();
+  items!: Atlas;
+  ui!: Atlas;
+  soft!: Texture;
+  dot!: Texture;
+  spark!: Texture;
+  petal!: Texture;
+  ring!: Texture;
+  shadow!: Texture;
+  reduced = false;
+  private dirty = 3;
+  private last = performance.now();
+  private hooks: ((dt: number) => boolean)[] = [];
+  frameTimes: number[] = [];
+
+  async init(host: HTMLElement) {
+    await this.app.init({
+      backgroundAlpha: 0, antialias: true, autoStart: false, preference: "webgl", powerPreference: "high-performance",
+      resolution: Math.min(2, window.devicePixelRatio || 1), autoDensity: true, width: 360, height: 640,
+    });
+    this.app.ticker.stop();
+    this.app.canvas.className = "stage";
+    host.appendChild(this.app.canvas);
+    this.app.stage.addChild(this.manor, this.board, this.fx);
+    this.app.stage.eventMode = "none";
+    [this.items, this.ui] = await Promise.all([Atlas.load("items"), Atlas.load("ui")]);
+    this.soft = radial(128, [[0, 1], [0.55, 1], [1, 0]]);
+    this.dot = radial(64, [[0, 1], [0.35, 0.7], [1, 0]]);
+    this.shadow = radial(64, [[0, 0.34], [0.5, 0.22], [1, 0]], "107,74,51");
+    this.spark = this.shape(new Graphics().moveTo(16, 0).quadraticCurveTo(17.5, 14.5, 32, 16).quadraticCurveTo(17.5, 17.5, 16, 32).quadraticCurveTo(14.5, 17.5, 0, 16).quadraticCurveTo(14.5, 14.5, 16, 0).fill(0xffffff));
+    this.petal = this.shape(new Graphics().moveTo(0, 12).bezierCurveTo(6, -4, 24, -4, 30, 12).bezierCurveTo(22, 22, 8, 22, 0, 12).fill(0xffffff));
+    this.ring = this.shape(new Graphics().circle(64, 64, 56).stroke({ width: 9, color: 0xffffff }));
+    const loop = (t: number) => {
+      const dt = t - this.last; this.last = t;
+      let moving = advance(dt);
+      for (const h of this.hooks) moving = h(Math.min(dt, 50)) || moving;
+      if (moving || this.dirty > 0) {
+        if (!moving) this.dirty--;
+        this.app.render();
+        if (this.frameTimes.push(dt) > 600) this.frameTimes.shift();
+      }
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  }
+  private shape(g: Graphics): Texture { const t = this.app.renderer.generateTexture({ target: g, resolution: 2, antialias: true }); g.destroy(); return t; }
+  /** Перерисовать: без движения холст не рендерится и не греет телефон. */
+  touch() { this.dirty = 2; }
+  get idle() { return !active(); }
+  onFrame(h: (dt: number) => boolean) { this.hooks.push(h); }
+  resize(w: number, h: number) { this.app.renderer.resize(w, h, Math.min(2, window.devicePixelRatio || 1)); this.touch(); }
+  sprite(t: Texture, size: number): Sprite { const s = new Sprite(t); s.anchor.set(0.5); s.width = s.height = size; return s; }
+}
+
+function radial(size: number, stops: [number, number][], rgb = "255,255,255"): Texture {
+  const c = document.createElement("canvas"); c.width = c.height = size;
+  const x = c.getContext("2d")!, g = x.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  for (const [o, a] of stops) g.addColorStop(o, `rgba(${rgb},${a})`);
+  x.fillStyle = g; x.fillRect(0, 0, size, size);
+  return Texture.from(c);
+}

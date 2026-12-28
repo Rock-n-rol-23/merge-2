@@ -1,0 +1,199 @@
+import { balance as B, isChainItem, type Reward } from "../core/config";
+import type { Game } from "../core/game";
+import type { Lang, Product } from "../core/types";
+import { fmtTime, getLang, pieceName, t } from "../i18n";
+import { el, icon, item } from "./dom";
+
+export interface WinHooks {
+  ad(placement: string): Promise<boolean>;
+  adsAvailable(): boolean;
+  canBuy(): boolean;
+  buy(id: string): void;
+  catalog(): Product[];
+  settings(): void;
+  setLang(l: Lang): void;
+  toast(key: string): void;
+  sound(): void;
+  closed(kind: string): void;
+}
+type Kind = "energy" | "shop" | "storage" | "menu" | "book" | "tasks" | "calendar" | "level";
+
+/** Все окна: одно за раз, закрываются крестиком, фоном и Esc. */
+export class Windows {
+  root = el("div", { class: "modal", hidden: true });
+  kind: Kind | null = null;
+  private body = el("div", { class: "win", role: "dialog", "aria-modal": "true", tabindex: "-1" });
+  private render: () => void = () => {};
+  private timer = 0;
+  private from: Element | null = null;
+  constructor(private g: Game, private h: WinHooks) {
+    this.root.append(el("div", { class: "scrim", onclick: () => this.close() }), this.body);
+    addEventListener("keydown", (e) => { if (e.key === "Escape" && this.kind) this.close(); });
+  }
+  get isOpen() { return !!this.kind; }
+
+  open(kind: Kind, data?: { level: number; gems: number }) {
+    const views: Record<Kind, () => (Node | null)[]> = {
+      energy: () => this.energy(), shop: () => this.shop(), storage: () => this.storage(), menu: () => this.menu(),
+      book: () => this.book(), tasks: () => this.tasks(), calendar: () => this.calendar(), level: () => this.level(data!),
+    };
+    const titles: Record<Kind, () => string> = {
+      energy: () => t(this.g.s.wallet.energy < 1 ? "energy.title" : "energy.titleOk"), shop: () => t("shop.title"), storage: () => t("storage.title"),
+      menu: () => t("menu.title"), book: () => t("book.title"), tasks: () => t("tasks.title"), calendar: () => t("calendar.title"), level: () => t("level.title", { n: data?.level ?? 0 }),
+    };
+    if (!this.kind) this.from = document.activeElement;
+    this.kind = kind;
+    this.render = () => {
+      const scroll = this.body.querySelector(".scroll")?.scrollTop ?? 0;
+      const sc = el("div", { class: "scroll" }, ...views[kind]().filter((x): x is Node => !!x));
+      this.body.className = `win w-${kind}`;
+      this.body.setAttribute("aria-label", titles[kind]());
+      this.body.replaceChildren(el("h2", {}, titles[kind]()), el("button", { class: "x", "aria-label": t("win.close"), onclick: () => this.close() }, icon("close")), sc);
+      sc.scrollTop = scroll;
+    };
+    this.render();
+    this.root.hidden = false;
+    this.root.classList.remove("out");
+    this.body.focus({ preventScroll: true });
+    clearInterval(this.timer);
+    if (kind === "energy" || kind === "shop") this.timer = window.setInterval(() => this.refresh(), 1000);
+  }
+  /** Перерисовать, но не выбивать кнопку из-под пальца: пока её держат, ждём. */
+  refresh() { if (this.kind && !this.body.querySelector("button:active")) this.render(); }
+  close() {
+    const k = this.kind; if (!k) return;
+    this.kind = null; clearInterval(this.timer);
+    this.root.classList.add("out");
+    setTimeout(() => { if (!this.kind) { this.root.hidden = true; this.root.classList.remove("out"); } }, 160);
+    if (this.from instanceof HTMLElement) this.from.focus({ preventScroll: true });
+    this.h.sound();
+    this.h.closed(k);
+  }
+  private btn(label: (Node | string)[], act: () => void, cls = "", disabled = false) {
+    return el("button", { class: `btn ${cls}`, disabled, onclick: () => { this.h.sound(); act(); this.refresh(); } }, ...label);
+  }
+  private adBtn(placement: string, label: string, act: () => void, disabled = false) {
+    return this.btn([icon("video"), label], () => { void this.h.ad(placement).then((ok) => { if (ok) act(); this.refresh(); }); }, "ad", disabled);
+  }
+  private rewards(r: Reward) {
+    const out: Node[] = [];
+    for (const [k, ic] of [["energy", "energy"], ["coins", "coin"], ["gems", "gem"], ["stars", "star"]] as const) if (r[k]) out.push(el("span", { class: "rw" }, icon(ic), String(r[k])));
+    if (r.chest) out.push(el("span", { class: "rw" }, item(`chest:${r.chest}`)));
+    return el("span", { class: "rws" }, ...out);
+  }
+
+  // ───────── окна ─────────
+
+  private energy() {
+    const g = this.g, w = g.s.wallet, full = w.energy >= B.energy.cap, left = g.rewardedEnergyLeft(), price = g.energyGemPrice();
+    return [
+      el("div", { class: "hero" }, icon("energy", "big"), el("b", { class: "huge" }, `${w.energy}`), el("p", {}, full ? t("energy.isFull") : t("energy.next", { t: fmtTime(g.energyNextIn()) })), !full && el("p", { class: "dim" }, t("energy.full", { t: fmtTime(g.energyFullIn()) }))),
+      this.h.adsAvailable() ? el("div", { class: "row" }, this.adBtn("energy", t("energy.ad", { n: B.energy.rewardedAmount }), () => g.rewardedEnergy(), !left), el("small", {}, t("energy.adLeft", { n: left }))) : null,
+      this.btn([t("energy.buy", { n: B.energy.gemAmount }), icon("gem"), String(price)], () => { if (!g.buyEnergy()) this.h.toast("toast.noGems"); }, "gem", w.energy >= B.energy.hardCap),
+      this.h.canBuy() ? el("div", { class: "packs" }, ...["energy1", "energy2"].map((id) => this.pack(id))) : null,
+    ];
+  }
+  private price(id: string) { return this.h.catalog().find((p) => p.id === id)?.price ?? B.shop.products[id]!.fallback[getLang()]; }
+  private pack(id: string) {
+    const p = B.shop.products[id]!;
+    return el("button", { class: "pack", onclick: () => this.h.buy(id) }, icon(p.gives.energy ? "energy" : "gem", "mid"), el("b", {}, String(p.gives.energy ?? p.gives.gems)), el("span", { class: "price" }, this.price(id)));
+  }
+  private shop() {
+    const g = this.g, d = g.s.daily, left = g.starterLeft(), out: (Node | null)[] = [];
+    out.push(el("div", { class: "box" }, item("giftbox", "mid"), el("div", { class: "grow" }, el("b", {}, t("shop.box")), this.rewards(B.dailyBox)),
+      !d.boxClaimed ? this.btn([t("shop.boxFree")], () => g.claimBox(), "cta")
+        : !d.boxDoubled && this.h.adsAvailable() ? this.adBtn("daily_box", t("shop.boxDouble"), () => g.doubleBox())
+        : el("small", {}, t("shop.boxTomorrow"))));
+    if (left && this.h.canBuy()) out.push(el("div", { class: "box starter" }, item("chest:gold", "mid"), el("div", { class: "grow" }, el("b", {}, t("shop.starter")), this.rewards(B.shop.products.starter!.gives), el("small", {}, t("shop.starterLeft", { t: fmtTime(left) }))), this.btn([this.price("starter")], () => this.h.buy("starter"), "cta")));
+    const first = d.shopRefreshes === 0 && this.h.adsAvailable();
+    out.push(el("div", { class: "sec" }, el("h3", {}, t("shop.offers")), first
+      ? this.adBtn("shop_refresh", t("shop.refresh"), () => g.refreshOffers("ad"))
+      : this.btn([t("shop.refresh"), icon("coin"), String(B.shop.refreshCoins)], () => { if (!g.refreshOffers("coins")) this.h.toast("toast.noCoins"); })));
+    out.push(el("div", { class: "offers" }, ...d.offers.map((o, k) => el("button", { class: "offer", disabled: o.sold, onclick: () => { this.h.sound(); if (!g.buyOffer(k)) this.h.toast(o.cur === "gems" ? "toast.noGems" : "toast.noCoins"); this.refresh(); } },
+      item(o.item, "mid"), el("small", {}, pieceName(o.item)), el("span", { class: "price" }, o.sold ? t("shop.sold") : icon(o.cur === "gems" ? "gem" : "coin"), o.sold ? "" : String(o.price))))));
+    if (this.h.canBuy()) {
+      out.push(el("h3", {}, t("shop.packs")), el("div", { class: "packs" }, ...["gems1", "gems2", "gems3", "gems4", "gems5", "energy1"].map((id) => this.pack(id))));
+      if (!g.s.purchases.noAds) out.push(el("div", { class: "box" }, icon("video", "mid"), el("div", { class: "grow" }, el("b", {}, t("shop.noads")), el("small", {}, t("shop.noadsHint"))), this.btn([this.price("noads")], () => this.h.buy("noads"))));
+    }
+    return out;
+  }
+  private storage() {
+    const g = this.g, st = g.s.storage, price = g.slotPrice(), cells: Node[] = [];
+    for (let i = 0; i < st.slots; i++) { const p = st.items[i]; cells.push(p ? el("button", { class: "slot", "aria-label": pieceName(p.id), onclick: () => { g.takeOut(i); this.refresh(); } }, item(p.id)) : el("span", { class: "slot free" })); }
+    return [
+      el("p", { class: "dim" }, t(st.items.length ? "storage.hint" : "storage.empty")), el("div", { class: "slots" }, ...cells),
+      price ? this.btn([t("storage.buy"), icon(price.cur === "coins" ? "coin" : "gem"), String(price.n)], () => { if (!g.buySlot()) this.h.toast(price.cur === "coins" ? "toast.noCoins" : "toast.noGems"); }) : el("p", { class: "dim" }, t("storage.max")),
+    ];
+  }
+  private menu() {
+    const s = this.g.s.settings, c = this.g.s.collection;
+    const sw = (ic: string, key: string, on: boolean, act: () => void) => el("button", { class: "toggle", role: "switch", "aria-checked": String(on), onclick: () => { act(); this.h.settings(); this.h.sound(); this.refresh(); } }, icon(ic), el("span", { class: "grow" }, t(key)), el("span", { class: on ? "sw on" : "sw" }));
+    const link = (kind: Kind, ic: string, dot: boolean) => el("button", { class: "tile", onclick: () => { this.h.sound(); this.open(kind); } }, icon(ic, "mid"), el("span", {}, t(`menu.${kind}`)), dot && el("i", { class: "dot" }));
+    const L = getLang();
+    return [
+      el("div", { class: "tiles" }, link("book", "book", c.found.length > c.claimed.length), link("tasks", "tasks", false), link("calendar", "calendar", this.g.calendarReady())),
+      sw("music", "menu.music", s.music, () => { s.music = !s.music; }), sw("sound", "menu.sfx", s.sfx, () => { s.sfx = !s.sfx; }),
+      sw("clock", "menu.motion", !!s.reducedMotion, () => { s.reducedMotion = !s.reducedMotion; }),
+      el("div", { class: "toggle" }, el("span", { class: "grow" }, t("menu.lang")), ...(["ru", "en"] as const).map((l) => el("button", { class: L === l ? "lang on" : "lang", "aria-pressed": String(L === l), onclick: () => { this.h.setLang(l); this.refresh(); } }, l === "ru" ? "Русский" : "English"))),
+      this.btn([t("menu.resume")], () => this.close(), "cta wide"),
+    ];
+  }
+  private book() {
+    const g = this.g, c = g.s.collection, total = Object.values(B.chains).reduce((a, x) => a + x.levels, 0);
+    const fresh = c.found.filter((id) => !c.claimed.includes(id));
+    return [
+      el("div", { class: "sec" }, el("p", { class: "dim" }, t("book.count", { a: c.found.length, b: total })), fresh.length ? this.btn([t("book.claimAll", { n: fresh.length }), icon("gem")], () => fresh.forEach((id) => g.claimCollection(id)), "cta") : null),
+      ...Object.entries(B.chains).map(([ch, cfg]) => el("section", { class: "chain" }, el("h3", {}, t(`chain.${ch}`)), el("div", { class: "slots" }, ...Array.from({ length: cfg.levels }, (_, k) => {
+        const id = `${ch}.${k + 1}`, has = c.found.includes(id), isNew = has && !c.claimed.includes(id);
+        return el("button", { class: `slot ${has ? "" : "unknown"} ${isNew ? "new" : ""}`, "aria-label": has ? pieceName(id) : t("book.unknown"), title: has ? pieceName(id) : t("book.unknown"), disabled: !isNew, onclick: () => { g.claimCollection(id); this.refresh(); } }, item(id), isNew && icon("gem", "tick"));
+      })))),
+    ];
+  }
+  private tasks() {
+    const d = this.g.s.daily, done = d.tasks.filter((x) => x.done).length;
+    return [
+      el("div", { class: "miles" }, ...B.dailyTasks.milestones.map((m, i) => el("div", { class: i < d.milestones ? "mile got" : "mile" }, el("small", {}, t("tasks.milestone", { n: m.at })), this.rewards(m.reward), i < d.milestones && icon("check", "tick")))),
+      el("div", { class: "bar big" }, el("i", { style: `transform:scaleX(${done / Math.max(1, d.tasks.length)})` })),
+      ...d.tasks.map((x) => el("div", { class: x.done ? "box got" : "box" }, el("div", { class: "grow" }, el("b", {}, t(`tasks.${x.id}`)), el("small", {}, `${x.progress} / ${x.goal}`)), x.done ? icon("check") : this.rewards(B.dailyTasks.reward))),
+    ];
+  }
+  private calendar() {
+    const c = this.g.s.calendar, ready = this.g.calendarReady();
+    return [
+      el("div", { class: "days" }, ...B.calendar.map((r, i) => el("div", { class: `day ${i < c.claimed ? "got" : i === c.claimed && ready ? "today" : ""}` }, el("small", {}, t("calendar.day", { n: i + 1 })), this.rewards(r), i < c.claimed && icon("check", "tick")))),
+      ready ? this.btn([t("calendar.claim")], () => { this.g.claimCalendar(); }, "cta wide") : el("p", { class: "dim" }, t(c.claimed >= B.calendar.length ? "calendar.done" : "calendar.tomorrow")),
+    ];
+  }
+  private level(d: { level: number; gems: number }) {
+    return [el("div", { class: "hero" }, icon("star", "big pop"), el("b", { class: "huge" }, String(d.level)), el("p", {}, t("level.full")), el("span", { class: "rws" }, el("span", { class: "rw" }, icon("energy"), `+${B.levels.energy}`), el("span", { class: "rw" }, icon("gem"), `+${d.gems}`))), this.btn([t("level.claim")], () => this.close(), "cta wide")];
+  }
+}
+
+/** Карточка выбранного предмета в нижней панели. */
+export function itemCard(g: Game, i: number, act: { do(name: string): void; ads: boolean }): (Node | null)[] {
+  const c = g.cell(i), p = c?.p, undo = g.undoLeft > 0;
+  const b = (name: string, label: string, ic?: string, n?: number, cls = "") => el("button", { class: `mini ${cls}`, onclick: () => act.do(name) }, el("span", {}, label), ic ? el("span", { class: "cost" }, icon(ic), n ? String(n) : null) : null);
+  if (!p || c.s === 3 || c.s === 2) return undo ? [el("span", { class: "hint grow" }, ""), b("undo", t("card.undo"), "back", undefined, "undo")] : [el("span", { class: "hint grow" }, t(c?.s === 3 ? "toast.locked" : "card.empty"))];
+  const name = pieceName(p.id), now = g.now;
+  let sub = "";
+  const btns: (Node | null)[] = [];
+  if (c.s === 1) sub = t("toast.webbed");
+  else if (p.bubbleUntil) {
+    sub = t("card.bubble", { t: fmtTime(p.bubbleUntil - now) });
+    btns.push(act.ads ? b("bubbleAd", t("card.ad"), "video") : null, b("bubble", t("card.buyout"), "gem", g.bubblePrice(i), "gem"));
+  } else if (p.id.startsWith("gen:")) {
+    sub = p.readyAt ? t("card.recharge", { t: fmtTime(p.readyAt - now) }) : t("card.charges", { n: p.charges ?? 0 });
+    if (p.readyAt) btns.push(act.ads && !p.adUsed ? b("speedAd", t("card.speed"), "video") : null, b("speed", t("card.speed"), "gem", g.speedupPrice(i), "gem"));
+  } else if (p.id.startsWith("chest:")) {
+    const wait = (p.opensAt ?? 0) > now;
+    sub = wait ? t("card.recharge", { t: fmtTime(p.opensAt! - now) }) : "";
+    btns.push(wait ? b("skip", t("card.skip"), "gem", g.chestSkipPrice(i), "gem") : b("open", t("card.open"), undefined, undefined, "cta"));
+  } else if (isChainItem(p.id)) {
+    const [chain, lv] = p.id.split(".") as [string, string], cfg = B.chains[chain]!, max = Number(lv) >= cfg.levels;
+    sub = max ? t("card.max") : t("card.level", { n: lv });
+    if (cfg.collect) btns.push(b("collect", t("card.collect"), undefined, undefined, "cta"));
+    else btns.push(b("store", t("card.store"), "storage", undefined, "roomy"), b("sell", t("card.sell"), "coin", g.sellPrice(p.id)));
+  }
+  if (undo) btns.splice(0, btns.length, b("undo", t("card.undo"), "back", undefined, "undo"));
+  return [item(p.id, "pic"), el("span", { class: "grow txt" }, el("b", {}, name), el("small", {}, sub)), ...btns];
+}

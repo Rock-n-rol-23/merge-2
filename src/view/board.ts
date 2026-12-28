@@ -1,0 +1,441 @@
+import { Container, Graphics, Sprite } from "pixi.js";
+import { isChainItem, isChest, isGenerator, parseItem, balance as B } from "../core/config";
+import type { Game } from "../core/game";
+import { CELLS, COLS, CellState, ROWS, type GameEvent, type Piece } from "../core/types";
+import type { Fx, Pt } from "./fx";
+import type { Stage } from "./stage";
+import { ease, lerp, tween, type Tween } from "./tween";
+
+type Layout = { x: number; y: number; cell: number; pad: number; w: number; h: number };
+
+class PieceView extends Container {
+  body = new Container();
+  shadow: Sprite;
+  glow?: Sprite;
+  icon: Sprite;
+  extra = new Container();
+  index = -1;
+  move?: Tween;
+  pulse?: Tween;
+  timer?: Graphics;
+  constructor(readonly piece: Piece, st: Stage, public cell: number) {
+    super();
+    const gen = isGenerator(piece.id), chest = isChest(piece.id);
+    this.shadow = st.sprite(st.shadow, 1);
+    this.shadow.width = cell * (gen ? 0.95 : 0.8); this.shadow.height = cell * 0.34; this.shadow.position.set(cell * 0.03, cell * 0.33);
+    this.icon = st.sprite(st.items.tex(piece.id), cell * (gen ? 1.06 : chest ? 0.98 : 0.94));
+    if (!gen && !chest) {
+      const { level } = parseItem(piece.id);
+      if (level >= 7) {
+        // Верх цепочки: мягкое свечение не шире 20 % клетки и не ярче 40 %.
+        this.glow = st.sprite(st.dot, cell * 1.35); this.glow.tint = 0xffd27a; this.glow.alpha = 0.4;
+        this.body.addChild(this.glow);
+      }
+    }
+    this.body.addChild(this.icon, this.extra);
+    this.addChild(this.shadow, this.body);
+  }
+}
+
+export interface BoardHooks {
+  select(i: number): void;
+  tap(i: number, double: boolean): void;
+  dropOutside(i: number, p: Pt): boolean;
+  busy(): boolean;
+  pick(): void; put(): void; back(): void;
+}
+
+export class BoardView {
+  root = new Container();
+  private tiles = new Graphics();
+  private locks = new Container();
+  private marks = new Graphics();
+  private halo: Sprite;
+  private pieces = new Container();
+  private over = new Container();
+  private views = new Map<number, PieceView>();
+  private covers = new Map<number, Sprite>();
+  private L: Layout = { x: 0, y: 0, cell: 50, pad: 5, w: 0, h: 0 };
+  selected = -1;
+  private drag: { i: number; v: PieceView; sx: number; sy: number; moved: boolean; lift: number; target: number; id: number } | null = null;
+  private lastTap = { i: -1, t: 0 };
+  private hover = -1;
+  private hintPair: PieceView[] = [];
+  private hand: Sprite;
+  private handTween?: Tween;
+  private tileKey = "";
+
+  constructor(private st: Stage, private fx: Fx, private g: Game, private hit: HTMLElement, private hooks: BoardHooks) {
+    this.halo = st.sprite(st.ring, 10); this.halo.tint = 0xf2b84b; this.halo.visible = false;
+    this.hand = st.sprite(st.items.tex("hand"), 10); this.hand.visible = false; this.hand.anchor.set(0.22, 0.12);
+    this.root.addChild(this.tiles, this.locks, this.marks, this.halo, this.pieces, this.over);
+    st.board.addChild(this.root);
+    st.fx.addChild(this.hand);
+    hit.addEventListener("pointerdown", this.down);
+    hit.addEventListener("pointermove", this.move);
+    hit.addEventListener("pointerup", this.up);
+    hit.addEventListener("pointercancel", this.cancel);
+    hit.addEventListener("lostpointercapture", this.cancel);
+    hit.addEventListener("pointerleave", () => { this.hover = -1; this.drawMarks(); });
+  }
+  get dragging() { return !!this.drag?.moved; }
+
+  layout(l: Layout) {
+    this.abortDrag();
+    this.L = l;
+    this.root.position.set(l.x, l.y);
+    for (const v of this.views.values()) { this.stop(v); v.destroy({ children: true }); }
+    this.views.clear();
+    this.covers.forEach((c) => c.destroy()); this.covers.clear();
+    this.tileKey = "";
+    this.sync();
+  }
+  /** Центр клетки в координатах поля. */
+  private at(i: number): Pt { const { cell, pad } = this.L; return { x: pad + (i % COLS + 0.5) * cell, y: pad + (Math.floor(i / COLS) + 0.5) * cell }; }
+  /** Центр клетки в координатах фрейма: для частиц и перелётов. */
+  global(i: number): Pt { const p = this.at(i); return { x: p.x + this.L.x, y: p.y + this.L.y }; }
+  get cell() { return this.L.cell; }
+  private indexAt(x: number, y: number): number {
+    const { cell, pad } = this.L, c = Math.floor((x - pad) / cell), r = Math.floor((y - pad) / cell);
+    return c < 0 || r < 0 || c >= COLS || r >= ROWS ? -1 : r * COLS + c;
+  }
+
+  // ───────── отрисовка ─────────
+
+  /** Приводит картинку к состоянию игры; анимации событий ставятся до него. */
+  sync() {
+    const { cell } = this.L, seen = new Set<number>();
+    this.drawTiles();
+    this.g.s.board.forEach((c, i) => {
+      const cover = this.covers.get(i);
+      const want = c.s === CellState.Crate ? "crate" : c.s === CellState.Web ? "web" : "";
+      if (cover && cover.label !== want) { cover.destroy(); this.covers.delete(i); }
+      if (want && !this.covers.has(i)) {
+        const s = this.st.sprite(this.st.items.tex(want), cell * (want === "crate" ? 0.96 : 1)); s.label = want;
+        const p = this.at(i); s.position.set(p.x, p.y); this.over.addChild(s); this.covers.set(i, s);
+      }
+      if (!c.p || c.s === CellState.Locked || c.s === CellState.Crate) return;
+      seen.add(c.p.uid);
+      let v = this.views.get(c.p.uid);
+      if (!v) { v = this.create(c.p, i); }
+      if (v.index !== i) {
+        const p = this.at(i);
+        if (v.index >= 0 && this.drag?.v !== v) this.glide(v, p, 150); else if (this.drag?.v !== v) v.position.set(p.x, p.y);
+        v.index = i;
+      }
+      v.icon.tint = c.s === CellState.Web ? 0x9d958c : v.piece.readyAt || (v.piece.opensAt ?? 0) > this.g.now ? 0xa39c94 : 0xffffff;
+      v.shadow.visible = c.s !== CellState.Web;
+      v.icon.alpha = c.s === CellState.Web ? 0.72 : 1;
+    });
+    for (const [uid, v] of this.views) if (!seen.has(uid)) { this.views.delete(uid); this.stop(v); v.destroy({ children: true }); }
+    this.drawMarks();
+    this.tickTimers();
+    this.st.touch();
+  }
+  private stop(v: PieceView) { v.move?.cancel(); v.pulse?.cancel(); if (this.drag?.v === v) this.drag = null; }
+  private create(p: Piece, i: number): PieceView {
+    const v = new PieceView(p, this.st, this.L.cell), at = this.at(i);
+    v.position.set(at.x, at.y); v.index = i;
+    if (p.bubbleUntil) this.addBubble(v);
+    this.pieces.addChild(v); this.views.set(p.uid, v);
+    return v;
+  }
+  private addBubble(v: PieceView) {
+    const r = this.L.cell * 0.47, g = new Graphics();
+    g.circle(0, 0, r).fill({ color: 0xd9c8ff, alpha: 0.28 }).stroke({ width: 1.5, color: 0xffffff, alpha: 0.85 });
+    g.ellipse(-r * 0.4, -r * 0.48, r * 0.26, r * 0.14).fill({ color: 0xffffff, alpha: 0.85 });
+    g.arc(0, 0, r * 0.84, 0.5, 1.5).stroke({ width: 2, color: 0x9fe0dc, alpha: 0.7 });
+    v.icon.scale.set(v.icon.scale.x * 0.78); v.shadow.visible = false;
+    v.extra.addChild(g);
+  }
+  private glide(v: PieceView, to: Pt, ms: number, e = ease.out): Tween {
+    v.move?.cancel();
+    const x = v.x, y = v.y;
+    return (v.move = tween(ms, (k) => { v.position.set(lerp(x, to.x, k), lerp(y, to.y, k)); }, e));
+  }
+
+  private drawTiles() {
+    const { cell, pad, w, h } = this.L, b = this.g.s.board;
+    const key = cell + ":" + b.map((c) => (c.s === CellState.Locked ? c.z : "-")).join("");
+    if (key === this.tileKey) return;
+    this.tileKey = key;
+    const g = this.tiles.clear(), r = Math.min(14, cell * 0.24);
+    g.roundRect(-3, -1, w + 6, h + 6, r + 5).fill({ color: 0x6b4a33, alpha: 0.28 });
+    g.roundRect(-3, -3, w + 6, h + 6, r + 5).fill(0x9c6b43);
+    g.roundRect(-1.5, -1.5, w + 3, h + 3, r + 3).stroke({ width: 1.5, color: 0xc99a63, alpha: 0.9 });
+    g.roundRect(pad - 1.5, pad - 1.5, w - pad * 2 + 3, h - pad * 2 + 3, r).fill(0xd3bb95);
+    this.locks.removeChildren().forEach((c) => c.destroy());
+    const zones = new Map<number, number[]>();
+    b.forEach((c, i) => {
+      const x = pad + (i % COLS) * cell, y = pad + Math.floor(i / COLS) * cell, odd = ((i % COLS) + Math.floor(i / COLS)) % 2;
+      if (c.s === CellState.Locked) {
+        g.roundRect(x + 0.75, y + 0.75, cell - 1.5, cell - 1.5, 7).fill(odd ? 0xb9a68c : 0xc1ae94);
+        zones.set(c.z!, [...(zones.get(c.z!) ?? []), i]);
+      } else {
+        g.roundRect(x + 0.75, y + 0.75, cell - 1.5, cell - 1.5, 7).fill(odd ? 0xe0cbaa : 0xead9be);
+      }
+    });
+    // Один замок на связный кусок зоны: россыпь замков превратила бы поле в шум.
+    for (const list of zones.values()) for (const part of clusters(list)) {
+      const cx = part.reduce((a, i) => a + (i % COLS), 0) / part.length, cy = part.reduce((a, i) => a + Math.floor(i / COLS), 0) / part.length;
+      const mid = part.reduce((a, i) => (Math.hypot((i % COLS) - cx, Math.floor(i / COLS) - cy) < Math.hypot((a % COLS) - cx, Math.floor(a / COLS) - cy) ? i : a));
+      const s = this.st.sprite(this.st.items.tex("lock"), cell * 0.62), p = this.at(mid);
+      s.position.set(p.x, p.y); s.alpha = 0.9; this.locks.addChild(s);
+    }
+  }
+
+  drawMarks() {
+    const g = this.marks.clear(), { cell, pad } = this.L, b = this.g.s.board;
+    const box = (i: number) => [pad + (i % COLS) * cell + 1.5, pad + Math.floor(i / COLS) * cell + 1.5, cell - 3, cell - 3, 7] as const;
+    if (this.hover >= 0 && !this.drag && b[this.hover]?.s !== CellState.Locked) g.roundRect(...box(this.hover)).fill({ color: 0xffffff, alpha: 0.28 });
+    const sel = this.selected;
+    if (sel >= 0 && b[sel]?.p && b[sel]!.s === CellState.Open) g.roundRect(...box(sel)).fill({ color: 0xfff1cf, alpha: 0.75 }).stroke({ width: 2.5, color: 0xf2b84b });
+    else this.selected = -1;
+    const wanted = this.g.wanted();
+    for (const v of this.views.values()) {
+      const old = v.extra.getChildByLabel("check"), need = b[v.index]?.s === CellState.Open && !v.piece.bubbleUntil && wanted.has(v.piece.id);
+      if (need && !old) {
+        const s = this.st.sprite(this.st.ui.tex("check"), cell * 0.36); s.label = "check"; s.position.set(cell * 0.31, cell * 0.31); v.extra.addChild(s);
+      } else if (!need && old) old.destroy();
+    }
+    this.st.touch();
+  }
+
+  /** Кольца перезарядки, сундуков и пузырей. Вызывается раз в секунду. */
+  tickTimers() {
+    const now = this.g.now, r = this.L.cell * 0.2;
+    for (const v of this.views.values()) {
+      const p = v.piece;
+      let left = 0, total = 1;
+      if (p.readyAt) { left = p.readyAt - now; total = B.generators[p.id.slice(4)]!.rechargeSec * 1000; }
+      else if (p.opensAt && p.opensAt > now) { left = p.opensAt - now; total = B.chests[p.id.slice(6)]!.openSec * 1000; }
+      else if (p.bubbleUntil) { left = p.bubbleUntil - now; total = B.bubble.lifeSec * 1000; }
+      if (left <= 0) { if (v.timer) { v.timer.destroy(); v.timer = undefined; this.st.touch(); } continue; }
+      const t = (v.timer ??= v.extra.addChild(new Graphics())), k = Math.min(1, left / total);
+      t.clear();
+      t.position.set(this.L.cell * 0.28, -this.L.cell * 0.28);
+      t.circle(0, 0, r).fill(0xfff8ec).stroke({ width: 1.5, color: 0x4a3326 });
+      t.moveTo(0, 0).arc(0, 0, r * 0.72, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (1 - k)).closePath().fill(p.bubbleUntil ? 0x8e6bd1 : 0x4caf6a);
+      this.st.touch();
+    }
+  }
+
+  // ───────── события игры ─────────
+
+  handle(e: GameEvent) {
+    const cell = this.L.cell;
+    switch (e.t) {
+      case "spawn": case "place": {
+        const to = e.t === "spawn" ? e.to : e.index;
+        if (e.t === "place") { const old = this.views.get(e.piece.uid); if (old) { this.views.delete(e.piece.uid); this.stop(old); old.destroy({ children: true }); } }
+        const v = this.create(e.piece, to), p = this.at(to);
+        const from = e.t === "spawn" ? this.at(e.from) : e.how === "chest" && this.chestAt ? this.chestAt : { x: p.x, y: p.y - cell * 0.5 };
+        if (e.t === "spawn") { const gv = [...this.views.values()].find((x) => x.index === e.from); if (gv) this.kick(gv); }
+        const h = e.t === "spawn" || e.how === "chest" ? cell * 0.9 : 0;
+        v.position.set(from.x, from.y);
+        this.pieces.addChild(v);
+        v.move = tween(250, (k) => {
+          const a = Math.min(1, k / 0.72), land = k > 0.72 ? (k - 0.72) / 0.28 : 0;
+          v.position.set(lerp(from.x, p.x, ease.out(a)), lerp(from.y, p.y, a) - Math.sin(Math.PI * a) * h);
+          const sq = Math.sin(Math.PI * land) * 0.14;
+          v.body.scale.set(lerp(0.5, 1, a) + sq, lerp(0.5, 1, a) - sq);
+        }, ease.linear);
+        break;
+      }
+      case "merge": {
+        const p = this.at(e.to), gp = this.global(e.to);
+        // Старые фишки доживают на слое эффектов, новая появляется следом.
+        for (const v of [...this.views.values()]) if (v.index === e.from || v.index === e.to) {
+          this.views.delete(v.piece.uid); this.stop(v);
+          const x = v.x, y = v.y;
+          tween(80, (k) => { v.position.set(lerp(x, p.x, k), lerp(y, p.y, k)); v.body.scale.set(lerp(1, 0.85, k)); }, ease.in).done.then(() => v.destroy({ children: true }));
+        }
+        const v = this.create(e.piece, e.to);
+        v.visible = false;
+        v.move = tween(170, (k) => { v.visible = true; v.body.scale.set(k * (e.top ? 1.04 : 1), k); }, ease.pop, 78);
+        const chain = isChainItem(e.piece.id) ? parseItem(e.piece.id).chain : "tools";
+        tween(1, () => {}, ease.linear, 78).done.then(() => {
+          this.fx.merge(gp, cell, chain, e.top);
+          if (e.isNew) this.fx.label(this.newText(), { x: gp.x, y: gp.y - cell * 0.5 }, cell * 0.34);
+        });
+        break;
+      }
+      case "cell": {
+        const c = this.covers.get(e.index); if (c) { c.destroy(); this.covers.delete(e.index); }
+        if (e.how === "crate") this.fx.chips(this.global(e.index), cell);
+        break;
+      }
+      case "remove": {
+        this.chestAt = e.how === "open" ? this.at(e.index) : null;
+        if (e.how === "pop") this.fx.pop(this.global(e.index), cell);
+        break;
+      }
+      case "bubble": {
+        const v = this.create(e.piece, e.index);
+        v.move = tween(260, (k) => v.body.scale.set(k), ease.pop, 200); v.body.scale.set(0);
+        break;
+      }
+      case "gen": {
+        const v = this.views.get(e.piece.uid);
+        if (v && (e.state !== "empty" || e.piece.charges)) this.kick(v);
+        if (v && e.state === "ready") this.fx.flash(this.global(e.index), cell, 0xc9f0cf);
+        break;
+      }
+      case "swap": case "move": case "reject": break;
+    }
+  }
+  private chestAt: Pt | null = null;
+  newText: () => string = () => "";
+  private kick(v: PieceView) {
+    v.pulse?.finish();
+    v.pulse = tween(130, (k) => { const s = Math.sin(Math.PI * k) * 0.1; v.body.scale.set(1 + s, 1 - s); }, ease.linear);
+  }
+
+  // ───────── ввод ─────────
+
+  private local(e: PointerEvent): Pt { const r = this.hit.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+  private down = (e: PointerEvent) => {
+    if (e.button || this.drag || this.hooks.busy()) return;
+    const p = this.local(e), i = this.indexAt(p.x, p.y), c = this.g.cell(i);
+    this.stopHint(); this.stopHand();
+    if (!c || c.s === CellState.Locked || c.s === CellState.Crate || !c.p) { this.select(-1); if (c && c.s !== CellState.Open) this.hooks.select(i); return; }
+    if (c.s === CellState.Web) { this.select(-1); this.hooks.select(i); return; }
+    const v = this.views.get(c.p.uid);
+    if (!v) return;
+    this.hit.setPointerCapture(e.pointerId);
+    v.move?.finish(); v.pulse?.finish();
+    this.pieces.addChild(v);
+    this.drag = { i, v, sx: p.x, sy: p.y, moved: false, lift: e.pointerType === "mouse" ? 6 : 40, target: -1, id: e.pointerId };
+    this.select(i);
+    v.pulse = tween(90, (k) => v.body.scale.set(lerp(1, 1.05, k)), ease.out);
+  };
+  private move = (e: PointerEvent) => {
+    const p = this.local(e), d = this.drag;
+    if (!d) {
+      if (e.pointerType === "mouse") { const h = this.indexAt(p.x, p.y); if (h !== this.hover) { this.hover = h; this.drawMarks(); } }
+      return;
+    }
+    if (e.pointerId !== d.id) return;
+    if (!d.moved) {
+      if (Math.hypot(p.x - d.sx, p.y - d.sy) < 7) return;
+      if (d.v.piece.bubbleUntil) return;
+      d.moved = true;
+      this.hooks.pick();
+      d.v.pulse?.finish();
+      const v = d.v;
+      v.pulse = tween(90, (k) => { v.body.scale.set(lerp(1.05, 1.13, k)); v.shadow.alpha = lerp(1, 0.6, k); }, ease.out);
+    }
+    // Предмет идёт над пальцем; тень остаётся ниже и показывает высоту.
+    let x = p.x, y = p.y - d.lift;
+    const { cell } = this.L;
+    let target = this.indexAt(x, y), magnet = -1, best = cell * 0.6;
+    for (let k = 0; k < CELLS; k++) {
+      if (k === d.i) continue;
+      const q = this.at(k), dist = Math.hypot(q.x - x, q.y - y);
+      if (dist < best && this.g.canMerge(d.i, k)) { best = dist; magnet = k; }
+    }
+    if (magnet >= 0) { const q = this.at(magnet); target = magnet; x = lerp(x, q.x, 0.45); y = lerp(y, q.y, 0.45); }
+    d.v.position.set(x, y);
+    d.v.shadow.y = cell * 0.33 + d.lift * 0.35;
+    if (d.target !== target) { this.growTarget(d.target, false); d.target = target; this.growTarget(magnet, true); }
+    this.halo.visible = target >= 0 && target !== d.i && (magnet >= 0 || this.canPlace(target));
+    if (this.halo.visible) { const q = this.at(target); this.halo.position.set(q.x, q.y); this.halo.width = this.halo.height = cell * (magnet >= 0 ? 1.12 : 0.9); this.halo.alpha = magnet >= 0 ? 0.95 : 0.35; }
+    this.st.touch();
+  };
+  private canPlace(i: number) { const c = this.g.cell(i); return c?.s === CellState.Open && !c.p?.bubbleUntil; }
+  private growTarget(i: number, on: boolean) {
+    const uid = this.g.cell(i)?.p?.uid, v = uid === undefined ? undefined : this.views.get(uid);
+    if (!v || v === this.drag?.v) return;
+    v.pulse?.cancel();
+    const from = v.body.scale.x;
+    v.pulse = tween(90, (k) => v.body.scale.set(lerp(from, on ? 1.08 : 1, k)), ease.out);
+  }
+  private up = (e: PointerEvent) => {
+    const d = this.drag;
+    if (!d || e.pointerId !== d.id) return;
+    this.drag = null;
+    this.halo.visible = false;
+    this.growTarget(d.target, false);
+    d.v.pulse?.cancel(); d.v.body.scale.set(1); d.v.shadow.alpha = 1; d.v.shadow.y = this.L.cell * 0.33;
+    if (!d.moved) {
+      const t = performance.now(), dbl = this.lastTap.i === d.i && t - this.lastTap.t < 380;
+      this.lastTap = { i: dbl ? -1 : d.i, t };
+      this.st.touch();
+      this.hooks.tap(d.i, dbl);
+      return;
+    }
+    const p = this.local(e);
+    if (d.target < 0 && this.hooks.dropOutside(d.i, { x: p.x + this.L.x, y: p.y + this.L.y })) return;
+    const merge = d.target >= 0 && this.g.canMerge(d.i, d.target);
+    const r = d.target < 0 || d.target === d.i ? "reject" : this.g.drop(d.i, d.target);
+    if (r === "reject") {
+      this.glide(d.v, this.at(d.i), 180, ease.back);
+      this.hooks.back();
+    } else {
+      if (!merge) { this.hooks.put(); this.glide(d.v, this.at(d.target), 110); }
+      this.select(d.target);
+    }
+  };
+  private cancel = (e: PointerEvent) => { if (this.drag?.id === e.pointerId) this.abortDrag(); };
+  /** Поворот экрана, реклама, потеря фокуса: предмет возвращается на место. */
+  abortDrag() {
+    const d = this.drag; if (!d) return;
+    this.drag = null; this.halo.visible = false; this.growTarget(d.target, false);
+    d.v.pulse?.cancel(); d.v.body.scale.set(1); d.v.shadow.alpha = 1; d.v.shadow.y = this.L.cell * 0.33;
+    this.glide(d.v, this.at(d.i), 160);
+  }
+  select(i: number) { this.selected = i; this.drawMarks(); this.hooks.select(i); }
+
+  // ───────── подсказки ─────────
+
+  showHint(pair: [number, number]) {
+    if (this.hintPair.length || this.drag) return;
+    const vs = pair.map((i) => this.views.get(this.g.cell(i)?.p?.uid ?? -1)).filter((v): v is PieceView => !!v);
+    this.hintPair = vs;
+    const beat = () => {
+      if (this.hintPair !== vs) return;
+      let last!: Tween;
+      for (const v of vs) if (!v.destroyed) last = v.pulse = tween(900, (k) => { if (!v.destroyed) { const s = Math.sin(Math.PI * k); v.body.scale.set(1 + 0.06 * s); v.body.rotation = this.st.reduced ? 0 : Math.sin(Math.PI * 4 * k) * 0.05 * s; } }, ease.linear);
+      void last?.done.then(() => { if (this.hintPair === vs) setTimeout(beat, 500); });
+    };
+    beat();
+  }
+  stopHint() {
+    const vs = this.hintPair; this.hintPair = [];
+    for (const v of vs) if (!v.destroyed) { v.pulse?.cancel(); v.body.scale.set(1); v.body.rotation = 0; }
+    this.st.touch();
+  }
+  /** Рука-указатель для первых шагов: ведёт от точки к точке или нажимает на месте. */
+  showHand(from: Pt, to: Pt | null) {
+    this.stopHand();
+    const h = this.hand, size = Math.max(52, this.L.cell * 1.05);
+    h.width = h.height = size; h.visible = true; this.st.fx.addChild(h);
+    const run = () => {
+      const tw = (this.handTween = tween(to ? 1500 : 1000, (k) => {
+        if (to) {
+          const m = ease.inOut(Math.min(1, Math.max(0, (k - 0.18) / 0.55)));
+          h.position.set(lerp(from.x, to.x, m), lerp(from.y, to.y, m));
+          h.alpha = k < 0.12 ? k / 0.12 : k > 0.85 ? (1 - k) / 0.15 : 1;
+        } else { h.position.set(from.x, from.y + Math.sin(Math.PI * k) * 7); h.alpha = 1; }
+      }, ease.linear));
+      void tw.done.then(() => { if (this.handTween === tw && h.visible) run(); });
+    };
+    run();
+  }
+  get handShown() { return this.hand.visible; }
+  stopHand() { const t = this.handTween; this.handTween = undefined; t?.cancel(); this.hand.visible = false; this.st.touch(); }
+}
+
+/** Связные части зоны (по сторонам клеток). */
+function clusters(list: number[]): number[][] {
+  const left = new Set(list), out: number[][] = [];
+  while (left.size) {
+    const first = left.values().next().value as number, part = [first]; left.delete(first);
+    for (let k = 0; k < part.length; k++) {
+      const i = part[k]!, x = i % COLS;
+      for (const n of [x > 0 ? i - 1 : -1, x < COLS - 1 ? i + 1 : -1, i - COLS, i + COLS]) if (left.has(n)) { left.delete(n); part.push(n); }
+    }
+    out.push(part);
+  }
+  return out;
+}

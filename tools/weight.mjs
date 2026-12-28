@@ -1,0 +1,16 @@
+// Стартовый вес: всё, что игрок скачивает до первого хода. Порог из требований — 8 МБ, цель — 3 МБ.
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+import { gzipSync } from "node:zlib";
+const dir = process.argv[2] ?? "dist";
+if (!existsSync(dir)) { console.error(`Нет папки ${dir}: сначала соберите игру`); process.exit(1); }
+const files = [];
+(function walk(d) { for (const f of readdirSync(d)) { const p = join(d, f); statSync(p).isDirectory() ? walk(p) : files.push(p); } })(dir);
+// Со старта нужны код, шрифт, оба атласа, портреты заказчиков и первая зона. PNG — запас для браузеров без WebP.
+const start = (p) => /\.(js|css|html|woff2)$/.test(p) || /atlas\/.*\.(webp|json)$/.test(p) || /portraits\//.test(p) || /zones\/porch_/.test(p);
+const size = (p) => (/\.(js|css|html|json)$/.test(p) ? gzipSync(readFileSync(p)).length : statSync(p).size);
+const mb = (n) => (n / 1048576).toFixed(2);
+let a = 0, all = 0;
+for (const f of files) { const p = relative(dir, f); all += statSync(f).size; if (start(p)) a += size(f); }
+console.log(`${dir}: старт ${mb(a)} МБ, вся папка ${mb(all)} МБ, файлов ${files.length}`);
+if (a > 8 * 1048576) { console.error("Старт тяжелее 8 МБ"); process.exit(1); }

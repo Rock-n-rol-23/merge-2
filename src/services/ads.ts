@@ -1,0 +1,51 @@
+import { balance as B } from "../core/config";
+import type { Game } from "../core/game";
+import type { PlatformAdapter } from "../platform/adapter";
+import { track } from "./analytics";
+
+/** Реклама: правила показа живут здесь, SDK — в адаптере площадки. */
+export class Ads {
+  private sessionStart = performance.now();
+  private lastInterstitial = -Infinity;
+  private busy = false;
+  constructor(private platform: PlatformAdapter, private game: Game, private isBusy: () => boolean) {}
+
+  get available() { return this.platform.hasRewarded(); }
+
+  /** true — ролик досмотрен. Двойное нажатие второй ролик не запускает. */
+  async rewarded(placement: string): Promise<"rewarded" | "closed" | "error"> {
+    if (this.busy) return "closed";
+    this.busy = true;
+    track("ad_start", { type: "rewarded", placement });
+    this.platform.gameplayStop();
+    try {
+      const r = await this.platform.showRewarded(placement);
+      track(r === "error" ? "ad_error" : "ad_complete", { type: "rewarded", placement, result: r });
+      return r;
+    } finally {
+      this.busy = false;
+      this.platform.gameplayStart();
+    }
+  }
+
+  canInterstitial(): boolean {
+    const t = performance.now();
+    return !this.busy && !this.isBusy() && !this.game.s.purchases.noAds &&
+      t - this.sessionStart >= B.ads.interstitialMinSessionSec * 1000 &&
+      t - this.lastInterstitial >= B.ads.interstitialCooldownSec * 1000;
+  }
+  /** Только на естественной паузе: после ремонта, главы, выхода из магазина. */
+  async interstitial(placement: string): Promise<void> {
+    if (!this.canInterstitial()) return;
+    this.busy = true;
+    this.platform.gameplayStop();
+    try {
+      const r = await this.platform.showInterstitial(placement);
+      track(r === "error" ? "ad_error" : "ad_complete", { type: "interstitial", placement, result: r });
+      if (r === "shown") { this.lastInterstitial = performance.now(); this.game.s.stats.interstitials++; }
+    } finally {
+      this.busy = false;
+      this.platform.gameplayStart();
+    }
+  }
+}

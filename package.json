@@ -16,8 +16,9 @@
     "build:poki": "npm run validate && tsc --noEmit && vite build --mode poki --outDir dist-poki",
     "preview": "vite preview --host 127.0.0.1 --port 5181",
     "weight": "node tools/weight.mjs",
-    "layout": "node tools/layout-matrix.mjs",
-    "verify": "npm run validate && npm run typecheck && npm test && npm run layout && vite build && npm run weight"
+    "layout": "node --disable-warning=ExperimentalWarning tools/layout-matrix.mjs",
+    "verify": "npm run validate && npm run typecheck && npm test && npm run layout && vite build && npm run weight",
+    "play": "node tests/e2e/all.mjs"
   },
   "dependencies": {
     "@fontsource-variable/nunito": "^6.0.1",
@@ -25,6 +26,7 @@
   },
   "devDependencies": {
     "ajv": "^8.21.0",
+    "playwright": "^1.66.1",
     "typescript": "5.9",
     "vite": "^8.4.6",
     "vitest": "^5.1.2"

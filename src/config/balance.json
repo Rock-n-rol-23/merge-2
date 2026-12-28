@@ -121,7 +121,7 @@
       "zones": [
         { "id": "terrace", "tasks": [["deck", 3], ["pergola", 3], ["table", 3], ["loungers", 3, 180], ["lights", 4], ["planters", 4]] },
         { "id": "pier", "tasks": [["planks", 3], ["posts", 3, 180], ["boat", 4], ["lamppost", 4], ["bench", 3], ["nets", 4]] },
-        { "id": "lighthouse", "tasks": [["walls", 4], ["door", 4], ["stairs", 4], ["windows", 5], ["gallery", 5], ["lamp", 6]] }
+        { "id": "lighthouse", "tasks": [["door", 4], ["windows", 4], ["stairs", 4], ["walls", 5], ["gallery", 5], ["lamp", 6]] }
       ],
       "reward": { "gems": 25, "energy": 100, "chest": "gold" }
     }

@@ -1,0 +1,110 @@
+import { balance as B, xpForLevel } from "../core/config";
+import type { Game } from "../core/game";
+import type { Currency, Order } from "../core/types";
+import { fmtTime, pieceName, t } from "../i18n";
+import { ASSET } from "../view/stage";
+import { bump, el, icon, item } from "./dom";
+
+const MOOD: Record<string, string> = { alice: "resolve", mark: "calm", vera: "joy", gleb: "smug" };
+
+/** Счётчик, который досчитывает до значения и ждёт прилёта наград. */
+class Counter {
+  shown: number;
+  private hold = 0;
+  private raf = 0;
+  constructor(readonly root: HTMLElement, private num: HTMLElement, v: number) { this.shown = v; this.paint(); }
+  private paint() {
+    const n = Math.round(this.shown), s = n < 10000 ? String(n) : n < 1e6 ? `${Math.floor(n / 1000)}K` : `${Math.floor(n / 1e6)}M`;
+    this.num.textContent = s;
+    this.root.classList.toggle("long", s.length > 3);
+  }
+  /** Награда в пути: число подождёт её прилёта. */
+  expect() { this.hold++; }
+  arrive() { this.hold = Math.max(0, this.hold - 1); }
+  set(v: number, reduced: boolean) {
+    if (this.hold || v === this.shown) return;
+    cancelAnimationFrame(this.raf);
+    if (reduced || v < this.shown) { this.shown = v; this.paint(); return; }
+    const from = this.shown, t0 = performance.now();
+    const step = (now: number) => { const k = Math.min(1, (now - t0) / 320); this.shown = from + (v - from) * k; this.paint(); if (k < 1) this.raf = requestAnimationFrame(step); };
+    this.raf = requestAnimationFrame(step);
+  }
+}
+
+export class Hud {
+  root: HTMLElement;
+  counters: Record<Exclude<Currency, "stars">, Counter>;
+  private level: HTMLElement; private ring: HTMLElement; private timer: HTMLElement; private bar: HTMLElement;
+  constructor(private g: Game, on: { energy(): void; shop(): void; menu(): void; level(): void }) {
+    const w = g.s.wallet;
+    const chip = (cur: "energy" | "coins" | "gems", ic: string, act: () => void, extra?: HTMLElement) => {
+      const n = el("b", { class: "num" });
+      const root = el("button", { class: `chip ${cur}`, "aria-label": t(`hud.${cur}`), onclick: act }, icon(ic), el("span", { class: "col" }, n, extra));
+      return { root, c: new Counter(root, n, w[cur]) };
+    };
+    this.timer = el("small", { class: "timer" });
+    this.bar = el("span", { class: "bar" }, el("i"));
+    const e = chip("energy", "energy", on.energy, this.timer), c = chip("coins", "coin", on.shop), m = chip("gems", "gem", on.shop);
+    e.root.append(this.bar);
+    this.counters = { energy: e.c, coins: c.c, gems: m.c };
+    this.level = el("b"); this.ring = el("button", { class: "level", onclick: on.level }, this.level);
+    this.root = el("header", { class: "hud" }, this.ring, e.root, c.root, m.root, el("button", { class: "round", "aria-label": t("hud.menu"), onclick: on.menu }, icon("settings")));
+    this.update(false);
+  }
+  update(reduced: boolean) {
+    const s = this.g.s, need = xpForLevel(s.player.level);
+    this.level.textContent = String(s.player.level);
+    this.ring.setAttribute("aria-label", t("hud.level", { n: s.player.level }));
+    this.ring.style.setProperty("--p", String(Math.min(1, s.player.xp / need)));
+    for (const k of ["energy", "coins", "gems"] as const) this.counters[k].set(s.wallet[k], reduced);
+    const full = s.wallet.energy >= B.energy.cap;
+    this.timer.textContent = full ? "" : fmtTime(this.g.energyNextIn());
+    this.timer.hidden = full;
+    (this.bar.firstChild as HTMLElement).style.transform = `scaleX(${Math.min(1, s.wallet.energy / B.energy.cap)})`;
+  }
+}
+
+export class OrdersBar {
+  root = el("section", { class: "orders" });
+  private cards = new Map<number, { el: HTMLElement; o: Order; key: string }>();
+  constructor(private g: Game, private deliver: (id: number, card: HTMLElement) => void) {}
+  card(id: number) { return this.cards.get(id)?.el; }
+  get ready() { return [...this.cards.values()].find((c) => c.el.classList.contains("ready"))?.el; }
+  update(reduced: boolean) {
+    const now = this.g.now, list = this.g.s.orders, keep = new Set(list.map((o) => o.id));
+    for (const [id, c] of this.cards) if (!keep.has(id)) {
+      this.cards.delete(id);
+      const n = c.el; n.inert = true;
+      if (reduced) n.remove();
+      else void n.animate([{ opacity: 1, transform: "scale(1)" }, { opacity: 0, transform: "scale(.86)" }], { duration: 170, easing: "ease-in", fill: "forwards" }).finished.then(() => n.remove(), () => n.remove());
+    }
+    this.root.classList.toggle("four", list.length > 3);
+    for (const o of list) {
+      const cells = this.g.orderCells(o), have = o.items.map((id) => this.g.s.board.some((c) => c.s === 0 && c.p?.id === id && !c.p.bubbleUntil));
+      const key = have.join() + !!cells;
+      let c = this.cards.get(o.id);
+      if (!c) {
+        const n = el("button", { class: `order ${o.slot === 3 ? "bonus" : ""}`, onclick: () => this.deliver(o.id, n) });
+        c = { el: n, o, key: "" };
+        this.cards.set(o.id, c);
+        const next = list.filter((x) => x.slot > o.slot).map((x) => this.cards.get(x.id)?.el).find((x) => x?.parentNode === this.root);
+        this.root.insertBefore(n, next ?? null);
+        if (!reduced) n.animate([{ opacity: 0, transform: "translateX(-28px)" }, { opacity: 1, transform: "none" }], { duration: 260, easing: "cubic-bezier(.2,.9,.3,1.1)", delay: 90, fill: "backwards" });
+      }
+      if (c.key !== key) {
+        c.key = key;
+        const reward = el("span", { class: "reward" }, icon("coin"), String(o.coins), o.stars > 0 && icon("star"), o.stars > 0 && String(o.stars));
+        c.el.classList.toggle("ready", !!cells);
+        c.el.setAttribute("aria-label", `${o.items.map(pieceName).join(", ")}. ${cells ? t("order.deliver") : ""}`);
+        c.el.replaceChildren(
+          el("img", { class: "who", src: ASSET(`portraits/${o.who}_${MOOD[o.who]}.webp`), alt: "", draggable: "false" }),
+          el("span", { class: "wants" }, ...o.items.map((id, i) => el("span", { class: have[i] ? "want have" : "want" }, item(id), have[i] && icon("check", "tick")))),
+          cells ? el("span", { class: "go" }, t("order.deliver"), o.stars > 0 && icon("star"), o.stars > 0 && String(o.stars)) : reward,
+                  );
+        if (o.expiresAt && !cells) reward.prepend(el("small", { class: "ttl" }));
+        if (cells && !reduced) bump(c.el);
+      }
+      if (o.expiresAt) { const n = c.el.querySelector(".ttl"); if (n) n.textContent = fmtTime(o.expiresAt - now); }
+    }
+  }
+}

@@ -1,0 +1,89 @@
+{
+ "image": "ui.webp",
+ "fallback": "ui.png",
+ "cell": 128,
+ "cols": 5,
+ "rows": 4,
+ "frames": {
+  "energy": [
+   0,
+   0
+  ],
+  "coin": [
+   1,
+   0
+  ],
+  "gem": [
+   2,
+   0
+  ],
+  "star": [
+   3,
+   0
+  ],
+  "manor": [
+   4,
+   0
+  ],
+  "storage": [
+   0,
+   1
+  ],
+  "shop": [
+   1,
+   1
+  ],
+  "settings": [
+   2,
+   1
+  ],
+  "book": [
+   3,
+   1
+  ],
+  "calendar": [
+   4,
+   1
+  ],
+  "check": [
+   0,
+   2
+  ],
+  "video": [
+   1,
+   2
+  ],
+  "hammer": [
+   2,
+   2
+  ],
+  "clock": [
+   3,
+   2
+  ],
+  "music": [
+   4,
+   2
+  ],
+  "sound": [
+   0,
+   3
+  ],
+  "tasks": [
+   1,
+   3
+  ],
+  "plus": [
+   2,
+   3
+  ],
+  "close": [
+   3,
+   3
+  ],
+  "back": [
+   4,
+   3
+  ]
+ }
+}

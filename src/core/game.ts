@@ -982,7 +982,9 @@ export class Game {
         if (!this.canMerge(a, b)) continue;
         const web = this.s.board[b]!.s === CellState.Web ? 10 : 0;
         const crates = neighbours(b).filter((n) => this.s.board[n]!.s === CellState.Crate).length;
-        const v = web + crates;
+        // В обучении ведём по соседним открытым предметам: паутина и ящики подождут.
+        const far = Math.hypot((a % COLS) - (b % COLS), Math.floor(a / COLS) - Math.floor(b / COLS));
+        const v = this.s.ftue.done ? web + crates : 20 - far - web;
         if (v > score) { score = v; best = [a, b]; }
       }
     }

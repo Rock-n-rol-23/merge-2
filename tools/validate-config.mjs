@@ -56,7 +56,7 @@ for (const k of keys) { need(ru[k], `ru: нет ключа ${k}`); need(en[k], `
 for (const k of Object.keys(ru)) need(k in en, `en: нет ключа ${k}`);
 for (const k of Object.keys(en)) need(k in ru, `ru: нет ключа ${k}`);
 for (const d of [ru, en]) for (const [k, v] of Object.entries(d)) if (k.startsWith("story.")) need([...v].length <= 90, `${k}: длиннее 90 знаков`);
-if (regions) for (const t of tasks) { const [z, o] = t.split("."); const r = regions[z]?.[o]; need(r && [r.x, r.y, r.rx, r.ry].every((v) => v >= 0 && v <= 1), `zone-regions: нет области ${t}`); }
+if (regions) for (const t of tasks) { const [z, o] = t.split("."); const r = regions[z]?.[o]; need(r && [r, ...(r.also ?? [])].every((q) => [q.x, q.y, q.rx, q.ry].every((v) => v >= 0 && v <= 1)), `zone-regions: нет области ${t}`); }
 
 if (errors.length) { console.error(`Конфиги: ${errors.length} ошибок\n- ` + errors.slice(0, 40).join("\n- ")); process.exit(1); }
 console.log(`Конфиги в порядке: задач ${tasks.length}, сцен ${Object.keys(story.scenes).length}, ключей ${Object.keys(ru).length}${regions ? "" : " (zone-regions.json ещё нет)"}`);
