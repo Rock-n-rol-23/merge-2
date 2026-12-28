@@ -134,8 +134,9 @@ export class ManorView {
     const ids = this.tasks(zone), zoneDone = ids.every((id) => id === taskId || this.done.includes(id));
     if (!this.done.includes(taskId)) this.done = [...this.done, taskId];
     if (zoneDone) {
-      const f = this.full(this.texNew); f.alpha = 0; this.world.addChild(f);
-      await step(tween(500, (v) => { if (!f.destroyed) f.alpha = v; }, ease.out).done); if (!f.destroyed) f.alpha = 1;
+      const f = this.full(this.texNew), tw = tween(500, (v) => { if (!f.destroyed) f.alpha = v; }, ease.out);
+      f.alpha = 0; this.world.addChild(f);
+      await step(tw.done); tw.finish(); // пропуск не оставляет за собой живую анимацию: картинка мигала бы
     }
     this.fx.confetti(this.r);
     const out = tween(skipped ? 200 : 600, (v) => cam(1 - v), ease.inOut);

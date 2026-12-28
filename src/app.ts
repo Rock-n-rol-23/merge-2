@@ -69,7 +69,7 @@ export class App {
     const read = this.loadCloud().then((r) => (r.ok ? r : wait(800).then(() => this.loadCloud())));
     const [cloud] = await Promise.all([Promise.race([read, wait(CLOUD_START_MS).then((): CloudLoad => ({ ok: false }))]), this.st.init(this.frame)]);
     this.cloudOk = cloud.ok;
-    const save = pickSave(sanitizeSave(this.readLocal(), this.now()), sanitizeSave(cloud.ok ? cloud.save : null, this.now()));
+    const save = pickSave(pickSave(sanitizeSave(this.readLocal(), this.now()), sanitizeSave(history.state?.save, this.now())), sanitizeSave(cloud.ok ? cloud.save : null, this.now()));
     this.g = new Game(save, this.now, (Math.random() * 2 ** 32) >>> 0);
     const s = this.g.s;
     s.stats.sessions++;
@@ -206,7 +206,8 @@ export class App {
   /** Что делать прямо сейчас: одна фраза на каждый шаг обучения. */
   private coach(): string | null {
     const g = this.g, { ftue: f, board } = g.s;
-    if (f.done || !board.some((c) => c.s === CellState.Open && !c.p)) return null;
+    // Поле полно или предмет только что продан: нужнее обычная карточка с «Продать» и «Вернуть».
+    if (f.done || g.undoLeft || !board.some((c) => c.s === CellState.Open && !c.p)) return null;
     if (f.step <= 2) return t(`coach.merge${f.step}`);
     if (f.step >= 5 && g.canRepair()) return t("coach.repair");
     if (this.orders.ready) return t("coach.order");
@@ -222,6 +223,7 @@ export class App {
     if (tip) {
       if (this.card.dataset.tip === tip) return;
       this.card.dataset.tip = tip;
+      this.board.stopHand(); // рука показывает то же, о чём говорит текст
       this.card.replaceChildren(el("div", { class: "coach" }, el("p", { role: "status" }, tip), el("button", { class: "ask", "aria-label": t("guide.title"), onclick: () => this.open("guide") }, "?")));
       return;
     }
@@ -236,7 +238,7 @@ export class App {
     this.g.tick();
     this.board.tickTimers();
     this.hud.update(this.reduced); this.orders.update(this.reduced);
-    if (this.board.selected >= 0 || this.g.undoLeft) this.drawCard();
+    if (this.board.selected >= 0 || this.g.undoLeft || this.card.querySelector(".undo")) this.drawCard();
     const mute = this.pf.isMuted();
     if (mute !== this.muted) { this.muted = mute; this.audio.apply(); }
   }
@@ -267,8 +269,9 @@ export class App {
     if (g.canRepair() && step >= 5) return this.board.showHand(pt(this.manorBtn)!, null);
     if (ready) return this.board.showHand(ready, null);
     const h = g.hint();
-    if (step >= 5 && h) return this.board.showHand(this.board.global(h[0]), this.board.global(h[1]));
-    const gen = g.s.board.findIndex((c) => c.s === CellState.Open && c.p && isGenerator(c.p.id) && !c.p.readyAt);
+    if (step !== 3 && h) return this.board.showHand(this.board.global(h[0]), this.board.global(h[1]));
+    const can = (id?: string) => g.s.board.findIndex((c) => c.s === CellState.Open && c.p && (id ? c.p.id === id : isGenerator(c.p.id)) && !c.p.readyAt);
+    const box = can("gen:toolbox"), gen = box >= 0 ? box : can();
     if (gen >= 0) this.board.showHand(this.board.global(gen), null);
   }
 
@@ -557,11 +560,11 @@ export class App {
       if (!this.catalog.length) { this.catalog = await this.pf.getCatalog().catch(() => []); if (this.catalog.length) this.win.refresh(); }
       const list = await this.pf.getPendingPurchases().catch(() => null);
       this.checked = !!list;
-      for (const p of [...this.held.splice(0), ...(list ?? [])]) await this.settle(p);
+      for (const p of [...this.held.splice(0), ...(list ?? [])]) this.settle(p);
     } finally { this.settling = false; }
   }
   /** Выдать и подтвердить. Постоянную покупку не подтверждаем: площадка хранит её для переноса. */
-  private async settle(p: { productId: string; token: string }) {
+  private settle(p: { productId: string; token: string }) {
     // Товара нет в этой версии: не выдаём и не подтверждаем, чтобы его выдала версия, которая его знает.
     if (!B.shop.products[p.productId]) { track("iap_fail", { productId: p.productId, reason: "unknown" }); return; }
     // Спящая вкладка не выдаёт и не подтверждает: это сделает живая.
@@ -571,9 +574,12 @@ export class App {
     if (fresh) { this.toast(t("toast.bought")); track("iap_success", { productId: p.productId }); }
     if (p.productId === "noads") { if (fresh) this.persist(true); return; }
     // Подтверждаем, только когда облако приняло запись. Иначе площадка вернёт покупку при следующем
-    // запуске, а номер покупки не даст выдать её дважды.
-    if (await this.persist(true)) await this.pf.consume(p).catch(() => {});
+    // запуске, а номер покупки не даст выдать её дважды. Игрок этого не ждёт: кристаллы уже у него.
+    if (this.confirming.has(p.token)) return;
+    this.confirming.add(p.token);
+    void this.persist(true).then((ok) => (ok ? this.pf.consume(p) : undefined)).catch(() => {}).finally(() => this.confirming.delete(p.token));
   }
+  private confirming = new Set<string>();
   private buying = false;
   private async buy(id: string) {
     if (this.buying) return;
@@ -581,7 +587,7 @@ export class App {
     this.pf.gameplayStop();
     try {
       const r = await this.pf.purchase(id);
-      if (r.ok) await this.settle(r.purchase);
+      if (r.ok) this.settle(r.purchase);
       else { track("iap_fail", { productId: id, reason: r.reason }); if (r.reason === "error") this.toast(t("toast.buyError")); }
     } catch { this.toast(t("toast.buyError")); }
     finally { this.buying = false; this.playState(); this.win.refresh(); }
@@ -658,7 +664,9 @@ export class App {
     if (cloud && pickSave(this.g.s, cloud) === cloud) {
       this.queue.push(() => {
         if (this.wiped) return;
-        if (this.ownsTab()) try { localStorage.setItem(KEY, JSON.stringify(cloud)); } catch { /* прочитаем из облака ещё раз */ }
+        // Хранилище браузера закрыто: передаём копию через историю вкладки, иначе после перезагрузки
+        // медленное облако снова не успеет, и так по кругу. Не вышло и это — остаёмся в текущей игре.
+        if (this.ownsTab()) try { localStorage.setItem(KEY, JSON.stringify(cloud)); } catch { try { history.replaceState({ save: cloud }, ""); } catch { return; } }
         this.wiped = true; location.reload();
       });
       return;
@@ -696,6 +704,6 @@ export class App {
     return false;
   }
   /** Для отладки и тестов: стереть прогресс и не записать его обратно при закрытии. */
-  wipe() { this.wiped = true; clearTimeout(this.cloudTimer); localStorage.removeItem(KEY); }
+  wipe() { this.wiped = true; clearTimeout(this.cloudTimer); localStorage.removeItem(KEY); history.replaceState(null, ""); }
 }
 export { getLang };

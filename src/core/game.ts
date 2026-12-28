@@ -972,7 +972,7 @@ export class Game {
     const seen = this.s.purchases.processed;
     if (!cfg || seen.includes(p.token)) return false;
     seen.push(p.token);
-    if (seen.length > 200) seen.splice(0, seen.length - 200);
+    if (seen.length > 1000) seen.splice(0, seen.length - 1000); // помним дольше журнала, иначе сверка копий выдаст старое снова
     const log = this.s.purchases.log;
     log.push({ productId: p.productId, token: p.token });
     if (log.length > 200) log.splice(0, log.length - 200);

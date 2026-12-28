@@ -3,6 +3,8 @@ import type { Lang, Product, Purchase, PurchaseResult, SaveData } from "../core/
 import type { CloudLoad, PlatformAdapter, PlatformId } from "./adapter";
 
 export const INIT_TIMEOUT_MS = 5000;
+/** Сколько ждать ответа на запись и служебные запросы: молчащая площадка не должна держать игру. */
+export const CALL_TIMEOUT_MS = 8000;
 /** Сколько ждать начала рекламы, прежде чем считать, что SDK не ответил. */
 export const AD_START_TIMEOUT_MS = 30_000;
 

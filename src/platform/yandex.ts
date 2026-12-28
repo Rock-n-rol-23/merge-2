@@ -3,6 +3,7 @@ import type { Lang, Product, Purchase, PurchaseResult, SaveData } from "../core/
 import {
   AD_START_TIMEOUT_MS,
   BaseAdapter,
+  CALL_TIMEOUT_MS,
   INIT_TIMEOUT_MS,
   loadScript,
   normalizeLang,
@@ -83,6 +84,7 @@ export class YandexAdapter extends BaseAdapter {
   private queuedSave: SaveData | null = null;
   private queuedAt = 0;
   private saveWaiters: Array<(ok: boolean) => void> = [];
+  private writing = false;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
 
   async init(): Promise<void> {
@@ -207,7 +209,7 @@ export class YandexAdapter extends BaseAdapter {
   // https://yandex.ru/dev/games/doc/ru/sdk/sdk-purchases
   override async getCatalog(): Promise<Product[]> {
     try {
-      const list = (await this.payments?.getCatalog()) ?? [];
+      const list = (this.payments && (await withTimeout<YaProduct[] | null>(this.payments.getCatalog(), CALL_TIMEOUT_MS, null))) ?? [];
       return list.map((p) => ({
         id: p.id,
         price: p.priceValue && p.priceCurrencyCode ? `${p.priceValue} ${p.priceCurrencyCode}` : (p.price ?? ""),
@@ -239,7 +241,8 @@ export class YandexAdapter extends BaseAdapter {
   override async getPendingPurchases(): Promise<Purchase[] | null> {
     try {
       if (!this.payments) return null;
-      const list = (await this.payments.getPurchases()) ?? [];
+      const list = await withTimeout<YaPurchase[] | null>(this.payments.getPurchases(), CALL_TIMEOUT_MS, null);
+      if (!list) return null;
       return Array.from(list, (p) => ({ productId: p.productID, token: p.purchaseToken }));
     } catch (error) {
       warn("getPurchases failed", error);
@@ -250,7 +253,7 @@ export class YandexAdapter extends BaseAdapter {
   // https://yandex.ru/dev/games/doc/ru/sdk/sdk-purchases
   override async consume(purchase: Purchase): Promise<void> {
     try {
-      await this.payments?.consumePurchase(purchase.token);
+      if (this.payments) await withTimeout<void>(this.payments.consumePurchase(purchase.token), CALL_TIMEOUT_MS, undefined);
     } catch (error) {
       warn("consumePurchase failed", error);
     }
@@ -312,24 +315,28 @@ export class YandexAdapter extends BaseAdapter {
   }
 
   // https://yandex.ru/dev/games/doc/ru/sdk/sdk-player
+  // Записи идут строго по одной: опоздавшая старая легла бы поверх новой, уже подтверждённой.
   private async flushSave(): Promise<void> {
+    this.saveTimer = null;
+    if (this.writing) return; // уйдёт следом за текущей
+    this.writing = true;
     const data = Date.now() - this.queuedAt < SAVE_STALE_MS ? this.queuedSave : null;
     const waiters = this.saveWaiters;
     this.queuedSave = null;
     this.saveWaiters = [];
-    this.saveTimer = null;
     this.lastSaveAt = Date.now();
     let ok = false;
     try {
       const player = data && (await this.getPlayer());
       if (player) {
-        await player.setData({ [SAVE_KEY]: data }, true);
-        ok = true;
+        ok = await withTimeout(player.setData({ [SAVE_KEY]: data }, true).then(() => true), CALL_TIMEOUT_MS, false);
       }
     } catch (error) {
       warn("setData failed", error);
     }
+    this.writing = false;
     for (const resolve of waiters) resolve(ok);
+    if (this.queuedSave && !this.saveTimer) void this.flushSave();
   }
 
   // https://yandex.ru/dev/games/doc/ru/sdk/sdk-server-time

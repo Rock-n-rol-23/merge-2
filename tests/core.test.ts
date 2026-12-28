@@ -224,6 +224,13 @@ describe("пузырь, хранилище, сундук, покупки", () =>
     const back = sanitizeSave(JSON.parse(JSON.stringify({ ...a.s, purchases: { ...a.s.purchases, log: [...a.s.purchases.log, 7, { token: 1 }, { token: "x", productId: "нет" }] } })), 1)!;
     expect(back.purchases.log).toEqual(a.s.purchases.log);
   });
+  it("после двухсот покупок сверка копий не выдаёт старую второй раз", () => {
+    const a = game(1).g;
+    for (let i = 0; i < 200; i++) a.applyPurchase({ productId: "gems1", token: `t${i}` });
+    const cloud = structuredClone(a.s); a.applyPurchase({ productId: "gems1", token: "t200" });
+    a.s.savedAt = cloud.savedAt + 1; const gems = a.s.wallet.gems;
+    expect(pickSave(a.s, cloud)!.wallet.gems).toBe(gems);
+  });
   it("ролик за удвоение коробки засчитан, даже если закончился после полуночи", () => {
     const { g, clock } = empty();
     g.claimBox(); const day = g.s.daily.day, gems = g.s.wallet.gems;

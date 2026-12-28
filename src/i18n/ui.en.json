@@ -141,11 +141,11 @@
   "guide.merge": "1. Merge matching items",
   "guide.merge.text": "Drag an item onto one just like it. Two become one new item: two nails make a hammer, two hammers make a screwdriver.",
   "guide.gen": "2. Get new items",
-  "guide.gen.text": "Tap the toolbox and an item appears on the board. Each tap costs 1 energy. Energy refills by itself: +1 every {m} minutes.",
+  "guide.gen.text": "Tap the toolbox and an item appears on the board. Each tap costs 1 energy. Energy refills by itself: +1 every {m} minutes. A shed, a stove and others come later: each gives its own items.",
   "guide.orders": "3. Complete orders",
   "guide.orders.text": "Order cards show what your neighbours need. When it is all on the board, the card turns green. Tap it to get coins and often stars.",
   "guide.repair": "4. Repair the house",
-  "guide.repair.text": "When you have enough stars and coins, the Manor button turns red. Tap it, then tap Repair. The story continues after each repair.",
+  "guide.repair.text": "When you have enough stars and coins, the Manor button turns red. Tap it, then tap Repair. Some repairs continue the story.",
   "guide.trouble": "If you get stuck",
   "guide.cells": "Crates, webs and locks",
   "guide.cells.text": "A crate opens when you merge items on a cell next to it. Free a webbed item by dragging a matching one onto it. Locks open as you repair the house.",
@@ -162,5 +162,6 @@
   "guide.bubble.text": "This is a bonus item you can buy with gems. If you leave it, the bubble pops after {s} seconds and leaves a coin.",
   "guide.save": "The game saves itself",
   "guide.save.text": "Progress is kept in this browser on this device. On another device or in a private window the game starts over.",
-  "guide.play": "Play"
+  "guide.play": "Play",
+  "guide.later": "Storage and the shop appear after the first repairs."
 }

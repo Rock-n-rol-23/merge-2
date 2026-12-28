@@ -33,8 +33,14 @@ export class Windows {
   private from: Element | null = null;
   constructor(private g: Game, private h: WinHooks) {
     this.root.append(el("div", { class: "scrim", onclick: () => this.close() }), this.body);
+    // Второе нажатие двойного щелчка по кнопке поля приходится уже в открывшееся окно.
+    this.root.addEventListener("click", (e) => { if (performance.now() - this.openedAt < 300) { e.stopPropagation(); e.preventDefault(); } }, true);
+    const touch = (e: TouchEvent) => { this.touch = e.touches.length > 0; };
+    for (const k of ["touchstart", "touchend", "touchcancel"] as const) this.root.addEventListener(k, touch, { passive: true });
+    this.root.addEventListener("scroll", () => { this.scrolledAt = performance.now(); }, true);
     addEventListener("keydown", (e) => { if (e.key === "Escape" && this.kind) this.close(); });
   }
+  private openedAt = -1e9; private touch = false; private scrolledAt = -1e9; private later = 0;
   get isOpen() { return !!this.kind; }
 
   open(kind: Kind, data?: { level: number; gems: number }) {
@@ -47,15 +53,16 @@ export class Windows {
       menu: () => t("menu.title"), book: () => t("book.title"), tasks: () => t("tasks.title"), calendar: () => t("calendar.title"), level: () => t("level.title", { n: data?.level ?? 0 }), guide: () => t("guide.title"),
     };
     if (!this.kind) this.from = document.activeElement;
-    this.kind = kind; this.lock = performance.now() + 250;
+    this.kind = kind; this.openedAt = performance.now(); this.touch = false; this.lock = 0;
     this.render = () => {
       const scroll = this.body.querySelector(".scroll")?.scrollTop ?? 0;
       const sc = el("div", { class: "scroll" }, ...views[kind]().filter((x): x is Node => !!x));
       this.body.className = `win w-${kind}`;
       this.body.setAttribute("aria-label", titles[kind]());
       this.body.replaceChildren(el("h2", {}, titles[kind]()), el("button", { class: "x", "aria-label": t("win.close"), onclick: () => this.close() }, icon("close")), sc);
-      sc.scrollTop = scroll;
+      if (scroll) { sc.scrollTop = scroll; requestAnimationFrame(() => requestAnimationFrame(() => { this.scrolledAt = -1e9; })); } // это прокрутил не игрок
     };
+    this.body.replaceChildren(); // новое окно открывается с начала, а не с прокрутки прежнего
     this.render();
     this.root.hidden = false;
     this.root.classList.remove("out");
@@ -63,8 +70,13 @@ export class Windows {
     clearInterval(this.timer);
     if (kind === "energy" || kind === "shop") this.timer = window.setInterval(() => this.refresh(), 1000);
   }
-  /** Перерисовать, но не выбивать кнопку из-под пальца: пока её держат, ждём. */
-  refresh() { if (this.kind && !this.body.querySelector("button:active")) this.render(); }
+  /** Перерисовать, но не выбивать кнопку или прокрутку из-под пальца: пока её держат, ждём. */
+  refresh() {
+    clearTimeout(this.later);
+    if (!this.kind) return;
+    if (this.touch || performance.now() - this.scrolledAt < 250 || this.body.querySelector("button:active")) this.later = window.setTimeout(() => this.refresh(), 280);
+    else this.render();
+  }
   close() {
     const k = this.kind; if (!k) return;
     this.kind = null; clearInterval(this.timer);
@@ -190,10 +202,11 @@ export class Windows {
       box("orders", [item("tools.3"), icon("check"), icon("coin"), icon("star")]),
       box("repair", [icon("manor", "one"), icon("hammer")]),
       el("h3", {}, t("guide.trouble")),
-      box("cells", [item("crate"), item("web"), item("lock")]),
+      box("cells", [item("crate"), el("span", { class: "under" }, item("tools.2"), item("web")), item("lock")]),
       box("full", [icon("storage", "one"), icon("coin")], { s: B.undoSec }),
       box("energy", [icon("energy", "one"), item("giftbox")], { n: B.dailyBox.energy ?? 0 }),
       box("rest", [icon("clock", "one")]),
+      this.g.s.ftue.done ? null : el("p", { class: "dim" }, t("guide.later")),
       el("h3", {}, t("guide.extra")),
       box("chests", [item("chest:wood"), item("chest:gold"), item("coins.3"), item("gems.2")], { m: B.chests.gold!.openSec / 60 }),
       box("bubble", [item("tools.4"), icon("gem")], { s: B.bubble.lifeSec }),
