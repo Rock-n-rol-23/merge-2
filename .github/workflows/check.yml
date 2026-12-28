@@ -1,4 +1,5 @@
 # То же, что запускают на компьютере: npm run verify и npm run play.
+# Из main после зелёных проверок сборка выкладывается на GitHub Pages.
 name: check
 on:
   pull_request:
@@ -8,7 +9,7 @@ permissions:
   contents: read
 concurrency:
   group: check-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -38,3 +39,29 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: node tests/e2e/play.mjs ${{ matrix.scenario }}
+  pages:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [verify, play]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+      - id: deploy
+        uses: actions/deploy-pages@v5
