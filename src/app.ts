@@ -25,6 +25,8 @@ const KEY = "lighthouse-manor.save", OWNER = "lighthouse-manor.tab";
 const AWAY_MS = 30_000;
 /** Сколько старт ждёт облако. Не ответило — играем, сверим позже. */
 const CLOUD_START_MS = 3500;
+/** Пауза на любование после ремонта: видно только обновлённое место, окна и разговор ждут. Касание пропускает. */
+const ADMIRE_MS = 1000;
 const scenes = story.scenes as Record<string, { who: string; mood: string }[]>;
 const chapterEnd = story.chapterEnd as Record<string, string>;
 const CUR_ICON: Record<Currency, string> = { energy: "energy", coins: "coin", gems: "gem", stars: "star" };
@@ -45,6 +47,8 @@ export class App {
   private panel = el("div", { class: "mpanel" });
   private sceneHit = el("div", { class: "scenehit" });
   private dialog = el("div", { class: "dialog", hidden: true });
+  /** Прозрачный слой на время паузы после ремонта: касание в любом месте её пропускает и ничего под собой не нажимает. */
+  private hold = el("div", { class: "hold", hidden: true });
   private toastQueue: string[] = [];
   private toasts = el("div", { class: "toasts", role: "status", "aria-live": "polite" });
   private gift = el("button", { class: "gift", hidden: true });
@@ -112,7 +116,7 @@ export class App {
     this.gift.addEventListener("click", () => { this.audio.unlock(); g.placePending(); });
     this.sceneHit.addEventListener("click", () => this.manor.tap());
     this.frame.prepend(this.hud.root, this.orders.root, this.hit, this.bottom, this.head, this.sceneHit, this.panel);
-    this.frame.append(this.gift, this.toasts, this.dialog);
+    this.frame.append(this.gift, this.toasts, this.dialog, this.hold);
     this.win = new Windows(g, {
       ad: (p) => this.watch(p), adsAvailable: () => this.ads.available, canBuy: (id) => this.canBuy(id),
       buy: (id) => void this.buy(id), catalog: () => this.catalog, settings: () => this.applySettings(),
@@ -500,12 +504,24 @@ export class App {
     if (!this.g.repair(id)) return;
     this.frame.classList.add("cinema");
     await this.manor.restore(id, { dust: () => this.audio.dust(), restore: () => this.audio.restore() });
+    // Дальше разговор: панель задачи уходит сразу, чтобы не мелькать секунду перед ним.
+    const talk = !!this.pendingScene();
+    if (talk) this.tuckPanel(true);
     this.frame.classList.remove("cinema");
     this.drawManor();
+    if (talk || this.ads.canInterstitial()) await this.admire();
     await this.playScenes();
     void this.manor.preload(this.zoneNow());
     if (this.zoneNow() !== this.viewZone && this.g.nextTask()) { this.viewZone = this.zoneNow(); await this.manor.show(this.viewZone, this.g.s.manor.done); this.drawManor(); }
     await this.ads.interstitial("repair");
+  }
+
+  /** Секунда тишины после ремонта: ни разговор, ни реклама не закрывают то, что только что починили. Касание или клавиша пропускают. */
+  private async admire() {
+    const skip = () => this.manor.tap();
+    this.hold.hidden = false; this.hold.onclick = skip; addEventListener("keydown", skip, true);
+    await this.manor.admire(ADMIRE_MS);
+    this.hold.hidden = true; this.hold.onclick = null; removeEventListener("keydown", skip, true);
   }
 
   // ───────── сюжет ─────────

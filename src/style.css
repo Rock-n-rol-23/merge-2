@@ -86,6 +86,8 @@ button{transition:transform .1s var(--out)}
 .cinema :is(.hud,.mhead,.mpanel){opacity:.25;pointer-events:none}.hud{transition:opacity .25s}
 /* пока идёт разговор, панель задачи убрана: портрет и реплика ничего под собой не обрезают */
 .talking .mpanel{opacity:0;pointer-events:none;transition-duration:.18s}
+/* пауза на любование после ремонта: прозрачный слой ловит касание, которое её пропускает */
+.hold{inset:0;z-index:7}
 
 /* кнопки и окна */
 .btn{min-height:46px;padding:6px 14px;border-radius:14px;background:#ecd6b0;display:inline-flex;align-items:center;justify-content:center;gap:5px;font-weight:900;font-size:16px;box-shadow:0 3px 0 #c9a878}
