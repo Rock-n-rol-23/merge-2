@@ -46,6 +46,8 @@ export interface Balance extends Omit<Raw, "chains" | "generators" | "orders" | 
   generatorLevels: { max: number; extraCharges: number; shift: number[]; gifts: Record<string, string> };
   orders: {
     slots: number;
+    /** Ступени открытия слотов: после ремонта after обычных заказов становится slots. */
+    slotUnlock: { after: string; slots: number }[];
     mix: Record<Difficulty, number>;
     storyStars: number[];
     bonus: { perDay: number; lifeSec: number; minGapSec: number; firstAfterSec: number; multiplier: number };

@@ -70,7 +70,8 @@ export class Hud {
 export class OrdersBar {
   root = el("section", { class: "orders" });
   private cards = new Map<number, { el: HTMLElement; o: Order; key: string }>();
-  constructor(private g: Game, private deliver: (id: number, card: HTMLElement) => void) {}
+  private tip: HTMLElement | null = null;
+  constructor(private g: Game, private deliver: (id: number, card: HTMLElement) => void, private toManor: () => void = () => {}) {}
   card(id: number) { return this.cards.get(id)?.el; }
   get ready() { return [...this.cards.values()].find((c) => c.el.classList.contains("ready"))?.el; }
   update(reduced: boolean) {
@@ -109,5 +110,19 @@ export class OrdersBar {
       }
       if (o.expiresAt) { const n = c.el.querySelector(".ttl"); if (n) n.textContent = fmtTime(o.expiresAt - now); }
     }
+    this.repairTip(reduced);
+  }
+  /**
+   * Обучающий заказ сдан, а первый ремонт ещё впереди: новых заказов пока нет, и свободное место
+   * на панели занимает подсказка. Она ведёт туда же, куда кнопка «Усадьба».
+   */
+  private repairTip(reduced: boolean) {
+    const s = this.g.s, show = !this.g.orderSlots() && s.orders.length < B.ftue.orders.length && this.g.canRepair();
+    if (!show) { this.tip?.remove(); this.tip = null; return; }
+    if (this.tip?.isConnected) return;
+    const n = this.tip = el("button", { class: "order tip", "aria-label": t("coach.porch"), onclick: () => this.toManor() },
+      el("span", { class: "wants" }, el("span", { class: "want" }, icon("hammer"))), el("span", { class: "go" }, el("span", { class: "word" }, t("coach.porch"))));
+    this.root.append(n);
+    if (!reduced) n.animate([{ opacity: 0, transform: "translateX(-28px)" }, { opacity: 1, transform: "none" }], { duration: 260, easing: "cubic-bezier(.2,.9,.3,1.1)", delay: 90, fill: "backwards" });
   }
 }

@@ -141,6 +141,8 @@
   "coach.repair": "You have enough stars! Tap Manor and repair the house",
   "coach.collect": "Make what the orders ask for: merge matching items",
   "coach.more": "Tap the toolbox: you need more items",
+  "coach.porch": "Repair the porch",
+  "toast.chestHint": "A chest! Double-tap it to open",
   "guide.title": "How to play",
   "guide.goal": "Your goal is to restore the old house by the lighthouse. Merge items, give them to your neighbours and spend the stars you earn on repairs.",
   "guide.merge": "1. Merge matching items",

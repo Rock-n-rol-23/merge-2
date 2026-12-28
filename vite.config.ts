@@ -19,6 +19,8 @@ export default defineConfig(({ mode }) => {
       assetsInlineLimit: 0,
       chunkSizeWarningLimit: 900,
     },
-    test: { environment: "node", include: ["tests/**/*.test.ts"] },
+    // silent: false — таблицу метрик бота видно и там, где vitest по умолчанию прячет вывод прошедших тестов.
+    // TZ: игровой день сменяется в местную полночь, поэтому без общего пояса бот на разных машинах играл бы по-разному.
+    test: { environment: "node", include: ["tests/**/*.test.ts"], silent: false, env: { TZ: "UTC" } },
   };
 });

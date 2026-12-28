@@ -73,10 +73,15 @@ export class Game {
       if (isGenerator(id)) p.charges = this.genCap(p);
       this.s.board[at[0]! + at[1]! * COLS] = { s: CellState.Open, p };
     }
+    this.trainingOrders();
+    this.commit();
+  }
+  /** Обучающие заказы из balance.json: по одному на слот, занятые слоты не трогаем. */
+  private trainingOrders() {
     B.ftue.orders.forEach((o, slot) => {
+      if (this.s.orders.some((x) => x.slot === slot)) return;
       this.s.orders.push({ ...o, items: [...o.items], id: ++this.s.orderSeq, slot, diff: "easy" });
     });
-    this.commit();
   }
 
   private make(id: string): Piece { return { uid: ++this.s.uidSeq, id }; }
@@ -266,6 +271,11 @@ export class Game {
     if (i < 0) { this.s.pending.push(p); this.emit({ t: "pending" }); return; }
     this.s.board[i]!.p = p;
     this.emit({ t: "place", index: i, piece: p, how: "pending" });
+    this.chestTip(p);
+  }
+  /** Сундук лёг на поле, а игрок ещё ни одного не открывал: говорим, как открыть. */
+  private chestTip(p: Piece) {
+    if (isChest(p.id) && !this.s.stats.chests) this.emit({ t: "toast", key: "toast.chestHint" });
   }
   placePending(): boolean {
     this.tick();
@@ -276,6 +286,7 @@ export class Game {
     this.s.board[i]!.p = p;
     this.emit({ t: "place", index: i, piece: p, how: "pending" });
     this.emit({ t: "pending" });
+    this.chestTip(p);
     this.commit();
     return true;
   }
@@ -560,6 +571,7 @@ export class Game {
     }
     this.clearUndo();
     c.p = null;
+    this.s.stats.chests++;
     this.emit({ t: "remove", index: i, how: "open" });
     for (let k = 0; k < cfg.drops; k++) {
       const p = this.make(this.rng.weighted(cfg.table).item);
@@ -643,13 +655,29 @@ export class Game {
     const open = Object.entries(B.generators).filter(([id]) => this.hasGenerator(id)).map(([, g]) => g.chain);
     return open.length ? open : [B.generators.toolbox!.chain];
   }
+  /**
+   * Сколько слотов обычных заказов открыто сейчас. Ступени заданы в balance.json (orders.slotUnlock):
+   * каждая открывается названным ремонтом. До первой ступени обычных заказов нет.
+   */
+  orderSlots(): number {
+    const done = this.s.manor.done;
+    return B.orders.slotUnlock.reduce((n, u) => (done.includes(u.after) ? Math.max(n, Math.min(u.slots, B.orders.slots)) : n), 0);
+  }
   private tickOrders() {
     const s = this.s, t = this.now;
     const before = s.orders.length;
     s.orders = s.orders.filter((o) => !o.expiresAt || o.expiresAt > t);
     let changed = s.orders.length !== before;
-    // Третий слот открывается после первого ремонта: в FTUE не отвлекаем.
-    const slots = s.manor.done.length ? B.orders.slots : 0;
+    // До первого ремонта на панели только обучающие заказы, новые не выдаются: не отвлекаем от
+    // первого ремонта. Дальше слоты открываются ступенями, см. orderSlots(). Заказ в слоте, который
+    // ещё не открыт (сохранение до этого правила), остаётся до сдачи и больше не пополняется.
+    const slots = this.orderSlots();
+    // Обучающие заказы пропали (битое сохранение), а на ремонт не хватает: без них звёзд не добыть.
+    if (!slots && !this.canRepair() && !s.orders.some((o) => o.stars > 0)) {
+      const n = s.orders.length;
+      this.trainingOrders();
+      changed ||= s.orders.length !== n;
+    }
     for (let slot = 0; slot < slots; slot++) {
       if (s.orders.some((o) => o.slot === slot)) continue;
       s.orders.push(this.makeOrder(slot));
@@ -1058,7 +1086,7 @@ export function createSave(now: number, seed: number): SaveData {
     calendar: { claimed: 0, lastDay: "" },
     ftue: { step: 0, done: false },
     purchases: { noAds: false, starter: false, starterOfferAt: 0, processed: [], log: [] },
-    stats: { firstSeenAt: now, sessions: 0, merges: 0, taps: 0, orders: 0, playSec: 0, interstitials: 0, energyEmpty: 0 },
+    stats: { firstSeenAt: now, sessions: 0, merges: 0, taps: 0, orders: 0, playSec: 0, interstitials: 0, energyEmpty: 0, chests: 0 },
     settings: { music: true, sfx: true },
   };
 }

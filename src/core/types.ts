@@ -141,6 +141,8 @@ export interface SaveData {
     playSec: number;
     interstitials: number;
     energyEmpty: number;
+    /** Сколько сундуков открыто: пока ни одного, новый сундук приходит с подсказкой. */
+    chests: number;
   };
   settings: { music: boolean; sfx: boolean; lang?: Lang; reducedMotion?: boolean };
 }

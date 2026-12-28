@@ -50,7 +50,9 @@
     "gems": [5, 10], "energy": 50
   },
   "orders": {
+    "comment": "slotUnlock — сколько слотов обычных заказов открыто после названного ремонта. До первой ступени на панели только обучающие заказы из ftue.orders. Последняя ступень равна slots; срочный заказ сверх них приходит после конца обучения.",
     "slots": 3,
+    "slotUnlock": [{ "after": "porch.steps", "slots": 2 }, { "after": "porch.door", "slots": 3 }],
     "mix": { "easy": 0.5, "medium": 0.35, "hard": 0.15 },
     "easy": { "items": [1, 1], "levels": [2, 4], "coins": [5, 12], "xp": [4, 8], "stars": [0, 0] },
     "medium": { "items": [2, 2], "levels": [4, 6], "coins": [15, 30], "xp": [12, 22], "stars": [0, 0] },
