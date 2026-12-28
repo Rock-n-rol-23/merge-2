@@ -72,6 +72,9 @@ const audit = (p, scope) => S(p, (sel) => {
  * Диалог и панель задачи (DES-02). Меряем настоящие прямоугольники с экрана, поэтому раскладка может быть любой;
  * размеры приводим к пикселям фрейма на случай, если он растянут через transform.
  */
+/** Средняя яркость куска экрана, 0…1: снимок уменьшается до 64×64 прямо в странице. */
+const lum = async (p, clip) => { const b64 = (await p.screenshot({ clip, type: "png" })).toString("base64"); return S(p, async (b64) => { const raw = atob(b64), u = new Uint8Array(raw.length); for (let i = 0; i < raw.length; i++) u[i] = raw.charCodeAt(i);
+  const im = await createImageBitmap(new Blob([u], { type: "image/png" })), c = new OffscreenCanvas(64, 64), x = c.getContext("2d"); x.drawImage(im, 0, 0, 64, 64); const d = x.getImageData(0, 0, 64, 64).data; let s = 0; for (let i = 0; i < d.length; i += 4) s += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]; return s / (d.length / 4) / 255; }, b64); };
 const overlap = (p) => S(p, () => {
   const fr = document.querySelector(".frame"), f = fr.getBoundingClientRect(), k = f.width / fr.offsetWidth || 1, R = (n) => n.getBoundingClientRect();
   const alpha = (n) => { let a = 1; for (let x = n; x && x !== document.documentElement; x = x.parentElement) a *= parseFloat(getComputedStyle(x).opacity); return a; };
@@ -418,7 +421,7 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
     await ya.close(); rmSync(`node_modules/.vite-e2e-ya-${process.pid}`, { recursive: true, force: true });
   },
   async windows() {
-    for (const [w, h, lang] of [[360, 640, "ru"], [375, 667, "en"], [1280, 800, "ru"], [1440, 900, "en"], [740, 360, "ru"], [667, 375, "ru"]]) {
+    for (const [w, h, lang] of [[360, 640, "ru"], [375, 667, "en"], [1280, 800, "ru"], [1440, 900, "en"], [1440, 900, "ru"], [740, 360, "ru"], [740, 360, "en"], [667, 375, "ru"]]) {
       const p = await open({ w, h, lang }); await grow(p, 20);
       await S(p, () => { const g = window.__game.g; g.s.wallet = { energy: 87, coins: 123456, gems: 98765, stars: 88 }; g.s.collection.found = ["tools.1", "tools.2", "garden.1", "sea.8", "light.6"]; g.s.storage.items = [{ uid: 9e5, id: "sea.8" }]; g.s.purchases.starterOfferAt = g.now; g.tick(); window.__game.refresh(); });
       for (const k of ["energy", "shop", "storage", "menu", "book", "tasks", "calendar", "level", "guide"]) {
@@ -452,7 +455,7 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
     }
   },
   async screens() {
-    for (const [w, h, lang] of [[360, 640, "ru"], [375, 667, "ru"], [375, 812, "en"], [768, 1024, "ru"], [1024, 768, "en"], [1280, 800, "ru"], [1440, 900, "ru"], [1920, 1080, "en"], [2000, 1250, "ru"], [844, 390, "ru"], [740, 360, "ru"], [667, 375, "en"], [640, 360, "ru"], [560, 560, "ru"], [600, 580, "en"], [760, 560, "ru"], [800, 600, "en"]]) {
+    for (const [w, h, lang] of [[360, 640, "ru"], [375, 667, "ru"], [375, 812, "en"], [768, 1024, "ru"], [1024, 768, "en"], [1280, 800, "ru"], [1440, 900, "ru"], [1920, 1080, "en"], [2000, 1250, "ru"], [844, 390, "ru"], [740, 360, "ru"], [667, 375, "en"], [640, 360, "ru"], [560, 560, "ru"], [600, 580, "en"], [760, 560, "ru"], [800, 600, "en"], [1440, 900, "en"], [740, 360, "en"]]) {
       const p = await open({ w, h, lang }); await grow(p, 20);
       await S(p, () => { const a = window.__game, g = a.g; g.s.wallet = { energy: 100, coins: 12345, gems: 999, stars: 3 }; const free = g.s.board.map((c, i) => [c, i]).filter(([c]) => c.s === 0 && !c.p).map(([, i]) => i);
         ["tools.5", "tools.7", "tools.8", "garden.6", "garden.8", "kitchen.5", "kitchen.7", "sea.4", "sea.8", "textile.5", "light.6", "coins.4", "gems.4", "chest:gold"].forEach((id, k) => { if (free[k] !== undefined) g.s.board[free[k]].p = { uid: ++g.s.uidSeq, id }; });
@@ -478,6 +481,8 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       ok(L.mode === mode, `${at}: раскладка ${L.mode}, ждали ${mode}`);
       ok(L.air >= (Math.min(w, h) >= 700 ? 14 : 4) && f.x >= L.air - 1 && f.y >= L.air - 1 && f.x + f.width <= w - L.air + 1 && f.y + f.height <= h - L.air + 1, `${at}: вокруг игры воздух ${L.air} px, фрейм ${Math.round(f.x)},${Math.round(f.y)} ${Math.round(f.width)}×${Math.round(f.height)}`);
       const cell = L.board.cell * L.scale; ok(cell <= 181 && (mode !== "wide" || L.board.h * L.scale >= (h - L.air * 2) * 0.9 || cell > 176 || f.width >= w - L.air * 2 - 8), `${at}: поле занимает высоту окна или игра — всю его ширину, клетка ${cell.toFixed(0)} px`);
+      // Побережье по бокам не спорит с игрой: карточка игры заметно светлее обеих полос.
+      if (f.x >= 60) { const game = await lum(p, { x: f.x + 8, y: f.y + 8, width: f.width - 16, height: f.height - 16 }), left = await lum(p, { x: 0, y: 0, width: f.x - 4, height: h }), right = await lum(p, { x: f.x + f.width + 4, y: 0, width: w - f.x - f.width - 4, height: h }); ok(game - Math.max(left, right) >= 0.15, `${at}: яркость игры ${game.toFixed(2)}, побережья ${left.toFixed(2)} и ${right.toFixed(2)}`); }
       // Просторные колонки (заказы списком, плитка усадьбы) — только когда им хватает ширины; в тесном окне они как на телефоне на боку.
       const roomy = await S(p, () => document.body.classList.contains("desk")); ok(roomy === (mode === "wide" && L.orders.w >= 190), `${at}: просторные колонки ${roomy} при ширине колонки ${L.orders.w}`);
       const tight = await audit(p, ".frame"); ok(!tight.length, `${at}: ${tight.slice(0, 5).join(" | ")}`); await shot(p, `desk-${w}x${h}`);
@@ -527,6 +532,20 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       ok((await state(p)).manor.done.length === 1 && (await S(p, () => window.__game.screen)) === "manor", tag + ": касания в диалоге ничего не нажали под ним");
       await grow(p, 17); await S(p, () => { const a = window.__game, g = a.g; g.s.story.seen = g.s.story.seen.filter((x) => x !== "ch1.end"); g.s.wallet = { energy: 9, coins: 999, gems: 9, stars: 9 }; a.viewZone = a.zoneNow(); return a.manor.show(a.viewZone, g.s.manor.done).then(() => a.drawManor()); }); await p.waitForTimeout(400); await skip(p);
       got = await talkThrough(p, tag + ", конец главы 1", "talk-end-" + w + "x" + h); ok(got.night && got.tbc === 1, tag + ": ночная сцена и карточка главы показаны " + JSON.stringify(got));
+      ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
+    }
+    // DES-06: поворот посреди разговора. Диалог встаёт по новой раскладке, а не остаётся в старой; реплика та же.
+    {
+      const p = await open({ w: 375, h: 667 }); await S(p, () => { const a = window.__game; a.g.s.wallet.stars = 1; a.g.s.stats.merges = 3; return a.goManor(); }); await p.waitForTimeout(400);
+      await p.locator(".repair").click(); await p.waitForTimeout(1100); await p.locator(".scenehit").click({ force: true }); await p.waitForTimeout(350); await p.locator(".scenehit").click({ force: true }); await p.waitForSelector(".dialog:visible", { timeout: 8000 * K });
+      const settle = async () => { await p.waitForTimeout(450); await p.waitForFunction(() => document.querySelector(".dialog").getAnimations({ subtree: true }).every((a) => a.playState !== "running"), null, { timeout: 4000 * K }).catch(() => {}); return overlap(p); };
+      const m0 = await settle(); ok(!m0.side && !m0.bad.length, "поворот: до поворота панель снизу " + JSON.stringify(m0.bad));
+      await p.setViewportSize({ width: 740, height: 360 }); const m1 = await settle(); await shot(p, "talk-rotate-wide");
+      ok(m1.side && m1.onScene && !m1.bad.length && m1.out <= 0.5 && m1.lap <= 12.5 && Math.abs(m1.gap - 16) <= 1 && m1.text === m0.text, "поворот набок посреди разговора: диалог на картинке места, реплика та же " + JSON.stringify({ side: m1.side, onScene: m1.onScene, bad: m1.bad, out: m1.out, lap: m1.lap, gap: m1.gap }));
+      await p.setViewportSize({ width: 375, height: 667 }); const m2 = await settle(); await shot(p, "talk-rotate-back");
+      ok(!m2.side && !m2.bad.length && m2.out <= 0.5 && m2.rise <= 0.355 && Math.abs(m2.gap - 16) <= 1 && m2.text === m0.text, "поворот обратно посреди разговора: " + JSON.stringify({ side: m2.side, bad: m2.bad, out: m2.out, rise: m2.rise, gap: m2.gap }));
+      await p.setViewportSize({ width: 1440, height: 900 }); const m3 = await settle(); ok(m3.side && m3.onScene && !m3.bad.length && m3.out <= 0.5 && m3.text === m0.text, "окно развернули на большой экран посреди разговора: " + JSON.stringify({ side: m3.side, onScene: m3.onScene, bad: m3.bad, out: m3.out }));
+      const got = await talkThrough(p, "после поворотов", "talk-rotate-end"); ok(got.left + got.right >= 1 && (await state(p)).manor.done.length === 1, "поворот: разговор дочитан, ремонт один " + JSON.stringify(got));
       ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
     }
   },
