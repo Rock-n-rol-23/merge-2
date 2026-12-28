@@ -399,7 +399,7 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
   },
   async talk() {
     // DES-02: портрет и реплика не закрывают карточку задачи, после диалога она на месте. Алиса слева, Марк справа, ночная сцена и карточка конца главы 1.
-    for (const [w, h, lang] of [[360, 640, "ru"], [375, 667, "ru"], [375, 812, "en"], [740, 360, "ru"], [1440, 900, "ru"]]) {
+    for (const [w, h, lang] of [[360, 640, "ru"], [375, 667, "ru"], [375, 812, "en"], [740, 360, "ru"], [1440, 900, "ru"], [640, 360, "en"]]) {
       const tag = w + "×" + h + " " + lang, skip = async (p) => { await p.locator(".repair").click(); await p.waitForTimeout(1100); await p.locator(".scenehit").click({ force: true }); await p.waitForTimeout(350); await p.locator(".scenehit").click({ force: true }); await p.waitForSelector(".dialog:visible", { timeout: 8000 * K }); };
       const p = await open({ w, h, lang }); await S(p, () => { const a = window.__game; a.g.s.wallet.stars = 1; a.g.s.stats.merges = 3; return a.goManor(); }); await p.waitForTimeout(400); await skip(p);
       let got = await talkThrough(p, tag, "talk-" + w + "x" + h); ok(got.left && got.right, tag + ": первый ремонт — реплики слева и справа " + JSON.stringify(got));
@@ -424,6 +424,19 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       console.log("  " + w + "×" + h + ", изменилось после ремонтов 1–6, %: " + out.join("; "));
       ok(!low.length, w + "×" + h + ": ремонт почти не виден — " + low.join(", ")); ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
     }
+    // Слой без паутины считается в игре и может опоздать к картинке: вход в усадьбу сразу после загрузки, вкладка другого места.
+    // Тогда он проявляется за 300 мс, а не встаёт рывком, и картинка в итоге та же, что с готовым слоем.
+    const p = await open(); await grow(p, 0); await S(p, () => window.__game.goManor()); await p.waitForTimeout(500); const z = ZONES[2], done = z.tasks.slice(0, 3);
+    const seen = await S(p, ([zone, list, limit]) => new Promise((res) => { const m = window.__game.manor, out = [], t0 = performance.now();
+      const tick = () => { const on = m.zone === zone, a = m.clean ? m.clean.alpha : -1; if (on) out.push(+a.toFixed(3)); if ((on && a > 0.999) || performance.now() - t0 > limit) res(out); else requestAnimationFrame(tick); };
+      void m.show(zone, list); requestAnimationFrame(tick); }), [z.id, done, 8000 * K]);
+    const from = seen.findIndex((a) => a >= 0), fade = from < 0 ? [] : seen.slice(from), mid = new Set(fade.filter((a) => a > 0.01 && a < 0.99)).size;
+    ok(from > 0, "паутина: слой должен был опоздать к картинке, иначе проверять нечего " + JSON.stringify(seen.slice(0, 6)));
+    ok(fade.length > 0 && fade[0] <= 0.5 && fade.at(-1) > 0.999 && mid >= 3 && fade.every((a, i) => !i || a >= fade[i - 1]), "паутина: опоздавший слой встал рывком, прозрачность по кадрам " + JSON.stringify(fade.slice(0, 12)));
+    await frames2(p); const late = await sceneShot(p); await S(p, ([zone, list]) => window.__game.manor.show(zone, list), [z.id, done]); await frames2(p); if (soft) await p.waitForTimeout(400);
+    const same = await compare(p, [late, await sceneShot(p)]); ok(same.changed[0] < 0.003, "паутина: после проявления картинка отличается от обычной на " + (same.changed[0] * 100).toFixed(2) + " % пикселей");
+    console.log("  опоздавший слой без паутины: " + from + " кадров без него, проявление по кадрам " + fade.slice(0, 8).join(" "));
+    ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
   },
   async restore() {
     // DES-01 на живой сцене: первый ремонт без пропуска, пауза на любование перед разговором, искры вместо конфетти.
@@ -453,6 +466,11 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
     await p.waitForFunction(() => window.__marks.end, null, { timeout: 3000 * K }); ok(Date.now() - t0 < 700 * K, "пропуск: сцена кончилась через " + (Date.now() - t0) + " мс после касания");
     await p.mouse.click(20, 20); await p.waitForFunction(() => window.__marks.talk, null, { timeout: 900 * K }).then(() => ok(true), () => ok(false, "касание не пропустило паузу на любование")); let m = await marks(p); ok(m.talk - m.end < 700 * K, "пауза пропущена за " + Math.round(m.talk - m.end) + " мс");
     await same(p, "пропуск");
+    // Второй ремонт вживую, тоже с пропуском: сцена приходит ровно к той картинке, какой место показывается готовым (её по всем 54 ремонтам сверяет warm).
+    await S(p, () => { const a = window.__game, t = a.g.nextTask(), m = window.__marks; a.g.s.wallet.stars = t.stars; a.g.s.wallet.coins = Math.max(a.g.s.wallet.coins, t.coins); m.start = m.end = m.talk = undefined; a.drawManor(); });
+    await p.locator(".repair").click(); await p.waitForTimeout(1150); await p.locator(".scenehit").click({ force: true }); await p.waitForFunction(() => window.__marks.talk, null, { timeout: 6000 * K }); const live2 = await settled(p);
+    ok((await state(p)).manor.done.length === 2, "второй ремонт сделан"); await S(p, () => { const a = window.__game; return a.manor.show("porch", a.g.s.manor.done); }); await frames2(p); if (soft) await p.waitForTimeout(400);
+    const d2 = await compare(p, [live2, await sceneShot(p)]); ok(d2.changed[0] < 0.003, "второй ремонт: картинка после живой сцены отличается от готовой на " + (d2.changed[0] * 100).toFixed(2) + " % пикселей");
     // Последний ремонт места: конфетти, а не искры.
     await grow(p, 5); await S(p, () => { const a = window.__game; a.g.s.wallet.stars = 9; window.__marks.confetti = window.__marks.sparks = 0; return a.manor.show("porch", a.g.s.manor.done).then(() => a.drawManor()); }); await p.waitForTimeout(300);
     await p.locator(".repair").click(); await p.waitForTimeout(1150); await p.locator(".scenehit").click({ force: true }); await p.waitForFunction(() => !window.__game.manor.playing, null, { timeout: 4000 * K }); m = await marks(p);
@@ -469,6 +487,29 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
     // Перезагрузка посреди сцены: ремонт на месте, картинка та же.
     p = await open(); await first(p); await p.locator(".repair").click(); await p.waitForTimeout(900); await p.reload(); await p.waitForFunction(() => window.__game?.hud); await p.waitForSelector(".dialog:visible", { timeout: 6000 * K });
     await same(p, "перезагрузка посреди сцены"); ok((await state(p)).manor.done.length === 1, "ремонт пережил перезагрузку"); ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
+    // Клавиатура. Enter, пробел и Escape закрывают паузу на любование, но реплику, которая открывается следом, не листают: её ещё не видели.
+    // Удержанная клавиша листает одну реплику, а не все подряд. Tab паузу не трогает, и фокус после неё стоит на реплике.
+    const say = JSON.parse(readFileSync(new URL("../../src/i18n/content.ru.json", import.meta.url), "utf8")), told = (p) => S(p, () => ({ ...window.__marks, lines: window.__told, focus: document.activeElement === document.querySelector(".dialog .bubble") }));
+    const listen = (p) => S(p, () => { const d = document.querySelector(".dialog"), l = (window.__told = []), m = window.__marks;
+      new MutationObserver(() => { const t = d.hidden ? "" : d.querySelector(".bubble p")?.textContent; if (t && l.at(-1) !== t) l.push(t); }).observe(d, { childList: true, attributes: true, attributeFilter: ["hidden"] });
+      addEventListener("keydown", () => { if (m.end) m.key ??= performance.now(); }, true); });
+    const held = async (p, k) => { await p.keyboard.down(k); for (let i = 0; i < 3; i++) { await p.waitForTimeout(40); await p.keyboard.down(k); } await p.keyboard.up(k); };
+    for (const key of ["Enter", "Space", "Escape", "Enter, удержан", "Tab"]) {
+      p = await open(); await first(p); await watch(p); await listen(p); const tag = "клавиша " + key;
+      // Enter — как у игрока с одной клавиатурой: «Починить» нажато клавишей, сцена досмотрена. В остальных прогонах сцену пропускает касание: пауза после неё та же.
+      if (key === "Enter") { await p.locator(".repair").focus(); await p.keyboard.press("Enter"); } else { await p.locator(".repair").click(); await p.waitForTimeout(1150); await p.locator(".scenehit").click({ force: true }); }
+      await p.waitForFunction(() => window.__marks.end, null, { timeout: 9000 * K });
+      if (key === "Enter, удержан") await held(p, "Enter"); else await p.keyboard.press(key);
+      await p.waitForFunction(() => window.__marks.talk, null, { timeout: 6000 * K }); await p.waitForTimeout(400); m = await told(p); const pause = Math.round(m.talk - m.end);
+      if (m.key > m.talk) ok(!!soft, tag + ": нажатие не успело в паузу, проверка не состоялась"); // без видеокарты страница может не успеть за секунду
+      else {
+        if (key === "Tab") ok(pause >= 800, tag + ": пауза должна остаться, а прошла за " + pause + " мс"); else ok(pause < 700 * K, tag + ": пауза пропущена за " + pause + " мс");
+        ok(m.lines.length === 1 && m.lines[0] === say["story.porch.steps.0"], tag + ": на экране должна остаться первая реплика, а показаны " + JSON.stringify(m.lines)); ok(m.focus, tag + ": фокус на кнопке реплики");
+        if (key === "Space") await p.keyboard.press("Space"); else await held(p, "Enter");
+        await p.waitForTimeout(250); m = await told(p); ok(m.lines.length === 2 && m.lines[1] === say["story.porch.steps.1"], tag + ": следующее нажатие листает одну реплику, а показаны " + JSON.stringify(m.lines));
+      }
+      ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
+    }
   },
   async perf() {
     const p = await open(); await grow(p, 20); const cdp = await p.context().newCDPSession(p); await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
@@ -477,6 +518,8 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
     console.log(`  процессор ×4 медленнее, 25 мерджей подряд: кадр ${r.med.toFixed(1)} мс, 95 % — ${r.p95.toFixed(1)} мс, худший — ${r.max.toFixed(0)} мс`); if (soft) console.log(`  видеокарты нет (${soft}): скорость на этой машине не оценивается`); else ok(r.p95 < 25, "95 % кадров быстрее 25 мс"); await p.context().close();
   },
 };
+// Имя с опечаткой — ошибка, а не «все 0 проверок прошли»: иначе неверное имя в matrix или в all.mjs осталось бы зелёным.
+const unknown = want.filter((n) => !Object.hasOwn(tests, n)); if (unknown.length) { fails++; console.error("✗ нет сценария: " + unknown.join(", ") + ". Есть: " + Object.keys(tests).join(" ")); }
 for (const [n, f] of Object.entries(tests)) {
   if (want.length && !want.includes(n)) continue;
   const c = checks, t = Date.now(); console.log(n); try { await f(); } catch (e) { fails++; console.error("  ✗ сценарий упал: " + String(e).split("\n").slice(0, 3).join(" ")); } console.log(`  ${checks - c} проверок, ${((Date.now() - t) / 1000).toFixed(0)} с`);

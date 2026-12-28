@@ -19,6 +19,8 @@ const WARM = [0, 0.2, 0.35, 0.5, 0.65, 0.8];
 const WEB = [1, 0.55, 0.25, 0];
 const warmAt = (n: number, total: number) => (n >= total ? 1 : WARM[Math.min(n, WARM.length - 1)]!);
 const webAt = (n: number) => WEB[Math.min(n, WEB.length - 1)]!;
+/** За сколько проявляется слой без паутины, если он досчитался, когда картинка уже на экране. */
+const CLEAN_IN_MS = 300;
 const Z = 1.3; // наезд камеры на то, что чинят
 
 /**
@@ -39,6 +41,9 @@ export class ManorView {
   private texClean: Texture | null = null;
   private warm: Sprite | null = null;
   private clean: Sprite | null = null;
+  /** Слой без паутины, досчитанный при открытой картинке, проявляется плавно: 0 — ещё не виден, 1 — на месте. */
+  private cleanIn = 1;
+  private cleanTw: ReturnType<typeof tween> | null = null;
   /** Сколько ремонтов места уже на картинке и сколько их всего. */
   private n = 0;
   private total = 6;
@@ -92,13 +97,17 @@ export class ManorView {
     try {
       const [o, n] = await Promise.all([this.tex(`${zone}_old`), this.tex(`${zone}_new`)]);
       if (id !== this.seq) return;
+      if (zone !== this.zone) { this.cleanTw?.cancel(); this.cleanIn = 1; }
       // Список копируем: игра дописывает в свой сразу, а картинка узнаёт о ремонте, когда доиграет сцену.
       this.zone = zone; this.texOld = o; this.texNew = n; this.texClean = this.erased.get(zone) ?? null; this.done = [...done];
       this.build();
       // Слой без паутины экран не задерживает: не посчитан заранее — встанет на место, как только будет готов, даже посреди сцены.
       if (!this.erased.has(zone) && !this.tasks(zone).every((t) => done.includes(t))) void this.eraser(zone, o, n).then((t) => {
-        if (!t || this.zone !== zone || this.erased.get(zone) !== t) return;
-        this.texClean = t; this.layout(this.r);
+        if (!t || this.zone !== zone || this.erased.get(zone) !== t || this.texClean === t) return;
+        // Картинка уже на экране, поэтому слой проявляется, а не встаёт рывком: паутина сходит на глазах.
+        this.texClean = t; this.cleanIn = 0; this.layout(this.r);
+        this.cleanTw?.cancel();
+        this.cleanTw = tween(CLEAN_IN_MS, (v) => { this.cleanIn = v; this.tone(this.live?.tone ?? 0); this.st.touch(); }, ease.out);
       });
     } catch { /* сеть пропала: оставляем прошлую картинку, следующий вход попробует снова */ }
   }
@@ -125,7 +134,7 @@ export class ManorView {
   private tone(k: number) {
     const a = this.n, b = Math.min(a + 1, this.total);
     if (this.warm) { this.warm.alpha = lerp(warmAt(a, this.total), warmAt(b, this.total), k); this.warm.visible = this.warm.alpha > 0.001; }
-    if (this.clean) { this.clean.alpha = 1 - lerp(webAt(a), webAt(b), k); this.clean.visible = this.clean.alpha > 0.001; }
+    if (this.clean) { this.clean.alpha = (1 - lerp(webAt(a), webAt(b), k)) * this.cleanIn; this.clean.visible = this.clean.alpha > 0.001; }
   }
   private full(t: Texture): Sprite { const s = new Sprite(t); s.width = this.r.w; s.height = this.r.h; return s; }
   private region(obj: string): Region { return this.regions[this.zone]?.[obj] ?? { x: 0.5, y: 0.5, rx: 0.3, ry: 0.3 }; }
