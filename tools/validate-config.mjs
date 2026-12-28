@@ -32,6 +32,36 @@ const schema = {
 const ajv = new Ajv({ allErrors: true, allowUnionTypes: true });
 if (!ajv.validate(schema, b)) for (const e of ajv.errors) errors.push(`balance${e.instancePath} ${e.message}`);
 
+// После финала (MECH-03): огоньки и гостеприимство, гонка заказов, награды альбома, место под следующую главу.
+const reward = { type: "object", minProperties: 1, properties: { energy: pos, coins: pos, gems: pos, stars: pos, chest: { type: "string" }, noAds: { type: "boolean" } }, additionalProperties: false };
+const byDiff = { type: "object", required: ["easy", "medium", "hard"], properties: { easy: pos, medium: pos, hard: pos }, additionalProperties: false };
+const pair = { type: "array", items: { type: "number", exclusiveMinimum: 0 }, minItems: 2, maxItems: 2 };
+const word = { type: "string", pattern: "^\\w+$" };
+// Задача ремонта: [имя, звёзды] или [имя, звёзды, монеты].
+const task = { type: "array", oneOf: [{ items: [word, pos], minItems: 2, maxItems: 2 }, { items: [word, pos, nn], minItems: 3, maxItems: 3 }] };
+const finale = {
+  type: "object",
+  required: ["guests", "race", "collection", "dailyTasks", "start", "chapters"],
+  properties: {
+    start: { type: "object", required: ["energy", "coins", "gems", "stars", "lights"], additionalProperties: nn },
+    guests: { type: "object", required: ["lights", "levelUp", "price", "rewards"], properties: { comment: { type: "string" }, lights: byDiff, levelUp: { type: "integer", minimum: 0, maximum: 2 }, price: { type: "object", required: ["base", "step", "cap"], properties: { base: pos, step: { type: "integer", minimum: 0 }, cap: pos }, additionalProperties: false }, rewards: { type: "array", minItems: 1, items: reward } }, additionalProperties: false },
+    race: { type: "object", required: ["hours", "everyDays", "afterChapter", "points", "rivals", "power", "par", "parShare", "follow", "lead", "rewards"], properties: { comment: { type: "string" }, hours: pos, everyDays: pos, afterChapter: pos, points: byDiff, rivals: { type: "array", minItems: 1, uniqueItems: true, items: word }, power: pair, par: { type: "object", required: ["first", "min", "max"], properties: { first: pos, min: pos, max: pos }, additionalProperties: false }, parShare: { type: "number", exclusiveMinimum: 0 }, follow: p01, lead: pos, rewards: { type: "array", minItems: 1, items: reward } }, additionalProperties: false },
+    collection: { type: "object", required: ["gems", "chain", "album"], properties: { chain: reward, album: reward } },
+    dailyTasks: { type: "object", required: ["pool", "afterFinale"], properties: { afterFinale: { type: "object", additionalProperties: { type: "object", required: ["id", "goal"], properties: { id: { type: "string" }, goal: pos }, additionalProperties: false } } } },
+    chapters: { type: "array", items: { type: "object", properties: { id: pos, draft: { type: "boolean" }, comment: { type: "string" }, zones: { type: "array", minItems: 1, items: { type: "object", required: ["id", "tasks"], properties: { id: word, tasks: { type: "array", minItems: 1, items: task } }, additionalProperties: false } }, reward }, additionalProperties: false } },
+  },
+};
+if (!ajv.validate(finale, b)) for (const e of ajv.errors) errors.push(`balance${e.instancePath} ${e.message}`);
+// Заготовка главы ("draft": true) в игру не входит: связи, сцены и тексты проверяются только у включённых глав.
+// node tools/validate-config.mjs --drafts проверяет так, будто заготовки включены, и показывает, чего им не хватает.
+const withDrafts = process.argv.includes("--drafts"), drafts = b.chapters.filter((c) => c.draft).map((c) => c.id);
+b.chapters.forEach((c, k) => {
+  need(c.id === k + 1, `chapters: глава ${c.id} стоит ${k + 1}-й, номера идут по порядку с 1`);
+  need(c.draft || !b.chapters.slice(0, k).some((x) => x.draft), `chapters: глава ${c.id} включена, а перед ней заготовка`);
+});
+if (!withDrafts) b.chapters = b.chapters.filter((c) => !c.draft);
+need(b.chapters.length >= 1, "chapters: нет ни одной включённой главы");
+
 const known = (id) => { const m = /^(\w+)\.(\d+)$/.exec(id); return !!m && b.chains[m[1]] && +m[2] >= 1 && +m[2] <= b.chains[m[1]].levels; };
 for (const [id, g] of Object.entries(b.generators)) {
   need(b.chains[g.chain]?.generator === id, `генератор ${id}: цепочка ${g.chain} не ссылается на него`);
@@ -46,6 +76,30 @@ const tasks = b.chapters.flatMap((c) => c.zones.flatMap((z) => z.tasks.map(([t])
 need(new Set(tasks).size === tasks.length, "повтор задачи ремонта");
 Object.values(b.board.zoneUnlocks).forEach((t) => need(tasks.includes(t), `zoneUnlocks: нет задачи ${t}`));
 for (const id of Object.keys(story.scenes)) need(tasks.includes(id) || /^ch\d\.end$/.test(id), `сцена ${id}: нет такой задачи`);
+// У каждой включённой главы есть сцена конца: без записи в story.chapterEnd глава закончилась бы молча.
+for (const c of b.chapters) need(story.scenes[story.chapterEnd?.[c.id]], `глава ${c.id}: в story.json нет сцены конца главы (chapterEnd.${c.id} и сама сцена)`);
+// Сундуки в наградах существуют.
+const rewards = { "collection.chain": b.collection.chain, "collection.album": b.collection.album, dailyBox: b.dailyBox, "dailyTasks.reward": b.dailyTasks.reward };
+b.guests.rewards.forEach((r, k) => (rewards[`guests.rewards[${k}]`] = r));
+b.race.rewards.forEach((r, k) => (rewards[`race.rewards[${k}]`] = r));
+b.chapters.forEach((c) => (rewards[`chapters ${c.id}`] = c.reward));
+b.calendar.forEach((r, k) => (rewards[`calendar[${k}]`] = r));
+b.dailyTasks.milestones.forEach((m, k) => (rewards[`dailyTasks.milestones[${k}]`] = m.reward));
+for (const [where, r] of Object.entries(rewards)) need(!r?.chest || r.chest in b.chests, `${where}: нет сундука ${r?.chest}`);
+// Гостеприимство: цена не убывает и упирается в потолок, поэтому следующий уровень всегда достижим.
+need(b.guests.price.cap >= b.guests.price.base, "guests.price: потолок ниже начальной цены");
+// Гонка: соседей хватает на все призовые места, следующая не начинается раньше конца прошлой, а сосед,
+// который догоняет игрока, его не обгоняет (иначе первое место не взять, сколько ни играй).
+need(b.race.rewards.length <= b.race.rivals.length + 1, "race.rewards: призовых мест больше, чем участников");
+need(b.race.everyDays * 24 >= b.race.hours, "race: следующая гонка начинается раньше, чем кончается прошлая");
+need(b.race.power[0] <= b.race.power[1], "race.power: сначала меньшее, потом большее");
+need(b.race.par.min <= b.race.par.first && b.race.par.first <= b.race.par.max, "race.par: first должно лежать между min и max");
+need(b.race.power[1] * b.race.follow < 1, "race: power × follow должно быть меньше 1, иначе догоняющий сосед всегда впереди");
+need(b.chapters.some((c) => c.id === b.race.afterChapter), `race.afterChapter: нет главы ${b.race.afterChapter}`);
+// Задания дня: замена после финала называет задание из набора и не совпадает с ним.
+const daily = b.dailyTasks.pool.map((d) => d.id);
+for (const [from, to] of Object.entries(b.dailyTasks.afterFinale)) need(daily.includes(from) && !daily.includes(to.id), `dailyTasks.afterFinale: ${from} → ${to.id}: первого нет в наборе или второе в нём уже есть`);
+need(b.dailyTasks.afterFinale.repair, "dailyTasks.afterFinale: после финала задание на ремонт должно на что-то заменяться");
 
 // Первые минуты (MECH-01). Слоты заказов открываются по ходу сюжета и доходят до orders.slots.
 const steps = b.orders.slotUnlock ?? [], cost = b.chapters.flatMap((c) => c.zones.flatMap((z) => z.tasks.map(([, stars, coins]) => ({ stars, coins: coins ?? 0 }))));
@@ -72,6 +126,8 @@ for (const [c, cfg] of Object.entries(b.chains)) { keys.push(`chain.${c}`); for 
 Object.keys(b.generators).forEach((g) => keys.push(`gen.${g}`));
 Object.keys(b.chests).forEach((g) => keys.push(`chest.${g}`));
 tasks.forEach((t) => keys.push(`task.${t}`));
+b.race.rivals.forEach((r) => keys.push(`race.rival.${r}`));
+[...daily, ...Object.values(b.dailyTasks.afterFinale).map((d) => d.id)].forEach((d) => keys.push(`tasks.${d}`));
 b.chapters.forEach((c) => { keys.push(`chapter.${c.id}.title`, `chapter.${c.id}.cliff`); c.zones.forEach((z) => keys.push(`zone.${z.id}`)); });
 for (const [s, lines] of Object.entries(story.scenes)) lines.forEach((l, i) => { keys.push(`story.${s}.${i}`, `char.${l.who}`); });
 for (const k of keys) { need(ru[k], `ru: нет ключа ${k}`); need(en[k], `en: нет ключа ${k}`); }
@@ -81,4 +137,5 @@ for (const d of [ru, en]) for (const [k, v] of Object.entries(d)) if (k.startsWi
 if (regions) for (const t of tasks) { const [z, o] = t.split("."); const r = regions[z]?.[o]; need(r && [r, ...(r.also ?? [])].every((q) => [q.x, q.y, q.rx, q.ry].every((v) => v >= 0 && v <= 1)), `zone-regions: нет области ${t}`); }
 
 if (errors.length) { console.error(`Конфиги: ${errors.length} ошибок\n- ` + errors.slice(0, 40).join("\n- ")); process.exit(1); }
+if (drafts.length) console.log(withDrafts ? `Заготовки глав проверены как включённые: ${drafts.join(", ")}` : `Заготовки глав (в игру не входят): ${drafts.join(", ")}`);
 console.log(`Конфиги в порядке: задач ${tasks.length}, сцен ${Object.keys(story.scenes).length}, ключей ${Object.keys(ru).length}${regions ? "" : " (zone-regions.json ещё нет)"}`);

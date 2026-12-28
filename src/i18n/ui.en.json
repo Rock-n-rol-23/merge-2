@@ -111,6 +111,7 @@
   "tasks.order": "Complete orders",
   "tasks.sell": "Sell items",
   "tasks.repair": "Repair something in the manor",
+  "tasks.guests": "Complete lighthouse guest orders",
   "tasks.collect": "Collect coins or gems",
   "tasks.milestone": "Tasks: {n}",
   "calendar.title": "A week of gifts",
