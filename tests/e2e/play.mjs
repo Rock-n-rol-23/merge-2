@@ -1,5 +1,5 @@
 // Сквозные прогоны в настоящем браузере, мышью и касаниями: npm run play [-- имя ...]
-// Имена: ftue guide restart rotate abuse fingers tabs touchwin cloud money windows screens finale perf. Снимки — в art/tmp/shots (в git не идут).
+// Имена: ftue guide restart rotate abuse fingers tabs touchwin greedy cloud money windows screens finale perf. Снимки — в art/tmp/shots (в git не идут).
 import { chromium } from "playwright";
 import { createServer } from "vite";
 import { mkdirSync, rmSync } from "node:fs";
@@ -187,6 +187,30 @@ const tests = {
       ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
     }
   },
+  async greedy() {
+    // Игрок жмёт всё, что светится, а не идёт по порядку: подсказка не просит невозможного и обучение доходит до конца.
+    await Promise.all([[360, 640], [640, 360]].map(async ([w, h]) => {
+      const p = await open({ w, h }); let acts = 0, done = false;
+      for (let i = 0; i < 90 && !done; i++) {
+        const s = await S(p, () => { const a = window.__game, g = a.g; return { tip: document.querySelector(".coach p")?.textContent ?? "", playing: a.manor.playing, win: a.win.isOpen, talk: a.inDialog, screen: a.screen, can: g.canRepair(), ready: !!a.orders.ready, pair: g.hint(), done: g.s.ftue.done }; });
+        if (s.done) { done = true; break; }
+        if (s.talk) { await endTalk(p); continue; }
+        if (s.playing) { await p.waitForTimeout(400); continue; }
+        if (s.win) { await p.keyboard.press("Escape"); await p.waitForTimeout(250); continue; }
+        if (s.screen === "manor") { if (s.can) await p.locator(".repair").click(); else await p.locator(".mhead .round").click(); await p.waitForTimeout(600); continue; }
+        acts++;
+        if (/пар|такой же/.test(s.tip) && !s.pair) ok(false, `${w}×${h}: подсказка «${s.tip}», а пары на поле нет`);
+        if (s.ready) { await p.locator(".order.ready").first().click(); await p.waitForTimeout(900); continue; }
+        if (s.can) { await p.locator(".n-manor").click(); await p.waitForTimeout(700); continue; }
+        if (s.pair) { await drag(p, ...s.pair); await p.waitForTimeout(200); continue; }
+        ok(/ящик/.test(s.tip), `${w}×${h}: пар нет, подсказка ведёт к ящику: «${s.tip}»`);
+        await p.waitForFunction(() => window.__game.board.handShown, null, { timeout: 4000 * K }).catch(() => {}); await p.waitForTimeout(200);
+        ok(await S(p, () => { const a = window.__game, h = a.board.hand, q = a.board.global(a.g.s.board.findIndex((c) => c.p?.id === "gen:toolbox")); return h.visible && Math.hypot(h.x - q.x, h.y - q.y) < 14; }), `${w}×${h}: рука тоже на ящике`);
+        await tap(p, await gen(p)); await p.waitForTimeout(250);
+      }
+      ok(done, `${w}×${h}: обучение пройдено за ${acts} действий`); ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
+    }));
+  },
   async tabs() {
     const ctx = await browser.newContext({ viewport: { width: 375, height: 667 } }), a = await open({ ctx }); await grow(a, 3); const b = await open({ ctx });
     await a.waitForSelector(".asleep", { timeout: 4000 * K }).then(() => ok(true), () => ok(false, "старая вкладка не уснула"));
@@ -243,11 +267,14 @@ const tests = {
     ctx = await browser.newContext({ viewport: { width: 375, height: 667 }, locale: "ru-RU" }); p = await start(ctx); await S(p, () => { const a = window.__game; a.cloudOk = false; const g = a.g, t = g.nextTask(); g.s.wallet.stars = t.stars; g.s.wallet.coins += t.coins; g.repair(t.id); a.persist(); }); const pc = await state(p); await p.close();
     bought = [{ productID: "gems1", purchaseToken: "m1" }]; const ph = await start(); await ph.waitForTimeout(600); await ph.context().close(); p = await start(ctx); await p.waitForTimeout(500); const both = await state(p); ok(both.manor.done.length === pc.manor.done.length && both.wallet.gems === pc.wallet.gems + 50, `прогресс с компьютера и покупка с телефона: ${both.manor.done.length}, ${both.wallet.gems} против ${pc.wallet.gems}`); await ctx.close();
     // Хранилище закрыто, а облако каждый раз медленное: одна перезагрузка, а не круг.
-    slow = { data: 4000 }; let loads = 0; ctx = await browser.newContext({ viewport: { width: 375, height: 667 }, locale: "ru-RU" }); ctx.on("page", (q) => q.on("domcontentloaded", () => loads++)); const deep = cloud.save.manor.done.length; p = await start(ctx, { noLocal: true }); await p.waitForFunction((n) => window.__game?.g?.s.manor.done.length === n, deep, { timeout: 25000 * K }).then(() => ok(true), () => ok(false, "медленное облако без хранилища: прогресс не пришёл")); await p.waitForTimeout(12000); ok(loads <= 2 && (await state(p)).manor.done.length === deep, `страница открывалась ${loads} раз`); slow = {}; await ctx.close();
+    slow = { data: 4000 }; let loads = 0; ctx = await browser.newContext({ viewport: { width: 375, height: 667 }, locale: "ru-RU" }); ctx.on("page", (q) => q.on("domcontentloaded", () => loads++)); const deep = cloud.save.manor.done.length; p = await start(ctx, { noLocal: true }); await p.waitForFunction((n) => window.__game?.g?.s.manor.done.length === n, deep, { timeout: 25000 * K }).then(() => ok(true), () => ok(false, "медленное облако без хранилища: прогресс не пришёл")); await p.waitForTimeout(12000); ok(loads <= 2 && (await state(p)).manor.done.length === deep, `страница открывалась ${loads} раз`); ok(await S(p, () => history.state === null), "копия из истории вкладки одноразовая: при возврате не затрёт облако"); slow = {}; await ctx.close();
     // Площадка молчит на запись: магазин и окна работают, запись уходит следующей.
     bought = []; consumed = []; buys = []; p = await start(); await p.waitForTimeout(300); lag = [6e4]; await S(p, () => { void window.__game.buy("gems1"); }); await p.waitForTimeout(150); buys[0](); await p.waitForTimeout(500); ok(!(await S(p, () => window.__game.buying)) && !consumed.length, "молчащая запись не держит магазин и не подтверждает покупку"); await p.context().close(); lag = [];
     // Опоздавшая обычная запись не ложится поверх купленного.
-    bought = []; consumed = []; buys = []; p = await start(); await p.waitForTimeout(300); const g0 = (await state(p)).wallet.gems; lag = [1500]; await S(p, () => { window.__game.persist(true); void window.__game.buy("gems1"); }); await p.waitForTimeout(200); buys[0](); await p.waitForTimeout(600); ok(!consumed.length, "покупка ждёт своей очереди на запись"); await p.waitForTimeout(1800); ok(consumed.length === 1 && cloud.save.wallet.gems === g0 + 50, "в облаке осталась покупка, а не старая запись"); ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
+    bought = []; consumed = []; buys = []; p = await start(); await p.waitForTimeout(300); const g0 = (await state(p)).wallet.gems; lag = [1500]; await S(p, () => { window.__game.persist(true); void window.__game.buy("gems1"); }); await p.waitForTimeout(200); buys[0](); await p.waitForTimeout(600); ok(!consumed.length, "покупка ждёт своей очереди на запись"); await p.waitForTimeout(1800); ok(consumed.length === 1 && cloud.save.wallet.gems === g0 + 50, "в облаке осталась покупка, а не старая запись"); await p.context().close();
+    // Игру закрыли посреди записи: последнее состояние уходит сразу, а не ждёт очереди.
+    p = await start(); await p.waitForTimeout(300); const c0 = (await state(p)).wallet.coins; lag = [1500]; await S(p, () => { const a = window.__game; a.persist(true); a.g.s.wallet.coins += 200; dispatchEvent(new Event("pagehide")); }); await p.waitForTimeout(250); ok(cloud.save.wallet.coins === c0 + 200, `закрыли посреди записи: в облаке ${cloud.save.wallet.coins}, ждали ${c0 + 200}`);
+ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
     }
     await ya.close(); rmSync(`node_modules/.vite-e2e-ya-${process.pid}`, { recursive: true, force: true });
   },

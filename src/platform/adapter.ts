@@ -41,8 +41,11 @@ export interface PlatformAdapter {
   consume(purchase: Purchase): Promise<void>;
   /** Облако площадки; если его нет — ok и null (локальную копию читает сама игра). */
   loadSave(): Promise<CloudLoad>;
-  /** true — площадка подтвердила запись. urgent — без очереди: покупка, уход со страницы. */
-  saveSave(data: SaveData, urgent?: boolean): Promise<boolean>;
+  /**
+   * true — площадка подтвердила запись. urgent — не ждать паузы между записями (покупка).
+   * leaving — страницу закрывают или прячут: отправить немедленно, очередь уже может не дойти.
+   */
+  saveSave(data: SaveData, urgent?: boolean, leaving?: boolean): Promise<boolean>;
   /** Забыть неотправленное: устройство проснулось, а в облаке уже может быть новее. */
   dropSave(): void;
   onPause(cb: () => void): void;

@@ -289,10 +289,16 @@ export class YandexAdapter extends BaseAdapter {
   }
 
   /** Частые вызовы склеиваются: в облако уходит только последнее состояние. */
-  override saveSave(data: SaveData, urgent = false): Promise<boolean> {
+  override saveSave(data: SaveData, urgent = false, leaving = false): Promise<boolean> {
     if (!this.sdk) return Promise.resolve(false);
     this.queuedSave = data;
     this.queuedAt = Date.now();
+    if (leaving && this.writing) {
+      // Страницу закрывают посреди записи: очередь не дойдёт, поэтому отправляем сразу. Покупки по
+      // такой записи не подтверждаем: предыдущая ещё в пути и может лечь позже.
+      this.dropSave();
+      return this.write(data);
+    }
     return new Promise<boolean>((resolve) => {
       this.saveWaiters.push(resolve);
       if (urgent) {
@@ -314,8 +320,39 @@ export class YandexAdapter extends BaseAdapter {
     for (const resolve of this.saveWaiters.splice(0)) resolve(false);
   }
 
+  /** Записи, которые не ответили за отведённое время, но ещё могут дойти до облака. */
+  private late = 0;
+  private lastSent: { data: SaveData; at: number } | null = null;
+
   // https://yandex.ru/dev/games/doc/ru/sdk/sdk-player
-  // Записи идут строго по одной: опоздавшая старая легла бы поверх новой, уже подтверждённой.
+  private async write(data: SaveData): Promise<boolean> {
+    try {
+      const player = await this.getPlayer();
+      if (!player) return false;
+      const sent = { data, at: Date.now() };
+      this.lastSent = sent;
+      let settled = false;
+      const call = player.setData({ [SAVE_KEY]: data }, true).then(() => true, (error: unknown) => { warn("setData failed", error); return false; }).finally(() => { settled = true; });
+      const ok = await withTimeout(call, CALL_TIMEOUT_MS, false);
+      if (!settled) {
+        // Запись не ответила вовремя, но может дойти позже и лечь поверх более новой. Когда она
+        // закончится, отправим последнее состояние ещё раз.
+        this.late++;
+        void call.then(() => {
+          this.late--;
+          const last = this.lastSent;
+          if (last && last !== sent && Date.now() - last.at < SAVE_STALE_MS) void this.saveSave(last.data);
+        });
+      }
+      // Пока опоздавшая запись в пути, облако может откатиться: покупку по такой записи не подтверждаем.
+      return ok && this.late === 0;
+    } catch (error) {
+      warn("setData failed", error);
+      return false;
+    }
+  }
+
+  // Записи идут по одной: опоздавшая старая легла бы поверх новой, уже подтверждённой.
   private async flushSave(): Promise<void> {
     this.saveTimer = null;
     if (this.writing) return; // уйдёт следом за текущей
@@ -325,15 +362,7 @@ export class YandexAdapter extends BaseAdapter {
     this.queuedSave = null;
     this.saveWaiters = [];
     this.lastSaveAt = Date.now();
-    let ok = false;
-    try {
-      const player = data && (await this.getPlayer());
-      if (player) {
-        ok = await withTimeout(player.setData({ [SAVE_KEY]: data }, true).then(() => true), CALL_TIMEOUT_MS, false);
-      }
-    } catch (error) {
-      warn("setData failed", error);
-    }
+    const ok = data ? await this.write(data) : false;
     this.writing = false;
     for (const resolve of waiters) resolve(ok);
     if (this.queuedSave && !this.saveTimer) void this.flushSave();

@@ -56,10 +56,12 @@ export class Windows {
     this.kind = kind; this.openedAt = performance.now(); this.touch = false; this.lock = 0;
     this.render = () => {
       const scroll = this.body.querySelector(".scroll")?.scrollTop ?? 0;
+      const act = document.activeElement, focus = act && this.body.contains(act) ? [...this.body.querySelectorAll("button")].indexOf(act as HTMLButtonElement) : -1;
       const sc = el("div", { class: "scroll" }, ...views[kind]().filter((x): x is Node => !!x));
       this.body.className = `win w-${kind}`;
       this.body.setAttribute("aria-label", titles[kind]());
       this.body.replaceChildren(el("h2", {}, titles[kind]()), el("button", { class: "x", "aria-label": t("win.close"), onclick: () => this.close() }, icon("close")), sc);
+      if (focus >= 0) this.body.querySelectorAll("button")[focus]?.focus({ preventScroll: true }); // с клавиатуры иначе не дойти до товаров
       if (scroll) { sc.scrollTop = scroll; requestAnimationFrame(() => requestAnimationFrame(() => { this.scrolledAt = -1e9; })); } // это прокрутил не игрок
     };
     this.body.replaceChildren(); // новое окно открывается с начала, а не с прокрутки прежнего

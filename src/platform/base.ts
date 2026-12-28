@@ -182,7 +182,7 @@ export abstract class BaseAdapter implements PlatformAdapter {
     return Promise.resolve({ ok: true, save: null });
   }
 
-  saveSave(_data: SaveData, _urgent?: boolean): Promise<boolean> {
+  saveSave(_data: SaveData, _urgent?: boolean, _leaving?: boolean): Promise<boolean> {
     return Promise.resolve(true);
   }
 

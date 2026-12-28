@@ -69,7 +69,10 @@ export class App {
     const read = this.loadCloud().then((r) => (r.ok ? r : wait(800).then(() => this.loadCloud())));
     const [cloud] = await Promise.all([Promise.race([read, wait(CLOUD_START_MS).then((): CloudLoad => ({ ok: false }))]), this.st.init(this.frame)]);
     this.cloudOk = cloud.ok;
-    const save = pickSave(pickSave(sanitizeSave(this.readLocal(), this.now()), sanitizeSave(history.state?.save, this.now())), sanitizeSave(cloud.ok ? cloud.save : null, this.now()));
+    // Копия из истории вкладки одноразовая: при возврате «Назад» она была бы старее облака и затёрла бы его.
+    const carried: unknown = history.state?.save;
+    if (carried) history.replaceState(null, "");
+    const save = pickSave(pickSave(sanitizeSave(this.readLocal(), this.now()), sanitizeSave(carried, this.now())), sanitizeSave(cloud.ok ? cloud.save : null, this.now()));
     this.g = new Game(save, this.now, (Math.random() * 2 ** 32) >>> 0);
     const s = this.g.s;
     s.stats.sessions++;
@@ -203,16 +206,24 @@ export class App {
       if (this.win.isOpen) this.win.refresh();
     });
   }
-  /** Что делать прямо сейчас: одна фраза на каждый шаг обучения. */
+  /**
+   * Следующий шаг обучения: что сказать и куда показать. Решает одна функция, поэтому рука и текст
+   * не расходятся, а игрок, который жмёт всё, что светится, не остаётся без подсказки.
+   */
+  private lesson(): { key: string; to: "pair" | "manor" | "order" | "gen" } {
+    const g = this.g, step = g.s.ftue.step, pair = !!g.hint();
+    if (step <= 2 && pair) return { key: `coach.merge${step}`, to: "pair" };
+    if (g.canRepair()) return { key: "coach.repair", to: "manor" };
+    if (this.orders.ready) return { key: "coach.order", to: "order" };
+    if (step === 3) return { key: "coach.gen", to: "gen" };
+    if (pair) return { key: "coach.collect", to: "pair" };
+    return { key: step <= 2 ? "coach.gen" : "coach.more", to: "gen" };
+  }
   private coach(): string | null {
     const g = this.g, { ftue: f, board } = g.s;
     // Поле полно или предмет только что продан: нужнее обычная карточка с «Продать» и «Вернуть».
     if (f.done || g.undoLeft || !board.some((c) => c.s === CellState.Open && !c.p)) return null;
-    if (f.step <= 2) return t(`coach.merge${f.step}`);
-    if (f.step >= 5 && g.canRepair()) return t("coach.repair");
-    if (this.orders.ready) return t("coach.order");
-    if (f.step === 3) return t("coach.gen");
-    return t(g.hint() ? "coach.collect" : "coach.more");
+    return t(this.lesson().key);
   }
   private drawCard() {
     const tip = this.coach(), p = this.g.cell(this.board.selected)?.p;
@@ -261,15 +272,12 @@ export class App {
       if (!ready) { const h = this.g.hint(); if (h) this.board.showHint(h); }
     }
   }
-  /** Рука-указатель первых шагов: без текста, только жест. */
+  /** Рука-указатель первых шагов показывает то же, о чём говорит текст. */
   private guide() {
-    const g = this.g, step = g.s.ftue.step, pt = (n: Element | undefined) => (n ? center(n, this.frame) : null);
-    if (step <= 2) { const h = g.hint(); if (h) this.board.showHand(this.board.global(h[0]), this.board.global(h[1])); return; }
-    const ready = pt(this.orders.ready);
-    if (g.canRepair() && step >= 5) return this.board.showHand(pt(this.manorBtn)!, null);
-    if (ready) return this.board.showHand(ready, null);
-    const h = g.hint();
-    if (step !== 3 && h) return this.board.showHand(this.board.global(h[0]), this.board.global(h[1]));
+    const g = this.g, to = this.lesson().to, pt = (n: Element | undefined) => (n ? center(n, this.frame) : null);
+    if (to === "pair") { const h = g.hint(); if (h) this.board.showHand(this.board.global(h[0]), this.board.global(h[1])); return; }
+    if (to === "manor") return this.board.showHand(pt(this.manorBtn)!, null);
+    if (to === "order") { const at = pt(this.orders.ready); if (at) this.board.showHand(at, null); return; }
     const can = (id?: string) => g.s.board.findIndex((c) => c.s === CellState.Open && c.p && (id ? c.p.id === id : isGenerator(c.p.id)) && !c.p.readyAt);
     const box = can("gen:toolbox"), gen = box >= 0 ? box : can();
     if (gen >= 0) this.board.showHand(this.board.global(gen), null);
@@ -279,6 +287,8 @@ export class App {
 
   private onEvent(e: GameEvent) {
     this.board.handle(e);
+    // Поле изменилось: прежняя цель руки могла исчезнуть. Она вернётся после паузы уже по новому состоянию.
+    if (!this.g.s.ftue.done && (e.t === "merge" || e.t === "spawn" || e.t === "remove" || e.t === "order" || e.t === "task")) this.board.stopHand();
     switch (e.t) {
       case "saved": this.persist(); this.refresh(); break;
       case "merge": this.audio.merge(e.combo, e.top); if (e.isNew) this.toBook(e.to, e.piece.id); navigator.vibrate?.(12); if (!this.g.s.ftue.done) track("merge", { n: this.g.s.stats.merges }); break;
@@ -607,7 +617,7 @@ export class App {
     addEventListener("storage", (e) => { if (e.key === OWNER && e.newValue && e.newValue !== this.tab) this.retire(); });
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
-        pause("hidden"); this.persist(true);
+        pause("hidden"); this.persist("leaving");
         // Фоновая вкладка в облако не пишет: там уже может быть игра с другого устройства.
         this.hiddenAt = Date.now(); this.cloudWas = this.cloudOk; this.cloudOk = false;
         track("session_end", { sec: Math.round((Date.now() - this.sessionAt) / 1000) });
@@ -619,7 +629,7 @@ export class App {
       this.playState();
     });
     addEventListener("blur", () => pause("blur")); addEventListener("focus", () => this.quiet("blur", false));
-    addEventListener("pagehide", () => this.persist(true));
+    addEventListener("pagehide", () => this.persist("leaving"));
     addEventListener("resize", this.resize); addEventListener("orientationchange", () => setTimeout(this.resize, 120));
     for (const ev of ["contextmenu", "selectstart", "dragstart", "gesturestart"]) document.addEventListener(ev, (e) => e.preventDefault());
     addEventListener("wheel", (e) => { if (!(e.target as Element).closest?.(".scroll")) e.preventDefault(); }, { passive: false });
@@ -686,7 +696,7 @@ export class App {
 
   private wiped = false;
   /** Обещает true, когда сохранение приняло облако площадки. */
-  async persist(cloudNow = false): Promise<boolean> {
+  async persist(cloudNow: boolean | "leaving" = false): Promise<boolean> {
     if (this.wiped) return false;
     if (!this.ownsTab()) { this.retire(); return false; }
     const s = this.g.s;
@@ -696,7 +706,7 @@ export class App {
     const send = async () => {
       if (!this.cloudOk || this.wiped || this.slept()) return false;
       this.cloudAt = Date.now();
-      return this.pf.saveSave(structuredClone(s) as SaveData, cloudNow).catch(() => false);
+      return this.pf.saveSave(structuredClone(s) as SaveData, !!cloudNow, cloudNow === "leaving").catch(() => false);
     };
     const left = this.cloudAt + 10000 - Date.now();
     if (cloudNow || left <= 0) return send();
