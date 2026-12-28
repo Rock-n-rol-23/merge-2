@@ -25,6 +25,8 @@ const KEY = "lighthouse-manor.save", OWNER = "lighthouse-manor.tab";
 const AWAY_MS = 30_000;
 /** Сколько старт ждёт облако. Не ответило — играем, сверим позже. */
 const CLOUD_START_MS = 3500;
+/** Боковые картины большого экрана: ширина к высоте и где по ширине стоит главное (усадьба от левого края, маяк от правого). */
+const SIDE_ASPECT = 1024 / 1531, SIDE_MANOR = 0.3, SIDE_LIGHT = 0.26;
 const scenes = story.scenes as Record<string, { who: string; mood: string }[]>;
 const chapterEnd = story.chapterEnd as Record<string, string>;
 const CUR_ICON: Record<Currency, string> = { energy: "energy", coins: "coin", gems: "gem", stars: "star" };
@@ -148,20 +150,30 @@ export class App {
     const css = getComputedStyle(document.documentElement), px = (n: string) => parseFloat(css.getPropertyValue(n)) || 0;
     const L = (this.L = computeLayout(innerWidth, innerHeight, { top: px("--sat"), bottom: px("--sab"), left: px("--sal"), right: px("--sar") }));
     const put = (n: HTMLElement, r: { x: number; y: number; w: number; h: number }) => { n.style.cssText = `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px`; };
-    put(this.frame, L.frame);
+    this.frame.style.cssText = `left:${L.frame.x}px;top:${L.frame.y}px;width:${L.frame.w}px;height:${L.frame.h}px` + (L.scale === 1 ? "" : `;transform:scale(${L.scale})`);
     this.frame.dataset.mode = L.mode;
-    document.body.classList.toggle("sides", L.frame.x > 0);
+    this.frame.style.setProperty("--fh", `${L.frame.h}px`);
+    document.body.classList.toggle("sides", L.frame.x > 0 || L.frame.y > 0);
+    document.body.classList.toggle("air", L.air > 0);
+    this.scenery(L);
     put(this.hud.root, L.hud); put(this.orders.root, L.orders); put(this.hit, L.board); put(this.bottom, L.bottom);
     put(this.head, L.mode === "wide" ? { x: L.panel.x, y: L.panel.y + 48, w: L.panel.w, h: 58 } : { x: 0, y: L.hud.y + L.hud.h, w: L.frame.w, h: L.scene.y - L.hud.y - L.hud.h - 4 });
     put(this.panel, L.mode === "wide" ? { ...L.panel, y: L.panel.y + 106, h: L.panel.h - 106 } : L.panel);
     put(this.sceneHit, L.scene);
     this.gift.style.cssText = `left:${L.board.x + L.board.w - 50}px;top:${L.board.y + L.board.h - 50}px`;
     this.frame.style.setProperty("--cell", `${L.board.cell}px`);
-    this.st.resize(L.frame.w, L.frame.h);
+    this.st.resize(L.frame.w, L.frame.h, L.scale);
     this.board.stopHand();
     this.board.layout(L.board); this.manor.layout(L.scene);
     this.showScreen();
   };
+  /** Боковые картины: высотой в окно, а главный предмет картины — посередине видимой полосы. */
+  private scenery(L: Layout) {
+    const s = document.querySelector<HTMLElement>(".scenery");
+    if (!s) return;
+    const iw = innerHeight * SIDE_ASPECT, strip = L.frame.x, at = (k: number) => Math.round(Math.min(0, strip / 2 - iw * k));
+    s.style.cssText = `--iw:${Math.round(iw)}px;--lx:${at(SIDE_MANOR)}px;--rx:${at(SIDE_LIGHT)}px`;
+  }
   private showScreen() {
     const m = this.screen === "manor";
     this.frame.dataset.screen = this.screen;
@@ -197,6 +209,9 @@ export class App {
       if (!b) this.manorBtn.append((b = el("b", { class: "stars" }, icon("star"), el("span"))));
       const next = this.g.nextTask();
       b.querySelector("span")!.textContent = this.flights ? b.querySelector("span")!.textContent : `${s.wallet.stars}${next ? "/" + next.stars : ""}`;
+      // На большом экране кнопка усадьбы — картинка места, которая теплеет с каждым ремонтом.
+      const zone = this.zoneNow(), zt = TASKS.filter((x) => x.zone === zone);
+      this.manorBtn.style.cssText = `--old:url("${ASSET(`zones/${zone}_old.webp`)}");--new:url("${ASSET(`zones/${zone}_new.webp`)}");--warm:${zt.filter((x) => s.manor.done.includes(x.id)).length / (zt.length || 1)}`;
       this.storageBtn.dataset.n = s.storage.items.length ? `${s.storage.items.length}` : "";
       this.shopBtn.classList.toggle("dotted", s.ftue.done && !s.daily.boxClaimed);
       this.shopBtn.classList.toggle("off", !s.ftue.done);
@@ -366,10 +381,10 @@ export class App {
   private overStorage(i: number, p: Pt | null, outside: boolean): boolean {
     let on = false;
     if (p && this.storageBtn.offsetWidth) {
-      const b = this.storageBtn.getBoundingClientRect(), f = this.frame.getBoundingClientRect(), x = p.x + f.left, y = p.y + f.top;
+      const b = this.storageBtn.getBoundingClientRect(), f = this.frame.getBoundingClientRect(), k = this.L.scale, x = p.x * k + f.left, y = p.y * k + f.top, e = 8 * k;
       // Верхняя четверть кнопки остаётся нижнему ряду поля: палец там, когда предмет над клеткой.
-      const top = outside ? b.top - 8 : b.top + b.height * 0.25;
-      on = x >= b.left - 8 && x <= b.right + 8 && y >= top && y <= b.bottom + 8;
+      const top = outside ? b.top - e : b.top + b.height * 0.25;
+      on = x >= b.left - e && x <= b.right + e && y >= top && y <= b.bottom + e;
     }
     this.storageBtn.classList.toggle("over", on && this.g.canStore(i));
     return on;

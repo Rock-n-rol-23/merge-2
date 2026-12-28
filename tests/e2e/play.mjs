@@ -1,5 +1,5 @@
 // Сквозные прогоны в настоящем браузере, мышью и касаниями: npm run play [-- имя ...]
-// Имена: ftue guide restart rotate abuse fingers tabs touchwin greedy cloud money windows screens finale perf. Снимки — в art/tmp/shots (в git не идут).
+// Имена: ftue guide restart rotate abuse fingers tabs touchwin greedy cloud money windows screens desk finale perf. Снимки — в art/tmp/shots (в git не идут).
 import { chromium } from "playwright";
 import { createServer } from "vite";
 import { mkdirSync, rmSync } from "node:fs";
@@ -31,7 +31,7 @@ async function open({ w = 375, h = 667, touch = false, params = "", save, ctx, l
 }
 const S = (p, f, a) => p.evaluate(f, a);
 const state = (p) => S(p, () => JSON.parse(JSON.stringify(window.__game.g.s)));
-const pos = (p, i) => S(p, (k) => { const g = window.__game, q = g.board.global(k), f = document.querySelector(".frame").getBoundingClientRect(); return { x: q.x + f.left, y: q.y + f.top }; }, i);
+const pos = (p, i) => S(p, (k) => { const g = window.__game, q = g.board.global(k), f = document.querySelector(".frame").getBoundingClientRect(), z = g.L.scale; return { x: q.x * z + f.left, y: q.y * z + f.top }; }, i);
 async function drag(p, a, b, steps = 6) { const A = await pos(p, a), B = await pos(p, b); await p.mouse.move(A.x, A.y); await p.mouse.down(); await p.mouse.move(B.x, B.y + 6, { steps }); await p.mouse.up(); await p.waitForTimeout(60); }
 const tap = async (p, i) => { const A = await pos(p, i); await p.mouse.click(A.x, A.y); };
 /** Прямоугольник элемента. Окно перерисовывается раз в секунду, поэтому замер повторяем, пока элемент не окажется на месте. */
@@ -282,7 +282,7 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
     await ya.close(); rmSync(`node_modules/.vite-e2e-ya-${process.pid}`, { recursive: true, force: true });
   },
   async windows() {
-    for (const [w, h, lang] of [[360, 640, "ru"], [375, 667, "en"], [1280, 800, "ru"], [667, 375, "ru"]]) {
+    for (const [w, h, lang] of [[360, 640, "ru"], [375, 667, "en"], [1280, 800, "ru"], [1440, 900, "en"], [740, 360, "ru"], [667, 375, "ru"]]) {
       const p = await open({ w, h, lang }); await grow(p, 20);
       await S(p, () => { const g = window.__game.g; g.s.wallet = { energy: 87, coins: 123456, gems: 98765, stars: 88 }; g.s.collection.found = ["tools.1", "tools.2", "garden.1", "sea.8", "light.6"]; g.s.storage.items = [{ uid: 9e5, id: "sea.8" }]; g.s.purchases.starterOfferAt = g.now; g.tick(); window.__game.refresh(); });
       for (const k of ["energy", "shop", "storage", "menu", "book", "tasks", "calendar", "level", "guide"]) {
@@ -294,7 +294,7 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
     }
   },
   async screens() {
-    for (const [w, h, lang] of [[360, 640, "ru"], [375, 667, "ru"], [375, 812, "en"], [768, 1024, "ru"], [1280, 800, "ru"], [1920, 1080, "en"], [844, 390, "ru"], [667, 375, "en"], [640, 360, "ru"]]) {
+    for (const [w, h, lang] of [[360, 640, "ru"], [375, 667, "ru"], [375, 812, "en"], [768, 1024, "ru"], [1024, 768, "en"], [1280, 800, "ru"], [1440, 900, "ru"], [1920, 1080, "en"], [2000, 1250, "ru"], [844, 390, "ru"], [740, 360, "ru"], [667, 375, "en"], [640, 360, "ru"]]) {
       const p = await open({ w, h, lang }); await grow(p, 20);
       await S(p, () => { const a = window.__game, g = a.g; g.s.wallet = { energy: 100, coins: 12345, gems: 999, stars: 3 }; const free = g.s.board.map((c, i) => [c, i]).filter(([c]) => c.s === 0 && !c.p).map(([, i]) => i);
         ["tools.5", "tools.7", "tools.8", "garden.6", "garden.8", "kitchen.5", "kitchen.7", "sea.4", "sea.8", "textile.5", "light.6", "coins.4", "gems.4", "chest:gold"].forEach((id, k) => { if (free[k] !== undefined) g.s.board[free[k]].p = { uid: ++g.s.uidSeq, id }; });
@@ -311,6 +311,31 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       ok(await p.locator(".order.ready").count() > 0, "есть готовый заказ"); await S(p, () => { const g = window.__game.g; g.s.orders.pop(); window.__game.refresh(); }); await p.waitForFunction(() => document.querySelectorAll(".order").length === 3, null, { timeout: 5000 * K }); await p.waitForTimeout(100); bad = await audit(p, ".frame"); ok(!bad.length, `три заказа ${w}×${h} ${lang}: ${bad.slice(0, 6).join(" | ")}`);
       await S(p, () => window.__game.goManor()); await p.waitForTimeout(700); bad = await audit(p, ".frame"); ok(!bad.length, `усадьба ${w}×${h} ${lang}: ${bad.slice(0, 6).join(" | ")}`); await shot(p, `manor-${w}x${h}`);
       ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
+    }
+  },
+  /** Планшет и компьютер: игра лежит карточкой с воздухом вокруг и увеличена, поэтому касания, рука и хранилище считаются с учётом масштаба. */
+  async desk() {
+    for (const [w, h, mode] of [[1440, 900, "wide"], [2000, 1250, "wide"], [1024, 768, "wide"], [2560, 1440, "wide"], [820, 1180, "portrait"], [1000, 1400, "portrait"]]) {
+      const p = await open({ w, h }), L = await S(p, () => window.__game.L), f = await rect(p, ".frame"), at = `${w}×${h}`;
+      ok(L.mode === mode, `${at}: раскладка ${L.mode}, ждали ${mode}`);
+      ok(L.air >= 14 && f.x >= L.air - 1 && f.y >= L.air - 1 && f.x + f.width <= w - L.air + 1 && f.y + f.height <= h - L.air + 1, `${at}: вокруг игры воздух ${L.air} px, фрейм ${Math.round(f.x)},${Math.round(f.y)} ${Math.round(f.width)}×${Math.round(f.height)}`);
+      const cell = L.board.cell * L.scale; ok(cell <= 133 && (mode !== "wide" || L.board.h * L.scale >= (h - L.air * 2) * 0.9 || cell > 130), `${at}: поле занимает высоту окна, клетка ${cell.toFixed(0)} px`);
+      const sharp = await S(p, () => { const c = document.querySelector(".stage"), r = c.getBoundingClientRect(); return c.width / r.width; }); ok(sharp >= 0.99, `${at}: холст не мутнее экрана: ${sharp.toFixed(2)} точки на пиксель`);
+      const side = await S(p, () => { const n = document.querySelector(".scenery .l"), cs = getComputedStyle(n), r = n.getBoundingClientRect(); return { img: cs.backgroundImage, left: r.left, right: r.right, h: r.height }; });
+      ok(/side_l/.test(side.img) && side.left <= 0 && side.right >= f.x && Math.abs(side.h - h) < 1, `${at}: картина слева закрывает полосу до игры: ${JSON.stringify(side).slice(0, 160)}`);
+      for (let i = 0; i < 3; i++) { await drag(p, ...(await S(p, () => window.__game.g.hint()))); await p.waitForTimeout(150); }
+      ok((await state(p)).stats.merges === 3, `${at}: три слияния мышью, получилось ${(await state(p)).stats.merges}`);
+      await tap(p, await gen(p)); await p.waitForTimeout(300); ok((await state(p)).wallet.energy < 100, `${at}: нажатие на ящик тратит энергию`);
+      // Рука обучения стоит на готовом заказе: холст и вёрстка сходятся и при увеличении.
+      await p.waitForFunction(() => window.__game.board.handShown, null, { timeout: 6000 * K }).catch(() => {}); await p.waitForTimeout(250);
+      const off = await S(p, () => { const a = window.__game, hd = a.board.hand, fr = document.querySelector(".frame").getBoundingClientRect(), n = document.querySelector(".order.ready"), z = a.L.scale; if (!n || !hd.visible) return -1; const b = n.getBoundingClientRect(); return Math.hypot(hd.x * z + fr.left - b.x - b.width / 2, hd.y * z + fr.top - b.y - b.height / 2) / z; });
+      ok(off >= 0 && off < 14, `${at}: рука на готовом заказе, промах ${off.toFixed(1)} px`); await shot(p, `desk-${w}x${h}`);
+      // Предмет бросают на кнопку хранилища.
+      await grow(p, 20); await p.reload(); await p.waitForFunction(() => window.__game?.hud); await p.waitForTimeout(500); await endTalk(p);
+      const it = await S(p, () => { const g = window.__game.g; return g.s.board.findIndex((c, i) => c.s === 0 && c.p && g.canStore(i)); });
+      if (it >= 0) { const A = await pos(p, it), b = await rect(p, ".n-storage"), n0 = (await state(p)).storage.items.length; await p.mouse.move(A.x, A.y); await p.mouse.down(); await p.mouse.move(b.x + b.width / 2, b.y + b.height * 0.7, { steps: 8 }); await p.waitForTimeout(80); await p.mouse.up(); await p.waitForTimeout(500); ok((await state(p)).storage.items.length === n0 + 1, `${at}: предмет лёг в хранилище`); } else ok(false, `${at}: нет предмета, который можно убрать`);
+      await S(p, () => window.__game.goManor()); await p.waitForTimeout(800); const bad = await audit(p, ".frame"); ok(!bad.length, `${at} усадьба: ${bad.slice(0, 5).join(" | ")}`); await shot(p, `desk-manor-${w}x${h}`);
+      ok(!p.errors.length, `${at}: ошибки ${p.errors.slice(0, 3).join(" | ")}`); await p.context().close();
     }
   },
   async finale() {

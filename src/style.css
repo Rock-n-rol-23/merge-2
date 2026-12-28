@@ -16,11 +16,17 @@ h1,h2,h3,p{margin:0}h1,h2,h3{font-weight:900;line-height:1.1;text-wrap:balance}s
 .ic{display:inline-block;flex:none;width:24px;height:24px;background-repeat:no-repeat}.mid{width:52px;height:52px}.big{width:112px;height:112px}
 
 /* фон по бокам: побережье светлеет вместе с усадьбой */
-.scenery{position:fixed;inset:0;background:var(--sand)}
-.sides .scenery>div{position:absolute;inset:0;background:url("/assets/bg/coast.webp") center/cover}
-.sides .scenery .old{background-image:url("/assets/bg/coast_old.webp")}.sides .scenery .new{opacity:calc(.12 + .88*var(--bloom,0));transition:opacity 1.2s}
-.frame{position:fixed;overflow:hidden;background:linear-gradient(var(--cream),var(--sand))}
+/* небо и море тех же цветов, что на картинах: они видны, только если окно шире обеих картин */
+.scenery{position:fixed;inset:0;overflow:hidden;background:var(--sand)}
+.sides .scenery{background:linear-gradient(#bb96ad,#e8a590 15%,#fbb674 30%,#fec86b 43.6%,#78a896 44.6%,#22908d 70%,#02616a);filter:saturate(calc(.88 + .12*var(--bloom,0))) brightness(calc(.96 + .04*var(--bloom,0)));transition:filter 1.2s}
+.scenery i{position:absolute;top:0;height:100%;width:var(--iw)}
+.sides .scenery i{background:no-repeat 0 0/100% 100%}
+.sides .scenery .l{left:var(--lx);background-image:url("/assets/bg/side_l.webp");-webkit-mask-image:linear-gradient(to right,#000 84%,#0000);mask-image:linear-gradient(to right,#000 84%,#0000)}
+.sides .scenery .r{right:var(--rx);background-image:url("/assets/bg/side_r.webp");-webkit-mask-image:linear-gradient(to left,#000 84%,#0000);mask-image:linear-gradient(to left,#000 84%,#0000)}
+.frame{position:fixed;overflow:hidden;transform-origin:0 0;background:linear-gradient(var(--cream),var(--sand))}
 .sides .frame{box-shadow:0 0 0 3px var(--walnut),0 0 46px #3b2a1e80}
+/* планшет и компьютер: игра лежит карточкой поверх побережья, с воздухом до краёв окна */
+.air .frame{border-radius:26px;box-shadow:0 0 0 3px var(--walnut),0 0 0 4.5px #c99a63,0 14px 44px #3b2a1e8c}
 .frame>*{position:absolute}
 .stage{left:0;top:0;pointer-events:none;z-index:3}
 .hit{touch-action:none;cursor:grab}.hit:active{cursor:grabbing}
@@ -129,5 +135,18 @@ button{transition:transform .1s var(--out)}
 [data-mode=wide] .bottom{flex-wrap:wrap;align-content:space-between;padding:6px}[data-mode=wide] .card .txt{flex:1 0 calc(100% - 50px)}[data-mode=wide] .card{order:-1;flex:1 1 100%;flex-wrap:wrap;padding:8px;min-height:104px;align-content:center;justify-content:center}[data-mode=wide] .nav{flex:1;width:auto;height:62px}[data-mode=wide] .nav>.ic{margin:0}
 [data-mode=wide][data-screen=manor] .hud{display:flex;left:auto!important;right:0;flex-wrap:nowrap;gap:4px;width:310px!important;height:48px!important}[data-mode=wide][data-screen=manor] .chip{flex:1 1 0;padding-right:4px;gap:1px}[data-mode=wide][data-screen=manor] .chip .ic{width:23px;height:23px}[data-mode=wide][data-screen=manor] .chip .num{font-size:15px;letter-spacing:-.03em}[data-mode=wide] .toasts{top:8px}[data-mode=wide] .mhead h1{font-size:20px}[data-mode=wide] .mhead small{white-space:normal;line-height:1.05}[data-mode=wide] .mpanel{gap:6px;padding:4px 8px}
 [data-mode=wide] .dialog{padding-left:20%;padding-right:20%}
+/* планшет на боку и компьютер: заказы списком сверху, справа карточка, картинка усадьбы и кнопки */
+.air [data-mode=wide] .hud{padding:0}
+.air [data-mode=wide] .orders{justify-content:flex-start;gap:8px;padding:6px 0 0}
+.air [data-mode=wide] .order{flex:0 1 116px;max-height:116px}.air [data-mode=wide] .want{max-height:58px}
+.air [data-mode=wide] .bottom{container-type:inline-size;display:grid;grid-template:auto 1fr auto auto/minmax(0,1fr) minmax(0,1fr);gap:10px;padding:0}
+.air [data-mode=wide] .card{grid-area:1/1/2/3;min-height:128px}
+.air [data-mode=wide] .n-manor{grid-area:3/1/4/3;width:auto;height:auto;aspect-ratio:4/3;justify-content:flex-end;background:var(--old) center/cover;box-shadow:0 0 0 3px var(--walnut),0 3px 0 3px var(--dark)}
+.air [data-mode=wide] .n-manor::before{content:"";position:absolute;inset:0;border-radius:inherit;background:var(--new) center/cover;opacity:var(--warm,0);transition:opacity .8s}
+.air [data-mode=wide] .n-manor>.ic{display:none}
+.air [data-mode=wide] .n-manor>span{position:relative;align-self:stretch;padding:26px 10px 10px;border-radius:0 0 14px 14px;background:linear-gradient(#3b2a1e00,#3b2a1ed9 62%);font-size:18px;font-weight:900;letter-spacing:0;text-align:center}
+.air [data-mode=wide] .n-manor.ready{box-shadow:0 0 0 3px var(--coral),0 3px 0 3px var(--coral-d)}.air [data-mode=wide] .n-manor.ready>span{background:linear-gradient(#b94f3900,#b94f39e6 62%)}
+.air [data-mode=wide] .n-manor .stars{right:8px;top:8px;height:28px;font-size:16px;padding-right:9px}
+.air [data-mode=wide] :is(.n-storage,.n-shop){grid-row:4;width:auto;height:64px;flex-direction:row;gap:6px}.air [data-mode=wide] :is(.n-storage,.n-shop)>span{display:block;font-size:16px;letter-spacing:0}@container (max-width:270px){.air [data-mode=wide] :is(.n-storage,.n-shop)>span{display:none}}
 .calm *{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 @media (prefers-reduced-motion:reduce){.nav.ready,.more,.nudge .go{animation:none}}

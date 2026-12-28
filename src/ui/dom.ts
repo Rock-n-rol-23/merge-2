@@ -18,9 +18,10 @@ export function setAtlases(i: Atlas, u: Atlas) { items = i; ui = u; }
 /** Иконка интерфейса или предмет из атласа; рисованная, не шрифтовая. */
 export const icon = (name: string, cls = "") => el("i", { class: `ic ${cls}`, style: ui.css(name), "aria-hidden": "true" });
 export const item = (id: string, cls = "") => el("i", { class: `ic ${cls}`, style: items.css(id), "aria-hidden": "true" });
-export const center = (n: Element, host: Element) => {
-  const a = n.getBoundingClientRect(), b = host.getBoundingClientRect();
-  return { x: a.left + a.width / 2 - b.left, y: a.top + a.height / 2 - b.top };
+/** Центр элемента в координатах фрейма до увеличения: там же рисует холст. */
+export const center = (n: Element, host: HTMLElement) => {
+  const a = n.getBoundingClientRect(), b = host.getBoundingClientRect(), k = b.width / host.offsetWidth || 1;
+  return { x: (a.left + a.width / 2 - b.left) / k, y: (a.top + a.height / 2 - b.top) / k };
 };
 export const bump = (n: Element, reduced = false) => {
   if (reduced) return;

@@ -93,7 +93,11 @@ export class Stage {
   touch() { this.dirty = 2; }
   get idle() { return !active(); }
   onFrame(h: (dt: number) => boolean) { this.hooks.push(h); }
-  resize(w: number, h: number) { this.app.renderer.resize(w, h, Math.min(2, window.devicePixelRatio || 1)); this.touch(); }
+  /** Холст увеличивается вместе с фреймом, поэтому рисуется в пикселях экрана, но не больше 6 Мп. */
+  resize(w: number, h: number, scale = 1) {
+    this.app.renderer.resize(w, h, Math.min(Math.min(2, window.devicePixelRatio || 1) * scale, Math.sqrt(6e6 / (w * h))));
+    this.touch();
+  }
   sprite(t: Texture, size: number): Sprite { const s = new Sprite(t); s.anchor.set(0.5); s.width = s.height = size; return s; }
 }
 

@@ -2,21 +2,57 @@
 export interface Rect { x: number; y: number; w: number; h: number }
 export interface Layout {
   mode: "portrait" | "wide";
+  /** Место фрейма в окне: x и y — пиксели окна, w и h — размер фрейма до увеличения. */
   frame: Rect;
-  /** Все прямоугольники ниже — в координатах фрейма. */
+  /** Во сколько раз фрейм увеличен: на большом экране интерфейс растёт вместе с полем. */
+  scale: number;
+  /** Воздух между игрой и краем окна в пикселях окна. На телефоне его нет: там игра занимает весь экран. */
+  air: number;
+  /** Все прямоугольники ниже — в координатах фрейма до увеличения. */
   hud: Rect; orders: Rect; bottom: Rect;
   board: Rect & { cell: number; pad: number };
   /** Экран усадьбы: картинка зоны и панель задачи. */
   scene: Rect; panel: Rect;
 }
 export interface Insets { top: number; bottom: number; left: number; right: number }
+type Inner = Omit<Layout, "scale" | "air">;
 const COLS = 7, ROWS = 9;
+/** Меньшая сторона, с которой экран считается просторным: планшет и компьютер, а не телефон. */
+const ROOMY = 560;
+/** Клетка крупнее не делается: дальше растёт воздух вокруг игры, а не предметы. */
+const MAX_CELL = 132;
+/** С воздухом вокруг клетка не бывает мельче этого: иначе воздух убирается. */
+const MIN_AIRY_CELL = 45;
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
 export function computeLayout(W: number, H: number, ins: Insets = { top: 0, bottom: 0, left: 0, right: 0 }): Layout {
-  return W > H && H < 560 ? wide(W, H, ins) : portrait(W, H, ins);
+  // Телефон: игра занимает экран целиком.
+  const whole = (): Layout => ({ ...(W > H && H < ROOMY ? wide(W, H, ins) : portrait(W, H, ins)), scale: 1, air: 0 });
+  if (Math.min(W, H) < ROOMY) return whole();
+  const air = clamp(Math.round(Math.min(W, H) * 0.028), 14, 32);
+  // Высота, под которую нарисован интерфейс: на экране выше него всё увеличивается, но медленнее поля.
+  const fit = (fn: (w: number, h: number, i: Insets) => Inner, base: number, shrink = 1, inner = 0): Layout => {
+    const aw = (W - air * 2 - ins.left - ins.right) * shrink, ah = (H - air * 2 - ins.top - ins.bottom) * shrink;
+    const k = clamp(Math.sqrt(ah / base), 1, 1.5);
+    const l = fn(Math.floor(aw / k), Math.floor(ah / k), { top: inner, bottom: inner, left: 0, right: 0 });
+    const x = ins.left + (W - ins.left - ins.right - l.frame.w * k) / 2, y = ins.top + (H - ins.top - ins.bottom - l.frame.h * k) / 2;
+    return { ...l, scale: k, air, frame: { x: Math.round(x), y: Math.round(y), w: l.frame.w, h: l.frame.h } };
+  };
+  const best = (shrink = 1) => {
+    // У колонки свои поля сверху и снизу: шапка и нижние кнопки не упираются в скруглённые углы карточки.
+    const p = fit(portrait, 900, shrink, 8), d = fit(desk, 720, shrink);
+    // Побеждает раскладка, в которой клетка крупнее.
+    return d.board.cell * d.scale > p.board.cell * p.scale ? d : p;
+  };
+  const l = best(), real = l.board.cell * l.scale;
+  if (real > MAX_CELL) return best(MAX_CELL / real);
+  // Воздух не отнимает поле: в узком окне, где колонка упирается в ширину, и в низком, где клетка
+  // стала бы мелкой, игра занимает окно целиком, как на телефоне.
+  const narrow = l.mode === "portrait" && l.frame.w * l.scale > W - ins.left - ins.right - air * 2 - 2;
+  return narrow || real < MIN_AIRY_CELL ? whole() : l;
 }
 
-function portrait(W: number, H: number, ins: Insets): Layout {
+function portrait(W: number, H: number, ins: Insets): Inner {
   const fw = Math.min(W, Math.round(H * 0.6)), fh = H;
   const top = ins.top, avail = fh - ins.top - ins.bottom;
   const pad = fw < 480 ? 5 : 8, side = fw < 480 ? 3 : 10;
@@ -46,7 +82,7 @@ function portrait(W: number, H: number, ins: Insets): Layout {
 }
 
 /** Телефон на боку: поле по центру, заказы слева, карточка и кнопки справа. */
-function wide(W: number, H: number, ins: Insets): Layout {
+function wide(W: number, H: number, ins: Insets): Inner {
   const w = W - ins.left - ins.right, h = H - ins.top - ins.bottom, pad = 4, hud = 48;
   const cell = Math.floor(Math.min((h - 4 - pad * 2) / ROWS, (w - 2 * 150 - pad * 2) / COLS));
   const bw = cell * COLS + pad * 2, bh = cell * ROWS + pad * 2;
@@ -62,5 +98,25 @@ function wide(W: number, H: number, ins: Insets): Layout {
     bottom: { x: Math.round(cx + bw), y: ins.top, w: col, h },
     scene: { x: ins.left + 4, y: ins.top + 4, w: s, h: s },
     panel: { x: ins.left + s + 4, y: ins.top, w: w - s - 4, h },
+  };
+}
+
+/** Планшет на боку и компьютер: та же тройка «заказы, поле, карточка», но отдельной карточкой с полями внутри. */
+function desk(W: number, H: number): Inner {
+  const g = 14, gap = 12, pad = 8, hud = 48, minCol = 190, maxCol = 300;
+  const cell = Math.floor(Math.min((H - g * 2 - pad * 2) / ROWS, (W - g * 2 - gap * 2 - minCol * 2 - pad * 2) / COLS));
+  const bw = cell * COLS + pad * 2, bh = cell * ROWS + pad * 2;
+  const col = Math.min(maxCol, Math.floor((W - g * 2 - gap * 2 - bw) / 2));
+  const fw = bw + (col + gap + g) * 2, fh = bh + g * 2, ih = fh - g * 2;
+  const s = Math.min(ih, fw - g * 2 - gap - 320);
+  return {
+    mode: "wide",
+    frame: { x: 0, y: 0, w: fw, h: fh },
+    hud: { x: g, y: g, w: col, h: hud * 2 },
+    orders: { x: g, y: g + hud * 2, w: col, h: ih - hud * 2 },
+    board: { x: g + col + gap, y: g, w: bw, h: bh, cell, pad },
+    bottom: { x: g + col + gap + bw + gap, y: g, w: col, h: ih },
+    scene: { x: g, y: g + Math.round((ih - s) / 2), w: s, h: s },
+    panel: { x: g + s + gap, y: g, w: fw - g * 2 - s - gap, h: ih },
   };
 }

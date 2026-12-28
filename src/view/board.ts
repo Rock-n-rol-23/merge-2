@@ -304,7 +304,8 @@ export class BoardView {
 
   // ───────── ввод ─────────
 
-  private local(e: PointerEvent): Pt { const r = this.hit.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+  /** Точка касания в координатах поля. Фрейм бывает увеличен, поэтому делим на его масштаб. */
+  private local(e: PointerEvent): Pt { const r = this.hit.getBoundingClientRect(), k = r.width / this.hit.offsetWidth || 1; return { x: (e.clientX - r.left) / k, y: (e.clientY - r.top) / k }; }
   private down = (e: PointerEvent) => {
     if (e.button || this.drag || this.hooks.busy()) return;
     const p = this.local(e), i = this.indexAt(p.x, p.y), c = this.g.cell(i);
