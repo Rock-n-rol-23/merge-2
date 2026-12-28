@@ -160,14 +160,22 @@ export class App {
     this.st.resize(L.frame.w, L.frame.h);
     this.board.stopHand();
     this.board.layout(L.board); this.manor.layout(L.scene);
+    this.placeDialog(L);
     this.showScreen();
   };
+  /** Разговор встаёт относительно картинки зоны: над панелью задачи, а если панель сбоку — поверх самой картинки (правила в style.css). */
+  private placeDialog(L: Layout) {
+    const s = L.scene, st = this.frame.style;
+    this.frame.classList.toggle("sidepanel", L.panel.x >= s.x + s.w - 1 || L.panel.x + L.panel.w <= s.x + 1);
+    for (const k of ["x", "y", "w", "h"] as const) st.setProperty(`--scene-${k}`, `${s[k]}px`);
+  }
   private showScreen() {
     const m = this.screen === "manor";
     this.frame.dataset.screen = this.screen;
     this.st.board.visible = !m; this.manor.root.visible = m;
     for (const n of [this.orders.root, this.hit, this.bottom]) n.inert = m;
     for (const n of [this.head, this.panel, this.sceneHit]) n.inert = !m;
+    if (this.frame.classList.contains("talking")) this.panel.inert = true;
     this.st.touch();
   }
   private get reduced() { return this.st.reduced; }
@@ -515,6 +523,7 @@ export class App {
   private async playScenes() {
     for (let id = this.pendingScene(); id; id = this.pendingScene()) {
       this.inDialog = true; this.playState();
+      this.tuckPanel(true);
       await this.talk(id);
       const ch = /^ch(\d)\.end$/.exec(id)?.[1];
       if (ch) { await this.chapterCard(Number(ch)); track("chapter_end", { chapter: Number(ch) }); }
@@ -523,7 +532,10 @@ export class App {
       this.inDialog = false;
     }
     this.dialog.hidden = true; this.playState();
+    this.tuckPanel(false);
   }
+  /** На время разговора панель задачи уходит и не ловит нажатий: портрет и реплика ничего под собой не обрезают. */
+  private tuckPanel(on: boolean) { this.frame.classList.toggle("talking", on); this.panel.inert = on || this.screen !== "manor"; }
   private talk(id: string): Promise<void> {
     const lines = scenes[id]!, night = id === "ch1.end";
     return new Promise((res) => {
@@ -548,6 +560,7 @@ export class App {
       this.dialog.replaceChildren(el("div", { class: "end" }, el("small", {}, t("manor.chapter", { n })), el("h2", {}, t(`chapter.${n}.title`)), el("p", {}, t(`chapter.${n}.cliff`)),
         el("button", { class: "btn cta wide" }, this.g.nextTask() ? t("manor.continue") : t("manor.tbc"))));
       this.audio.restore();
+      (this.dialog.querySelector("button") as HTMLElement).focus({ preventScroll: true });
       this.dialog.onclick = (e) => { if (!(e.target as Element).closest("button")) return; this.dialog.onclick = null; this.audio.ui(); res(); };
     });
   }

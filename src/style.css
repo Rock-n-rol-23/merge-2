@@ -84,6 +84,8 @@ button{transition:transform .1s var(--out)}
 [data-screen=board] :is(.mhead,.mpanel,.scenehit),[data-screen=manor] :is(.orders,.bottom,.hit,.gift){visibility:hidden;opacity:0}
 .mhead,.mpanel,.orders,.bottom{transition:opacity .25s var(--out)}
 .cinema :is(.hud,.mhead,.mpanel){opacity:.25;pointer-events:none}.hud{transition:opacity .25s}
+/* пока идёт разговор, панель задачи убрана: портрет и реплика ничего под собой не обрезают */
+.talking .mpanel{opacity:0;pointer-events:none;transition-duration:.18s}
 
 /* кнопки и окна */
 .btn{min-height:46px;padding:6px 14px;border-radius:14px;background:#ecd6b0;display:inline-flex;align-items:center;justify-content:center;gap:5px;font-weight:900;font-size:16px;box-shadow:0 3px 0 #c9a878}
@@ -120,6 +122,12 @@ button{transition:transform .1s var(--out)}
 .bubble{position:relative;text-align:left;min-height:118px;padding:14px 18px 22px;border-radius:22px;background:var(--paper);box-shadow:0 0 0 4px var(--walnut);display:flex;flex-direction:column;gap:4px}.bubble b{font-size:16px;color:var(--coral-d);font-weight:900}.bubble p{font-size:19px;line-height:1.28;text-wrap:pretty}
 .more{position:absolute;right:18px;bottom:12px;width:12px;height:12px;border:solid var(--walnut);border-width:0 3px 3px 0;transform:rotate(45deg);animation:more 1.2s ease-in-out infinite}@keyframes more{50%{transform:translateY(4px) rotate(45deg)}}
 .dialog.tbc{background-position:86% center}.end{align-self:center;width:min(100%,380px);display:grid;gap:10px;text-align:center;padding:22px;border-radius:24px;background:var(--paper);box-shadow:0 0 0 4px var(--walnut)}.end h2{font-size:27px}.end p{font-size:18px}
+/* Портрет поднимается над низом картинки зоны не больше чем на 35 % её высоты и сжимается, если реплика длинная. --scene-* ставит раскладка (placeDialog в app.ts). */
+.dialog:not(.tbc){padding-top:calc(var(--scene-y,0px) + var(--scene-h,0px)*.65)}
+.face{width:min(62%,300px);aspect-ratio:1;flex:0 1 auto;min-height:0;object-fit:contain;object-position:left bottom}.right .face{object-position:right bottom}.bubble{flex:none}
+/* Панель задачи сбоку от картинки: разговор идёт поверх картинки, а не поверх панели. Ночная сцена закрывает весь экран и остаётся по центру. */
+.sidepanel .dialog:not(.tbc){padding-top:calc(var(--scene-y,0px) + var(--scene-h,0px)*.2)}
+.sidepanel .dialog:not(.tbc,.night){padding-left:calc(var(--scene-x,0px) + 8px);padding-right:calc(100% - var(--scene-x,0px) - var(--scene-w,0px) + 8px)}
 .toasts{left:0;right:0;top:calc(var(--sat) + 54px);z-index:8;display:grid;justify-items:center;gap:6px;pointer-events:none}.toast{padding:10px 18px;border-radius:20px;background:#3b2a1ef2;color:var(--paper);font-weight:800;max-width:86%;text-align:center;animation:rise .2s var(--out)}.toast.out{opacity:0;transition:opacity .2s}
 
 /* телефон на боку */
