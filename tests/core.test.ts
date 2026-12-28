@@ -5,6 +5,7 @@ import { pickSave, sanitizeSave } from "../src/core/save";
 import { CellState, type GameEvent } from "../src/core/types";
 import { ACTION_SEC, playToEnd, type BotMetrics } from "./bot";
 import baseline from "./bot-baseline.json";
+import oldSaves from "./fixtures/save-0.1.0.json";
 import { Clock, empty, game, put, table } from "./helpers";
 
 const SEEDS = [1, 2, 3, 4, 5];
@@ -12,6 +13,8 @@ const SEEDS = [1, 2, 3, 4, 5];
 const BASE = baseline.seeds as Record<string, BotMetrics | undefined>;
 /** «Один заказ» в действиях: самый трудоёмкий простой заказ — тапы, мерджи и сдача. */
 const ONE_ORDER = 2 ** B.orders.easy.levels[1]!;
+/** Столько секунд с начала игры сундук не должен появляться: он отвлёк бы от первого ремонта (MECH-01, п. 7). */
+const QUIET_SEC = 90;
 const f1 = (n: number) => n.toFixed(1), pct = (n: number) => `${Math.round(n * 100)} %`;
 /** Строки таблицы метрик (MECH-05): название и как показать значение одного прохождения. */
 const METRICS: [string, (m: BotMetrics) => string][] = [
@@ -328,6 +331,210 @@ describe("сохранение", () => {
   });
 });
 
+describe("первые минуты", () => {
+  /** Обычные заказы без срочного: сколько их и в каких слотах. */
+  const regular = (g: Game) => g.s.orders.filter((o) => o.slot < B.orders.slots);
+  const slotsOf = (g: Game) => regular(g).map((o) => o.slot).sort();
+  /** Сдать заказ: нужные предметы кладём на свободные клетки. */
+  const give = (g: Game, slot: number) => {
+    const o = g.s.orders.find((x) => x.slot === slot)!;
+    for (const id of o.items) put(g, g.freeCell(31), id);
+    expect(g.deliver(o.id)).toBe(true);
+  };
+  const fix = (g: Game, id: string) => { expect(g.nextTask()!.id).toBe(id); expect(g.repair(id)).toBe(true); };
+
+  it("слоты заказов по этапам: два обучающих, после первого ремонта два, после второго три, срочный — после обучения", () => {
+    const { g, clock } = game(5);
+    // До сдачи первого заказа: два обучающих из balance.json, обычных слотов нет.
+    expect(g.orderSlots()).toBe(0);
+    expect(g.s.orders.map((o) => o.items)).toEqual(B.ftue.orders.map((o) => o.items));
+    expect(g.s.orders).toHaveLength(2);
+    // Сдали один: второй остался, новых до ремонта нет, а звёзд на первый ремонт уже хватает.
+    give(g, 0);
+    clock.add(30); g.tick();
+    expect(g.s.orders).toHaveLength(1);
+    expect(g.canRepair()).toBe(true);
+    // После первого ремонта: два слота. Оставшийся обучающий заказ занимает один из них.
+    fix(g, "porch.steps");
+    expect(g.orderSlots()).toBe(2);
+    expect(slotsOf(g)).toEqual([0, 1]);
+    expect(regular(g).some((o) => o.stars > 0), "есть заказ со звёздами").toBe(true);
+    // Срочного заказа до конца обучения нет, сколько ни жди.
+    clock.add(B.orders.bonus.firstAfterSec + 3600); g.tick();
+    expect(slotsOf(g)).toEqual([0, 1]);
+    expect(g.s.orders).toHaveLength(2);
+    // Сданный слот пополняется, третий не появляется.
+    give(g, 1);
+    expect(slotsOf(g)).toEqual([0, 1]);
+    // После второго ремонта: три слота.
+    fix(g, "porch.door");
+    expect(g.orderSlots()).toBe(3);
+    expect(slotsOf(g)).toEqual([0, 1, 2]);
+    // Обучение закончится с первым нажатием на генератор; после этого приходит срочный заказ.
+    expect(g.s.ftue.done).toBe(false);
+    expect(g.tapGenerator(g.s.board.findIndex((c) => c.p?.id === "gen:toolbox"))).toBe(true);
+    for (let i = 0; i < 9 && g.s.stats.merges < 3; i++) { const h = g.hint(); expect(h).toBeTruthy(); g.drop(...h!); }
+    expect(g.s.ftue.done).toBe(true);
+    // Два шага: если между ними сменился день, срочный заказ придёт через firstAfterSec после полуночи.
+    clock.add(B.orders.bonus.firstAfterSec + 3600); g.tick();
+    clock.add(B.orders.bonus.firstAfterSec + 1); g.tick();
+    expect(g.s.orders.some((o) => o.slot === B.orders.slots)).toBe(true);
+    expect(slotsOf(g)).toEqual([0, 1, 2]);
+  });
+  it("все три слота открыты: заказы не повторяют предметы, просят только открытые цепочки, сложный один", () => {
+    // Тот же набор проверок, что в «заказы и ремонт», но после второго ремонта, когда заполняются все слоты.
+    for (let seed = 1; seed < 60; seed++) {
+      const { g } = game(seed);
+      g.s.player.level = 1 + (seed % 14);
+      g.s.manor.done.push("porch.steps", "porch.door"); g.s.ftue.done = true; g.s.orders = [];
+      g.tick();
+      expect(regular(g)).toHaveLength(B.orders.slots);
+      const ids = g.s.orders.flatMap((o) => o.items);
+      expect(new Set(ids).size).toBe(ids.length);
+      const open = g.openChains();
+      ids.forEach((id) => { expect(open).toContain(parseItem(id).chain); expect(parseItem(id).level).toBeLessThanOrEqual(B.chains[parseItem(id).chain]!.levels); });
+      expect(g.s.orders.filter((o) => o.diff === "hard").length).toBeLessThanOrEqual(1);
+      expect(g.s.orders[0]!.stars).toBeGreaterThan(0);
+    }
+  });
+  it("ступени слотов берутся из balance.json, а не из кода", () => {
+    const was = B.orders.slotUnlock;
+    try {
+      B.orders.slotUnlock = [{ after: "porch.door", slots: 1 }, { after: "porch.railing", slots: 3 }];
+      const { g } = game(5);
+      give(g, 0); fix(g, "porch.steps");
+      expect(g.orderSlots()).toBe(0);
+      expect(g.s.orders).toHaveLength(1);
+      give(g, 1); fix(g, "porch.door");
+      expect(slotsOf(g)).toEqual([0]);
+      g.s.wallet = { ...g.s.wallet, stars: 9, coins: 99 }; fix(g, "porch.railing");
+      expect(slotsOf(g)).toEqual([0, 1, 2]);
+    } finally { B.orders.slotUnlock = was; }
+  });
+  it("первый ремонт — после любого одного обучающего заказа, второй — после двух", () => {
+    for (const first of [0, 1]) {
+      const { g } = game(3);
+      give(g, first);
+      fix(g, "porch.steps");
+      expect(regular(g).some((o) => o.stars > 0), "после первого ремонта есть заказ со звёздами").toBe(true);
+      give(g, 1 - first);
+      fix(g, "porch.door");
+      expect(g.s.stats.orders).toBe(2);
+    }
+    // Сдали оба до ремонта: панель в игре пуста, но чинить уже можно, а после ремонта заказы приходят.
+    const { g } = game(3);
+    give(g, 0); give(g, 1);
+    expect(g.s.orders).toHaveLength(0);
+    expect(g.canRepair()).toBe(true);
+    fix(g, "porch.steps");
+    expect(slotsOf(g)).toEqual([0, 1]);
+    expect(g.s.orders[0]!.stars).toBeGreaterThan(0);
+    fix(g, "porch.door");
+  });
+  it("стартовое поле: три мерджа без генератора дают предмет первого заказа", () => {
+    for (let seed = 1; seed <= 30; seed++) {
+      const { g } = game(seed);
+      for (let i = 0; i < 3; i++) { const h = g.hint(); expect(h, `seed ${seed}: пары нет`).toBeTruthy(); expect(g.drop(...h!)).toBe("merge"); }
+      expect(g.s.stats.taps).toBe(0);
+      expect(g.orderCells(g.s.orders[0]!), `seed ${seed}: первый заказ не собран`).toBeTruthy();
+    }
+  });
+  it("старое сохранение: заказы не пропадают и не двоятся", () => {
+    const old = (g: Game) => { const raw = JSON.parse(JSON.stringify(g.s)); delete raw.stats.chests; return raw; };
+    const ids = (g: Game) => g.s.orders.map((o) => `${o.slot}:${o.id}`);
+    // Сохранение прежней версии посреди обучения: один ремонт и уже три заказа.
+    const a = game(4), mid = [0, 1, 2].map((slot) => ({ id: 10 + slot, slot, who: "mark" as const, items: [`tools.${slot + 2}`], diff: "easy" as const, coins: 5, xp: 4, stars: slot ? 0 : 1 }));
+    a.g.s.manor.done = ["porch.steps"]; a.g.s.orders = mid; a.g.s.orderSeq = 12;
+    const s1 = sanitizeSave(old(a.g), a.clock.t)!;
+    expect(s1.stats.chests).toBe(0);
+    const g1 = new Game(s1, a.clock.now);
+    a.clock.add(60); g1.tick();
+    expect(ids(g1)).toEqual(["0:10", "1:11", "2:12"]);
+    // Третий слот ещё не открыт: его заказ можно сдать, но новый на его место не придёт.
+    give(g1, 2);
+    expect(slotsOf(g1)).toEqual([0, 1]);
+    give(g1, 0);
+    expect(slotsOf(g1)).toEqual([0, 1]);
+    expect(new Set(g1.s.orders.map((o) => o.id)).size).toBe(2);
+    // Обучение пройдено: всё остаётся как было.
+    const b = game(4);
+    b.g.s.manor.done = TASKS.slice(0, 7).map((t) => t.id); b.g.s.ftue = { step: 7, done: true };
+    b.clock.add(700); b.g.tick();
+    expect(b.g.s.orders).toHaveLength(4);
+    const before = ids(b.g), s2 = sanitizeSave(old(b.g), b.clock.t)!, g2 = new Game(s2, b.clock.now);
+    b.clock.add(60); g2.tick();
+    expect(ids(g2)).toEqual(before);
+    expect(g2.s.orders).toEqual(JSON.parse(JSON.stringify(b.g.s.orders)));
+  });
+  it("настоящие сохранения версии 0.1.0 открываются без потерь и доходят до финала", () => {
+    for (const [name, raw] of [["посреди обучения", oldSaves.mid], ["после обучения", oldSaves.after]] as const) {
+      expect("chests" in raw.stats, "в старом сохранении счётчика сундуков ещё нет").toBe(false);
+      const clock = new Clock(raw.lastSeenAt);
+      const s = sanitizeSave(JSON.parse(JSON.stringify(raw)), clock.t)!;
+      expect(s.stats.chests, name).toBe(0);
+      const g = new Game(s, clock.now);
+      clock.add(1); g.tick();
+      // Ничего не пропало и не задвоилось: заказы, кошелёк, ремонты, поле, хранилище.
+      expect(g.s.orders, name).toEqual(raw.orders);
+      expect(g.s.wallet, name).toEqual(raw.wallet);
+      expect(g.s.manor, name).toEqual(raw.manor);
+      expect(g.s.player, name).toEqual(raw.player);
+      expect(g.s.board.map((c) => c.p?.id ?? null), name).toEqual(raw.board.map((c: { p?: { id: string } | null }) => c.p?.id ?? null));
+      expect(g.s.storage.items.length + g.s.pending.length, name).toBe(raw.storage.items.length + raw.pending.length);
+      const r = playToEnd(g, clock);
+      expect(r.done, name).toBe(TASKS.length);
+      expect(r.fullStuck, name).toBe(0);
+    }
+  });
+  it("сохранение без заказов и без звёзд: обучающие заказы возвращаются, игрок не застревает", () => {
+    const { g, clock } = game(6);
+    const raw = JSON.parse(JSON.stringify(g.s)); raw.orders = [{ id: 1 }, null];
+    const g2 = new Game(sanitizeSave(raw, clock.t)!, clock.now);
+    expect(g2.s.orders.map((o) => o.items)).toEqual(B.ftue.orders.map((o) => o.items));
+    clock.add(60); g2.tick();
+    expect(g2.s.orders).toHaveLength(2);
+    // Один сдан и звезда на руках: заказ не возвращается, иначе звёзды копились бы без ремонта.
+    give(g2, 0);
+    clock.add(60); g2.tick();
+    expect(g2.s.orders).toHaveLength(1);
+    fix(g2, "porch.steps");
+  });
+  it("первый сундук: не раньше первого ремонта, не позже конца главы 1, с подсказкой до первого открытия", () => {
+    const { g, clock } = game(8);
+    const hints: string[] = [];
+    g.on((e: GameEvent) => { if (e.t === "toast") hints.push(e.key); });
+    const chests = () => [...g.s.board.map((c) => c.p), ...g.s.pending].filter((p) => p?.id.startsWith("chest:")).length;
+    // Всё, что можно забрать с первой минуты, сундука не даёт.
+    g.claimCalendar(); g.claimBox();
+    expect(chests()).toBe(0);
+    // Глава 1 пройдена — сундук на поле и подсказка, как его открыть.
+    const ch1 = TASKS.filter((t) => t.chapter === 1);
+    for (const t of ch1) { g.s.wallet.stars = t.stars; g.s.wallet.coins = t.coins; expect(chests()).toBe(0); expect(g.repair(t.id)).toBe(true); }
+    expect(chests()).toBe(1);
+    expect(hints.filter((k) => k === "toast.chestHint")).toHaveLength(1);
+    // Пока игрок не открыл ни одного сундука, подсказка приходит с каждым; после — больше нет.
+    const at = g.s.board.findIndex((c) => c.p?.id.startsWith("chest:"));
+    expect(g.openChest(at)).toBe("opened");
+    expect(g.s.stats.chests).toBe(1);
+    clock.add(3 * 86400); for (let d = 0; d < 4; d++) { clock.add(86400); g.claimCalendar(); }
+    expect(g.s.calendar.claimed).toBe(5);
+    expect(chests()).toBe(1);
+    expect(hints.filter((k) => k === "toast.chestHint")).toHaveLength(1);
+  });
+  it("сундук из очереди подарков: подсказка приходит, когда он лёг на поле", () => {
+    const { g } = empty();
+    const hints: string[] = [];
+    g.on((e: GameEvent) => { if (e.t === "toast") hints.push(e.key); });
+    for (let i = 0; i < 63; i++) put(g, i, "sea.1");
+    g.applyPurchase({ productId: "starter", token: "s" });
+    expect(g.s.pending.map((p) => p.id)).toEqual(["chest:gold"]);
+    expect(hints).not.toContain("toast.chestHint");
+    g.s.board[5]!.p = null;
+    expect(g.placePending()).toBe(true);
+    expect(hints).toContain("toast.chestHint");
+  });
+});
+
 describe("прохождение", () => {
   it("FTUE: три мерджа, генератор, заказ, ремонт, тайна", () => {
     const { g } = game(11);
@@ -362,6 +569,12 @@ describe("прохождение", () => {
       expect(m.actionsToFirstRepair, `${at}: действий до первого ремонта стало больше`).toBeLessThanOrEqual(was!.actionsToFirstRepair);
       expect(m.ordersToDoor, `${at}: до porch.door больше чем на один заказ дольше`).toBeLessThanOrEqual(was!.ordersToDoor + 1);
       expect(m.actionsToDoor, `${at}: до porch.door больше чем на один заказ дольше`).toBeLessThanOrEqual(was!.actionsToDoor + ONE_ORDER);
+      // Первые минуты (MECH-01): слоты заказов по этапам, панель не пустеет, сундук не раньше первого ремонта и не позже конца главы 1.
+      expect([m.slotsStart, m.slotsAfterFirst, m.slotsAfterSecond], `${at}: слоты заказов по этапам`).toEqual([B.ftue.orders.length, ...B.orders.slotUnlock.map((u) => u.slots)]);
+      expect(m.ordersMin, `${at}: панель заказов пустела`).toBeGreaterThanOrEqual(1);
+      expect(m.firstChestRepairs, `${at}: сундук до первого ремонта`).toBeGreaterThanOrEqual(1);
+      expect(m.firstChestRepairs, `${at}: первый сундук позже конца главы 1`).toBeLessThanOrEqual(TASKS.filter((t) => t.chapter === 1).length);
+      expect(m.firstChestSec, `${at}: сундук в первые ${QUIET_SEC} секунд`).toBeGreaterThanOrEqual(QUIET_SEC);
     }
   }, 60000);
 });

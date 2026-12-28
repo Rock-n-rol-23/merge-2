@@ -50,6 +50,8 @@ button{transition:transform .1s var(--out)}
 .order.ready{box-shadow:inset 0 0 0 3px var(--green),0 2px 0 var(--green-d)}
 .order.bonus{background:#fff0c9}.ttl{color:var(--coral-d);font-weight:900;margin-right:3px}
 .nudge .ready .go{animation:nudge 1.1s ease-in-out infinite}@keyframes nudge{50%{background:#46a565}}
+/* подсказка на месте сданного обучающего заказа: ведёт в усадьбу */
+.order.tip{box-shadow:inset 0 0 0 3px var(--coral),0 2px 0 var(--coral-d)}.tip .wants{padding-left:3px;justify-content:center}.tip .go{background:var(--coral-d)}
 .go{font-size:14px;letter-spacing:-.02em}.go .ttl{position:absolute;left:2px;top:2px;margin:0;padding:1px 4px;border-radius:8px;background:var(--paper)}
 /* узкая карточка: место отдаём предметам и слову «Доставить», а не портрету и награде */
 .four .n3{flex-grow:1.3}@container (max-width:124px){.go{gap:1px}.go .ic{width:18px;height:18px}}@container (max-width:104px){.n2 .who{display:none}.n2 .wants{padding-left:3px;justify-content:center}.who{height:48%}.wants{padding-left:20%}.go .ic,.go .cnt{display:none}.bonus .reward,.reward{font-size:14px;letter-spacing:-.03em;gap:0}.bonus .reward .ic{width:19px;height:19px}}

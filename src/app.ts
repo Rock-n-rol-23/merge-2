@@ -103,7 +103,7 @@ export class App {
   private build() {
     const g = this.g;
     this.hud = new Hud(g, { energy: () => this.open("energy"), shop: () => this.open("shop"), menu: () => this.open("menu"), level: () => this.open("tasks") });
-    this.orders = new OrdersBar(g, (id, n) => this.deliver(id, n));
+    this.orders = new OrdersBar(g, (id, n) => this.deliver(id, n), () => { this.audio.ui(); void this.goManor(); });
     this.manorBtn = this.nav("manor", "manor", () => (this.screen === "board" ? this.goManor() : this.goBoard()));
     this.storageBtn = this.nav("storage", "storage", () => this.open("storage"));
     this.shopBtn = this.nav("shop", "shop", () => this.open("shop"));
@@ -306,7 +306,7 @@ export class App {
       case "order": this.onOrder(e.cells.map((i) => this.board.global(i)), e.order.items, e.order.id); track("order_complete", { diff: e.order.diff, coins: e.order.coins, stars: e.order.stars }); break;
       case "level": this.queue.push(() => { this.audio.level(); this.open("level", e); }); track("level_up", { level: e.level }); break;
       case "unlock": if (e.what === "generator") this.toast(t("toast.newGenerator", { name: t(`gen.${e.id}`) }), true); break;
-      case "toast": this.toast(t(e.key, e.vars), e.key === "toast.dailyDone"); break;
+      case "toast": this.toast(t(e.key, e.vars), e.key === "toast.dailyDone" || e.key === "toast.chestHint"); break;
       case "ftue": track("ftue_step", { step: e.step }); this.board.stopHand(); break;
       case "task": track("repair", { task: e.taskId, chapter: e.chapter }); break;
       default: break;
