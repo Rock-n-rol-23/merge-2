@@ -3,7 +3,7 @@ import { Game } from "./core/game";
 import { pickSave, sanitizeSave } from "./core/save";
 import { CellState, type Currency, type GameEvent, type Lang, type Product, type Purchase, type SaveData } from "./core/types";
 import story from "./config/story.json";
-import { getLang, pieceName, setLang, t } from "./i18n";
+import { fmtTime, getLang, pieceName, setLang, t } from "./i18n";
 import type { CloudLoad, PlatformAdapter } from "./platform/adapter";
 import { Ads } from "./services/ads";
 import { track } from "./services/analytics";
@@ -130,10 +130,11 @@ export class App {
     this.frame.append(this.win.root);
     this.host.append(this.frame);
     this.board = new BoardView(this.st, this.fx, g, this.hit, {
-      select: () => this.drawCard(), tap: (i, dbl) => this.tapPiece(i, dbl), dropOutside: (i) => this.storeAt(i), overOutside: (i, p, out) => this.overStorage(i, p, out),
+      select: () => { this.askSell = 0; this.drawCard(); }, tap: (i, dbl) => this.tapPiece(i, dbl), dropOutside: (i) => this.storeAt(i), overOutside: (i, p, out) => this.overStorage(i, p, out),
       busy: () => this.screen !== "board" || this.win.isOpen || this.inDialog, pick: () => { this.audio.pick(); this.bottom.classList.remove("focus"); }, put: () => this.audio.put(), back: () => this.audio.back(),
     });
     this.board.newText = () => t("new.badge");
+    this.board.timeText = fmtTime;
     this.manor = new ManorView(this.st, this.fx, this.regions);
     this.ads = new Ads(this.pf, g, () => this.board.dragging || this.inDialog || this.win.isOpen || this.manor.playing, () => this.playState());
   }
@@ -246,8 +247,12 @@ export class App {
   }
   private drawCard() {
     const tip = this.coach(), p = this.g.cell(this.board.selected)?.p;
+    // Вопрос про продажу относится к одному предмету и только пока он нужен заказу.
+    const ask = !!p && p.uid === this.askSell && !!this.g.neededBy(this.board.selected);
+    if (!ask) this.askSell = 0;
     this.bottom.classList.toggle("learn", !!tip);
-    this.bottom.classList.toggle("focus", !tip && !this.board.dragging && (!!p && !!(p.readyAt || p.bubbleUntil || (p.opensAt ?? 0) > this.g.now)
+    // Карточке нужно место: у предмета таймер, вопрос про продажу или рядом стоит «Вернуть».
+    this.bottom.classList.toggle("focus", !tip && !this.board.dragging && (!!p && !!(ask || this.g.undoLeft > 0 || p.readyAt || p.bubbleUntil || (p.opensAt ?? 0) > this.g.now)
       // Сразу после нажатия кнопки не сдвигаем: второе нажатие попало бы в магазин.
       || (performance.now() < this.cardLock && this.bottom.classList.contains("focus"))));
     if (tip) {
@@ -258,7 +263,7 @@ export class App {
       return;
     }
     delete this.card.dataset.tip;
-    const kids = itemCard(this.g, this.board.selected, { do: (n) => this.cardAction(n), ads: this.ads?.available ?? false }).filter((x): x is Node => !!x);
+    const kids = itemCard(this.g, this.board.selected, { do: (n) => this.cardAction(n), ads: this.ads?.available ?? false, ask }).filter((x): x is Node => !!x);
     if (this.card.querySelector("button:active")) return;
     this.card.replaceChildren(...kids);
   }
@@ -315,10 +320,16 @@ export class App {
       case "cell": if (e.how === "crate") this.audio.crate(); else if (e.how === "web") this.audio.web(); break;
       case "remove":
         if (e.how === "sell") this.audio.sell(); else if (e.how === "pop") this.audio.pop(); else if (e.how === "open") this.audio.chest();
+        if (e.how === "sell" && e.needed) track("sell_needed");
+        if (e.how === "pop") track("bubble_pop");
         break;
+      case "bubble": track("bubble_offer", { item: e.piece.id, ads: this.ads?.available ?? false }); break;
+      // Игра переспросила про продажу: вопрос и два ответа показывает карточка предмета.
+      case "ask": this.askSell = this.g.cell(e.index)?.p?.uid ?? 0; track("sell_warn", { item: this.g.cell(e.index)?.p?.id ?? "" }); break;
       case "gen":
-        if (e.state === "empty" && !e.piece.charges) { this.audio.empty(); }
-        if (e.state === "full") { this.audio.empty(); this.toast(t("toast.boardFullTip")); bump(this.storageBtn, this.reduced); }
+        if (e.state === "empty" && !e.piece.charges) { this.audio.empty(); this.allRest(e.piece.id); }
+        // Сначала хранилище, продажа — только когда в нём нет места.
+        if (e.state === "full") { const store = this.g.fullAdvice() === "store"; this.audio.empty(); this.toast(t(store ? "toast.boardFullTip" : "toast.boardFullSell")); if (store) bump(this.storageBtn, this.reduced); }
         if (e.state === "noEnergy") { this.audio.empty(); track("energy_empty", { n: this.g.s.stats.energyEmpty, rewarded_left: this.ads.available ? this.g.rewardedEnergyLeft() : 0, near_goal: this.g.nearOrder()?.left ?? 0 }); if (!this.queue.includes(this.askEnergy)) this.queue.push(this.askEnergy); }
         break;
       case "wallet": this.onWallet(e); break;
@@ -330,6 +341,11 @@ export class App {
       case "task": track("repair", { task: e.taskId, chapter: e.chapter }); break;
       default: break;
     }
+  }
+  /** Опустел последний генератор: сразу говорим, какой вернётся первым и когда. Таймер виден и на самом предмете. */
+  private allRest(id: string) {
+    const rest = isGenerator(id) ? this.g.restIn() : null, first = rest && this.g.cell(rest.index)?.p;
+    if (rest && first) this.toast(t("toast.allRest", { t: fmtTime(rest.ms), name: pieceName(first.id) }));
   }
   /** Новый предмет улетает отметкой в меню: там лежит книга коллекции. */
   private toBook(i: number, id: string) {
@@ -401,6 +417,8 @@ export class App {
     return true;
   }
   private cardLock = 0;
+  /** uid предмета, про продажу которого игра переспросила. */
+  private askSell = 0;
   private cardAction(name: string) {
     // Кнопки меняются на месте: второе нажатие двойного щелчка попало бы уже в другую, платную.
     const now = performance.now(); if (now < this.cardLock) return;
@@ -408,17 +426,20 @@ export class App {
     this.audio.unlock();
     const i = this.board.selected, g = this.g, p = g.cell(i)?.p, uid = p?.uid;
     const same = () => g.cell(i)?.p?.uid === uid;
+    if (name !== "sell") this.askSell = 0;
     switch (name) {
-      case "sell": g.sell(i); break;
+      case "sell": g.sell(i); break; // нужное заказу игра не продаст, а переспросит: см. событие ask
+      case "sellSure": g.sell(i, true); break;
+      case "keep": break;
       case "undo": if (!g.undo()) this.toast(t("toast.noCoins")); break;
       case "store": this.storeAt(i); break;
       case "collect": g.collect(i); break;
       case "open": this.openChest(i); break;
       case "skip": if (!g.skipChest(i)) this.toast(t("toast.noGems")); break;
       case "speed": if (!g.speedup(i, "gems")) this.toast(t("toast.noGems")); break;
-      case "bubble": if (!g.buyBubble(i, "gems", uid)) this.toast(t("toast.noGems")); break;
+      case "bubble": { const price = g.bubblePrice(i); if (g.buyBubble(i, "gems", uid)) track("bubble_buy", { how: "gems", price }); else this.toast(t("toast.noGems")); break; }
       case "speedAd": void this.watch("generator").then((ok) => { if (ok && same()) g.speedup(i, "ad"); }); break;
-      case "bubbleAd": g.held = uid ?? 0; void this.watch("bubble").then((ok) => { g.held = 0; if (ok) g.buyBubble(i, "ad", uid); else g.tick(); }); break;
+      case "bubbleAd": g.held = uid ?? 0; void this.watch("bubble").then((ok) => { g.held = 0; if (ok) { if (g.buyBubble(i, "ad", uid)) track("bubble_buy", { how: "ad", price: 0 }); } else g.tick(); }); break;
     }
     this.drawCard();
   }

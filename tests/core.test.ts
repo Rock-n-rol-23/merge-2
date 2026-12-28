@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { TASKS, balance as B, parseItem } from "../src/core/config";
-import { Game } from "../src/core/game";
+import { Game, neighbours } from "../src/core/game";
 import { pickSave, sanitizeSave } from "../src/core/save";
 import { CellState, type GameEvent } from "../src/core/types";
 import { playToEnd } from "./bot";
@@ -54,6 +54,51 @@ describe("продажа и отмена", () => {
     expect(g.s.board[3]!.p!.id).toBe("tools.4");
     g.sell(3); clock.add(6);
     expect(g.undo()).toBe(false);
+  });
+  it("предмет, который ждёт заказ, продаётся только с подтверждением, лишний такой же — сразу", () => {
+    const { g } = empty(); // заказы обучения: Марк ждёт tools.3, Вера — tools.2
+    put(g, 3, "tools.3"); put(g, 4, "garden.3");
+    const asked: number[] = [], sold: boolean[] = [];
+    g.on((e: GameEvent) => { if (e.t === "ask") asked.push(e.index); if (e.t === "remove" && e.how === "sell") sold.push(!!e.needed); });
+    expect(g.neededBy(3)?.who).toBe("mark"); expect(g.neededBy(4)).toBeNull();
+    expect(g.sell(3)).toBe(false); // игра переспрашивает и ничего не меняет
+    expect(asked).toEqual([3]); expect(g.s.board[3]!.p!.id).toBe("tools.3"); expect(g.s.wallet.coins).toBe(0); expect(g.undoLeft).toBe(0);
+    expect(g.sell(4)).toBe(true); // заказам не нужен: без вопросов
+    put(g, 5, "tools.3"); // второй такой же — один из двух лишний
+    expect(g.neededBy(3)).toBeNull(); expect(g.sell(5)).toBe(true);
+    expect(g.neededBy(3)).not.toBeNull(); // остался один: снова нужен
+    put(g, 6, "tools.3", { bubbleUntil: g.now + 60_000 }); g.s.board[7]!.s = CellState.Web; put(g, 7, "tools.3");
+    expect(g.neededBy(3)).not.toBeNull(); // в пузыре и под паутиной — не запас
+    const coins = g.s.wallet.coins;
+    expect(g.sell(3, true)).toBe(true); expect(g.s.wallet.coins).toBe(coins + B.sell[2]!);
+    expect(asked).toEqual([3]); expect(sold).toEqual([false, false, true]);
+    expect(g.undo()).toBe(true); expect(g.s.board[3]!.p!.id).toBe("tools.3"); // подтверждённую продажу тоже можно вернуть
+  });
+  it("сундук, монеты и предмет в пузыре не продаются даже с подтверждением", () => {
+    const { g, clock } = empty();
+    put(g, 1, "chest:wood"); put(g, 2, "tools.4", { bubbleUntil: clock.t + 60_000 }); put(g, 3, "coins.2"); put(g, 4, "gen:shed", { charges: 3 });
+    for (const i of [1, 2, 3, 4, 5]) { expect(g.sell(i)).toBe(false); expect(g.sell(i, true)).toBe(false); }
+    expect(g.s.wallet.coins).toBe(0); expect(g.undoLeft).toBe(0);
+    expect([1, 2, 3, 4].map((i) => g.s.board[i]!.p!.id)).toEqual(["chest:wood", "tools.4", "coins.2", "gen:shed"]);
+  });
+  it("отмена доступна ровно 5 секунд или до следующего действия", () => {
+    const { g, clock } = empty();
+    put(g, 30, "gen:toolbox", { charges: 9 });
+    const acts: [string, () => unknown][] = [
+      ["перенос", () => g.drop(10, 11)], ["слияние", () => g.drop(10, 13)], ["нажатие на генератор", () => g.tapGenerator(30)],
+      ["хранилище", () => g.store(10)], ["сбор монет", () => g.collect(12)], ["новая продажа", () => g.sell(13)],
+    ];
+    for (const [name, act] of acts) {
+      g.s.board.forEach((c, i) => { if (i !== 30) c.p = null; }); g.s.storage.items = [];
+      put(g, 3, "sea.4"); put(g, 10, "sea.2"); put(g, 12, "coins.1"); put(g, 13, "sea.2");
+      expect(g.sell(3)).toBe(true); expect(g.undoLeft).toBe(B.undoSec * 1000);
+      expect(act(), name).toBeTruthy();
+      if (name === "новая продажа") { expect(g.undo()).toBe(true); expect(g.s.board[13]!.p!.id).toBe("sea.2"); expect(g.s.board[3]!.p).toBeNull(); continue; } // вернуть можно только последнюю
+      expect(g.undoLeft, name).toBe(0); expect(g.undo(), name).toBe(false);
+    }
+    put(g, 3, "sea.4"); g.sell(3);
+    clock.add(B.undoSec - 0.1); g.tick(); expect(g.undoLeft).toBeGreaterThan(0);
+    clock.add(0.1); g.tick(); expect(g.undoLeft).toBe(0); expect(g.undo()).toBe(false);
   });
   it("генератор не продаётся и не кладётся в хранилище", () => {
     const { g } = empty();
@@ -137,6 +182,67 @@ describe("генератор и энергия", () => {
     expect(g.s.wallet.energy).toBe(10);
     expect(Math.abs(g.energyNextIn() - left)).toBeLessThan(2000);
   });
+  it("ускорение за кристаллы дешевеет вместе с остатком времени, списывается цена на момент нажатия", () => {
+    const { g, clock } = empty();
+    put(g, 30, "gen:beach", { charges: 1 }); g.tapGenerator(30);
+    const per = B.generatorSpeedup.secPerGem, full = B.generators.beach!.rechargeSec;
+    expect(g.speedupPrice(30)).toBe(Math.ceil(full / per));
+    const seen = [g.speedupPrice(30)];
+    for (let t = 30; t < full; t += 30) { clock.add(30); seen.push(g.speedupPrice(30)); }
+    expect(seen.every((v, i) => !i || v <= seen[i - 1]!)).toBe(true); // только вниз
+    expect(seen.at(-1)).toBe(1); expect(new Set(seen).size).toBe(Math.ceil(full / per)); // 5, 4, 3, 2, 1
+    g.s.wallet.gems = 3;
+    expect(g.speedup(30, "gems")).toBe(true);
+    expect(g.s.wallet.gems).toBe(2); expect(g.s.board[30]!.p!.charges).toBe(B.generators.beach!.charges); expect(g.speedupPrice(30)).toBe(0);
+  });
+  it("когда отдыхают все генераторы, известно, какой вернётся первым", () => {
+    const { g, clock } = empty();
+    expect(g.restIn()).toBeNull(); // генераторов нет: ждать нечего
+    put(g, 30, "gen:toolbox", { charges: 1 }); put(g, 31, "gen:shed", { charges: 1 });
+    g.tapGenerator(31);
+    expect(g.restIn()).toBeNull(); // у ящика ещё есть заряд
+    clock.add(200); g.tapGenerator(30);
+    const shed = B.generators.shed!.rechargeSec, box = B.generators.toolbox!.rechargeSec;
+    expect(shed - 200).toBeLessThan(box); // сарай опустел раньше и вернётся первым, хотя отдыхает дольше
+    expect(g.restIn()).toEqual({ index: 31, ms: (shed - 200) * 1000 });
+    g.s.board[31]!.s = CellState.Web;
+    expect(g.restIn()).toEqual({ index: 30, ms: box * 1000 }); // под паутиной не в счёт
+    g.s.board[31]!.s = CellState.Open;
+    clock.add(shed - 200); g.tick();
+    expect(g.restIn()).toBeNull(); expect(g.s.board[31]!.p!.charges).toBe(B.generators.shed!.charges);
+  });
+  it("ритм по боту: за первые семь минут сессии все генераторы разом пустеют редко", () => {
+    // Бот делает действие за 1,2 с — это быстрый игрок. Второй проход вдвое спокойнее.
+    class Paced extends Clock { constructor(private k: number) { super(); } add(sec: number) { super.add(sec < 60 ? sec * this.k : sec); } }
+    const WINDOW = 7 * 60_000, report: string[] = [], share: number[] = [];
+    for (const k of [1, 2]) {
+      let sessions = 0, later = 0, lost = 0; const waits: number[] = [];
+      for (const seed of [1, 2, 3]) {
+        const clock = new Paced(k), { g } = game(seed, clock);
+        let last = -Infinity, from = 0, hit = false;
+        g.on((e: GameEvent) => {
+          if (e.t !== "saved") return;
+          if (clock.t - last > 3600e3) { sessions++; from = clock.t; hit = false; }
+          last = clock.t;
+          // Стена: энергия есть, а нажать не на что. Считаем первый такой момент сессии.
+          const rest = hit || g.s.wallet.energy < 1 ? null : g.restIn();
+          if (!rest) return;
+          hit = true;
+          const at = clock.t - from;
+          if (at > WINDOW) { later++; return; }
+          waits.push(rest.ms / 1000); lost += Math.min(WINDOW - at, rest.ms); // игрок остался до седьмой минуты
+        });
+        expect(playToEnd(g, clock).done).toBe(TASKS.length);
+      }
+      waits.sort((a, b) => a - b); share.push(waits.length / sessions);
+      report.push(`действие за ${(1.2 * k).toFixed(1)} с: сессий ${sessions}; энергия есть, а все генераторы отдыхают — в первые 7 минут в ${(100 * waits.length / sessions).toFixed(0)} % сессий (ближайший вернётся через ${waits.length ? Math.round(waits[waits.length >> 1]!) : 0} с), это ${(100 * lost / (sessions * WINDOW)).toFixed(1)} % времени семиминутной сессии; позже седьмой минуты — ещё в ${(100 * later / sessions).toFixed(0)} % сессий`);
+    }
+    console.log("ритм генераторов\n" + report.join("\n"));
+    // Быстрый игрок упирается в стену примерно в каждой шестой сессии, спокойный — ни в одной. Порог сторожит,
+    // чтобы не стало хуже: тогда разводить rechargeSec или заряды.
+    expect(share[0], report[0]).toBeLessThanOrEqual(0.25);
+    expect(share[1], report[1]).toBeLessThanOrEqual(0.1);
+  }, 60000);
   it("ролик ускоряет перезарядку один раз за цикл", () => {
     const { g } = empty();
     put(g, 30, "gen:toolbox", { charges: 1 });
@@ -220,6 +326,106 @@ describe("пузырь, хранилище, сундук, покупки", () =>
     expect(n).toBe(15);
     expect(g.s.storage.slots).toBe(20);
   });
+  /** Пузырь появляется с шансом из баланса; для проверки правил ставим шанс 1. */
+  const always = <T,>(f: () => T): T => { const was = B.bubble.chance; B.bubble.chance = 1; try { return f(); } finally { B.bubble.chance = was; } };
+  const wants = (items: string[]) => [{ id: 1, slot: 0, who: "mark" as const, items, diff: "easy" as const, coins: 5, xp: 1, stars: 1 }];
+  it("пузырь встаёт рядом с результатом слияния, но не вплотную к предмету из заказа, если есть другая клетка", () => {
+    const start = (items: string[]) => {
+      const { g } = empty(); g.s.ftue = { step: 7, done: true }; g.s.orders = wants(items);
+      const seen: number[] = []; g.on((e: GameEvent) => { if (e.t === "bubble") seen.push(e.index); });
+      put(g, 30, "tools.3"); put(g, 31, "tools.3");
+      return { g, seen };
+    };
+    const far = (a: number, b: number) => Math.hypot((a % 7) - (b % 7), Math.floor(a / 7) - Math.floor(b / 7));
+    // Заказам ничего из этого не нужно: ближайшая свободная клетка.
+    let { g, seen } = start(["garden.5"]);
+    always(() => g.drop(30, 31));
+    expect(seen).toHaveLength(1); expect(far(seen[0]!, 31)).toBe(1);
+    expect(g.s.board[seen[0]!]!.p).toMatchObject({ id: "tools.4", bubbleUntil: g.now + B.bubble.lifeSec * 1000 });
+    // Результат слияния ждёт заказ: пузырь рядом, но не вплотную к нему.
+    ({ g, seen } = start(["tools.4"]));
+    always(() => g.drop(30, 31));
+    expect(seen).toHaveLength(1); expect(far(seen[0]!, 31)).toBeCloseTo(Math.SQRT2);
+    expect(neighbours(seen[0]!).some((n) => g.s.board[n]!.p?.id === "tools.4")).toBe(false);
+    // Свободны только клетки вплотную к нужному предмету: пузырь всё равно появляется.
+    ({ g, seen } = start(["tools.4"]));
+    for (let i = 0; i < 63; i++) if (![30, 31, 32].includes(i)) put(g, i, "sea.5");
+    always(() => g.drop(30, 31));
+    expect(seen).toHaveLength(1); expect([30, 32]).toContain(seen[0]);
+    // Пузырь не закрывает нужный предмет и сам заказу не засчитывается.
+    expect(g.s.board[31]!.p).toMatchObject({ id: "tools.4" }); expect(g.orderCells(g.s.orders[0]!)).toEqual([31]);
+  });
+  it("судьба пузыря видна по событиям: появился, выкуплен или лопнул — из них считаются доли", () => {
+    const { g, clock } = empty(); g.s.ftue = { step: 7, done: true }; g.s.orders = []; g.s.wallet.gems = 100;
+    let shown = 0, kept = 0, popped = 0;
+    g.on((e: GameEvent) => { if (e.t === "bubble") shown++; if (e.t === "place" && e.how === "bubble") kept++; if (e.t === "remove" && e.how === "pop") popped++; });
+    const at: number[] = []; g.on((e: GameEvent) => { if (e.t === "bubble") at.push(e.index); });
+    always(() => { put(g, 30, "tools.3"); put(g, 31, "tools.3"); g.drop(30, 31); put(g, 40, "sea.3"); put(g, 41, "sea.3"); g.drop(40, 41); });
+    expect([shown, kept, popped]).toEqual([2, 0, 0]);
+    expect(g.buyBubble(at[0]!, "gems")).toBe(true); expect(g.s.wallet.gems).toBe(100 - B.bubble.gemPrices[3]!);
+    clock.add(B.bubble.lifeSec); g.tick();
+    expect([shown, kept, popped]).toEqual([2, 1, 1]);
+    expect(g.s.board[at[0]!]!.p).toMatchObject({ id: "tools.4" }); expect(g.s.board[at[0]!]!.p!.bubbleUntil).toBeUndefined();
+    expect(g.s.board[at[1]!]!.p!.id).toBe(B.bubble.popItem);
+  });
+  it("на полном поле пузыря нет: слияние освобождает клетку, и она остаётся свободной", () => {
+    const { g } = empty(); g.s.ftue = { step: 7, done: true }; g.s.orders = [];
+    for (let i = 0; i < 63; i++) put(g, i, "sea.5");
+    put(g, 30, "tools.3"); put(g, 31, "tools.3"); put(g, 40, "tools.4"); put(g, 41, "tools.4");
+    const seen: number[] = []; g.on((e: GameEvent) => { if (e.t === "bubble") seen.push(e.index); });
+    expect(always(() => g.drop(30, 31))).toBe("merge");
+    expect(seen).toEqual([]); expect(g.s.board[31]!.p!.id).toBe("tools.4"); expect(g.s.board[30]!.p).toBeNull(); expect(g.s.stats.merges).toBe(1);
+    // Теперь свободная клетка есть и до слияния: пузырь появляется, шанс тот же.
+    expect(always(() => g.drop(40, 41))).toBe("merge");
+    expect(seen).toHaveLength(1); expect([30, 40]).toContain(seen[0]);
+    expect(g.s.board.filter((c) => !c.p)).toHaveLength(1);
+  });
+  it("полное поле: сначала совет убрать в хранилище, продать — только когда в нём нет места", () => {
+    const { g } = empty();
+    for (let i = 0; i < 63; i++) put(g, i, "sea.1");
+    put(g, 30, "gen:toolbox", { charges: 5 });
+    const said: string[] = []; g.on((e: GameEvent) => { if (e.t === "gen" && e.state === "full") said.push(g.fullAdvice()); });
+    expect(g.tapGenerator(30)).toBe(false); expect(said).toEqual(["store"]);
+    for (let i = 0; i < B.storage.start; i++) { expect(g.store(i)).toBe(true); put(g, i, "sea.1"); }
+    expect(g.tapGenerator(30)).toBe(false); expect(said.at(-1)).toBe("sell"); // хранилище заполнено
+    g.s.wallet.coins = B.storage.coinPrices[0]!; expect(g.buySlot()).toBe(true);
+    expect(g.fullAdvice()).toBe("store"); // купили ячейку — снова хранилище
+  });
+  it("цена и валюта следующей ячейки известны до покупки: сначала монеты, потом кристаллы", () => {
+    const { g } = empty(), S = B.storage;
+    expect(g.slotPrice()).toEqual({ cur: "coins", n: S.coinPrices[0] });
+    g.s.wallet.coins = S.coinPrices[0]! - 1;
+    expect(g.buySlot()).toBe(false); expect(g.s.storage.slots).toBe(S.start); expect(g.s.wallet.coins).toBe(S.coinPrices[0]! - 1);
+    g.s.wallet.coins = 1e5; g.s.wallet.gems = 0;
+    for (const n of S.coinPrices) { expect(g.slotPrice()).toEqual({ cur: "coins", n }); expect(g.buySlot()).toBe(true); }
+    expect(g.slotPrice()).toEqual({ cur: "gems", n: S.gemPrices[0] }); expect(g.buySlot()).toBe(false); // монеты кристаллы не заменяют
+    g.s.storage.slots = S.max; expect(g.slotPrice()).toBeNull();
+  });
+  it("по боту: первая ячейка за монеты покупается в первый день, нужное заказам не продаётся, тупиков нет", () => {
+    const report: string[] = [];
+    for (const seed of [1, 2, 3]) {
+      const clock = new Clock(), { g } = game(seed, clock);
+      let asks = 0, sells = 0, needed = 0, shown = 0, kept = 0, popped = 0;
+      g.on((e: GameEvent) => {
+        if (e.t === "ask") asks++;
+        if (e.t === "remove" && e.how === "sell") { sells++; if (e.needed) needed++; }
+        if (e.t === "bubble") shown++; if (e.t === "place" && e.how === "bubble") kept++; if (e.t === "remove" && e.how === "pop") popped++;
+      });
+      // Первый день — четыре сессии. После каждой покупаем ячейки на то, что останется сверх ближайшего ремонта.
+      let slots = 0, first = 0; const coins: number[] = [];
+      for (let k = 1; k <= 4; k++) {
+        playToEnd(g, clock, { maxDays: 0, sessionsPerDay: 4 });
+        coins.push(g.s.wallet.coins);
+        for (let p = g.slotPrice(); p?.cur === "coins" && g.s.wallet.coins - p.n >= (g.nextTask()?.coins ?? 0) && g.buySlot(); p = g.slotPrice()) { slots++; first ||= k; }
+      }
+      const r = playToEnd(g, clock);
+      report.push(`seed ${seed}: монет после сессий первого дня ${coins.join(" / ")}; ячеек за монеты в первый день ${slots} (первая — в сессии ${first}); продаж ${sells}, из них нужного заказам ${needed}, переспросов ${asks}; пузырей ${shown}, выкуплено ${kept}, лопнуло ${popped}; ремонтов ${r.done}/${TASKS.length}`);
+      expect(slots, report.at(-1)).toBeGreaterThanOrEqual(1);
+      expect(needed, report.at(-1)).toBe(0);
+      expect(r.done, report.at(-1)).toBe(TASKS.length);
+    }
+    console.log("хранилище, продажа и пузыри\n" + report.join("\n"));
+  }, 60000);
   it("одновременно открывается один сундук с таймером", () => {
     const { g, clock } = empty();
     put(g, 0, "chest:gold"); put(g, 1, "chest:gold");

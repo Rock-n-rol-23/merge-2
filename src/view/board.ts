@@ -1,5 +1,5 @@
-import { Container, Graphics, Sprite } from "pixi.js";
-import { isChainItem, isChest, isGenerator, parseItem, balance as B } from "../core/config";
+import { CanvasTextMetrics, Container, Graphics, Sprite, Text, TextStyle } from "pixi.js";
+import { isChainItem, isChest, isGenerator, parseItem } from "../core/config";
 import type { Game } from "../core/game";
 import { CELLS, COLS, CellState, ROWS, type GameEvent, type Piece } from "../core/types";
 import type { Fx, Pt } from "./fx";
@@ -17,7 +17,9 @@ class PieceView extends Container {
   index = -1;
   move?: Tween;
   pulse?: Tween;
-  timer?: Graphics;
+  /** Плашка таймера и цифры на ней. */
+  timer?: Container;
+  clock?: Text;
   constructor(readonly piece: Piece, st: Stage, public cell: number) {
     super();
     const gen = isGenerator(piece.id), chest = isChest(piece.id);
@@ -203,21 +205,37 @@ export class BoardView {
     this.st.touch();
   }
 
-  /** Кольца перезарядки, сундуков и пузырей. Вызывается раз в секунду. */
+  /** Сколько осталось, словами игры: приложение подставляет свой формат. */
+  timeText: (ms: number) => string = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+  /**
+   * Таймеры перезарядки, сундуков и пузырей: цифры на плашке у нижнего края клетки. Вызывается раз в
+   * секунду. Цифры не мельче 14 px; ширина плашки считается по нулям, чтобы она не дёргалась каждую секунду.
+   */
   tickTimers() {
-    const now = this.g.now, r = this.L.cell * 0.2;
+    const now = this.g.now, { cell } = this.L, size = Math.round(Math.max(14, Math.min(22, cell * 0.28)));
     for (const v of this.views.values()) {
       const p = v.piece;
-      let left = 0, total = 1;
-      if (p.readyAt) { left = p.readyAt - now; total = B.generators[p.id.slice(4)]!.rechargeSec * 1000; }
-      else if (p.opensAt && p.opensAt > now) { left = p.opensAt - now; total = B.chests[p.id.slice(6)]!.openSec * 1000; }
-      else if (p.bubbleUntil) { left = p.bubbleUntil - now; total = B.bubble.lifeSec * 1000; }
-      if (left <= 0) { if (v.timer) { v.timer.destroy(); v.timer = undefined; this.st.touch(); } continue; }
-      const t = (v.timer ??= v.extra.addChild(new Graphics())), k = Math.min(1, left / total);
-      t.clear();
-      t.position.set(this.L.cell * 0.28, -this.L.cell * 0.28);
-      t.circle(0, 0, r).fill(0xfff8ec).stroke({ width: 1.5, color: 0x4a3326 });
-      t.moveTo(0, 0).arc(0, 0, r * 0.72, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (1 - k)).closePath().fill(p.bubbleUntil ? 0x8e6bd1 : 0x4caf6a);
+      const left = p.readyAt ? p.readyAt - now : (p.opensAt ?? 0) > now ? p.opensAt! - now : p.bubbleUntil ? p.bubbleUntil - now : 0;
+      if (left <= 0) { if (v.timer) { v.timer.destroy({ children: true }); v.timer = v.clock = undefined; this.st.touch(); } continue; }
+      const text = this.timeText(left);
+      if (v.clock?.text === text) continue;
+      const long = v.clock?.text.length !== text.length;
+      if (!v.timer || !v.clock) {
+        v.timer = v.extra.addChild(new Container()); v.timer.label = "timer";
+        v.timer.addChild(new Graphics());
+        v.clock = v.timer.addChild(new Text({ text, resolution: 3, style: new TextStyle({ fontFamily: "Nunito Variable, Nunito, sans-serif", fontWeight: "900", fontSize: size, fill: 0x3b2a1e }) }));
+        v.clock.anchor.set(0.5);
+      }
+      v.clock.text = text;
+      if (long) {
+        // На мелкой клетке «12:34» шире самой клетки: буквы и поля ставим теснее.
+        const tight = text.length > 4 && cell < 56;
+        v.clock.style.letterSpacing = tight ? -1 : 0;
+        const w = CanvasTextMetrics.measureText(text.replace(/\d/g, "0"), v.clock.style).width + (tight ? 3 : 9), h = size + 4;
+        (v.timer.getChildAt(0) as Graphics).clear().roundRect(-w / 2, -h / 2, w, h, tight ? 6 : h / 2).fill({ color: 0xfff8ec, alpha: 0.96 }).stroke({ width: 1.5, color: 0x4a3326 });
+        v.timer.scale.set(Math.min(1, cell / (w + 1.5))); // запас на невозможное: часы и минуты шире клетки
+        v.timer.position.set(0, cell / 2 - h / 2 - 1);
+      }
       this.st.touch();
     }
   }

@@ -353,18 +353,31 @@ export class Game {
       if (c.p) this.found(c.p.id);
       this.emit({ t: "cell", index: n, how: "crate" });
     }
-    this.maybeBubble(to, piece);
+    this.maybeBubble(from, to, piece);
     this.dailyProgress("merge");
     this.advanceFtue();
     this.commit();
   }
 
-  private maybeBubble(at: number, piece: Piece) {
+  /**
+   * Клетка для пузыря: ближайшая свободная к результату слияния, но не вплотную к предмету, который ждёт
+   * заказ, если есть другая. Полное поле — пузыря нет: единственную клетку, которую освободило само
+   * слияние (from), он не занимает, иначе слияние ничего бы не дало.
+   */
+  bubbleCell(from: number, at: number): number {
+    const b = this.s.board, wanted = this.wanted();
+    const ax = at % COLS, ay = Math.floor(at / COLS), dist = (i: number) => Math.hypot((i % COLS) - ax, Math.floor(i / COLS) - ay);
+    const free = b.map((_, i) => i).filter((i) => b[i]!.s === CellState.Open && !b[i]!.p).sort((x, y) => dist(x) - dist(y) || x - y);
+    if (!free.some((i) => i !== from)) return -1;
+    const waits = (i: number) => { const c = b[i]!; return c.s === CellState.Open && !!c.p && !c.p.bubbleUntil && wanted.has(c.p.id); };
+    return free.find((i) => !neighbours(i).some(waits)) ?? free[0]!;
+  }
+  private maybeBubble(from: number, at: number, piece: Piece) {
     if (!B.ads.bubblesEnabled || !this.s.ftue.done || isGenerator(piece.id)) return;
     const { chain, level } = parseItem(piece.id);
     if (level < B.bubble.minLevel || B.chains[chain]!.collect) return;
     if (this.rng.next() >= B.bubble.chance) return;
-    const i = this.freeCell(at);
+    const i = this.bubbleCell(from, at);
     if (i < 0) return;
     const p: Piece = { ...this.make(piece.id), bubbleUntil: this.now + B.bubble.lifeSec * SEC };
     this.s.board[i]!.p = p;
@@ -404,6 +417,21 @@ export class Game {
     delete p.readyAt;
     delete p.adUsed;
     this.emit({ t: "gen", index: i, piece: p, state: "ready" });
+  }
+
+  /**
+   * Все генераторы на поле отдыхают: какой вернётся первым и через сколько. null — есть хоть один
+   * с зарядами (или генераторов нет): ждать нечего.
+   */
+  restIn(): { index: number; ms: number } | null {
+    let best: { index: number; ms: number } | null = null;
+    for (const [i, c] of this.s.board.entries()) {
+      if (c.s !== CellState.Open || !c.p || !isGenerator(c.p.id)) continue;
+      if (!c.p.readyAt) return null;
+      const ms = Math.max(0, c.p.readyAt - this.now);
+      if (!best || ms < best.ms) best = { index: i, ms };
+    }
+    return best;
   }
 
   tapGenerator(i: number): boolean {
@@ -490,15 +518,26 @@ export class Game {
     const { chain, level } = parseItem(id);
     return B.chains[chain]!.collect ? 0 : B.sell[level - 1]!;
   }
-  sell(i: number): boolean {
+  /** Заказ, который ждёт предмет с клетки i: такой предмет просят, а лишнего такого же на поле нет. */
+  neededBy(i: number): Order | null {
+    const b = this.s.board, c = b[i], id = c?.p?.id;
+    if (!id || c.s !== CellState.Open || c.p!.bubbleUntil || !this.wanted().has(id)) return null;
+    const asked = this.s.orders.reduce((n, o) => n + o.items.filter((x) => x === id).length, 0);
+    const have = b.filter((x) => x.s === CellState.Open && x.p?.id === id && !x.p.bubbleUntil).length;
+    return have > asked ? null : this.s.orders.find((o) => o.items.includes(id)) ?? null;
+  }
+  /** Продать предмет. То, что ждёт заказ, продаётся только с подтверждением (sure): без него игра переспрашивает. */
+  sell(i: number, sure = false): boolean {
     this.tick();
     const c = this.s.board[i];
     if (!c?.p || c.s !== CellState.Open || c.p.bubbleUntil) return false;
     const coins = this.sellPrice(c.p.id);
     if (!coins) return false;
+    const needed = !!this.neededBy(i);
+    if (needed && !sure) { this.emit({ t: "ask", what: "sell", index: i }); return false; }
     this.undoState = { index: i, piece: c.p, coins, until: this.now + B.undoSec * SEC };
     c.p = null;
-    this.emit({ t: "remove", index: i, how: "sell" });
+    this.emit({ t: "remove", index: i, how: "sell", needed });
     this.earn("coins", coins, "sell", i);
     this.dailyProgress("sell");
     this.emit({ t: "undo", available: true });
@@ -592,6 +631,8 @@ export class Game {
     const c = this.s.board[i];
     return !!c?.p && c.s === CellState.Open && !c.p.bubbleUntil && !isGenerator(c.p.id) && !(c.p.opensAt && c.p.opensAt > this.now);
   }
+  /** Поле заполнено: сначала советуем хранилище, продажу — только когда в нём нет места. */
+  fullAdvice(): "store" | "sell" { return this.s.storage.items.length < this.s.storage.slots ? "store" : "sell"; }
   store(i: number): boolean {
     this.tick();
     const c = this.s.board[i];
