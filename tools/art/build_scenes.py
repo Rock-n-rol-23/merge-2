@@ -24,6 +24,8 @@ MOODS = {
     "gleb": ["smug", "annoyed", "confused"],
 }
 ZONE_PX, PORTRAIT_PX = 768, 384
+# Места для большого экрана: сцена там до 1200 px, поэтому картинка идёт в размере исходника.
+ZONE_HD_PX = 1254
 
 # Webs hanging in the picture corners: (x, y, start angle, sweep, radius), angles clockwise from +x.
 CORNER_WEBS = [(0, 0, 0, 90, .30), (1, 0, 90, 90, .27), (0, 1, 270, 90, .20), (1, 1, 180, 90, .22)]
@@ -156,6 +158,11 @@ def build_zones():
         old = neglect(new, z)
         save(new, OUT / f"zones/{z}_new.webp", 82)
         save(old, OUT / f"zones/{z}_old.webp", 82)
+        big = src.crop((l, t, l + side, t + side))
+        if side != ZONE_HD_PX:
+            big = big.resize((ZONE_HD_PX, ZONE_HD_PX), Image.LANCZOS)
+        save(big, OUT / f"zones/hd/{z}_new.webp", 82)
+        save(neglect(big, z), OUT / f"zones/hd/{z}_old.webp", 82)
         rows.append([im.resize((375, 375), Image.LANCZOS) for im in (old, new)])
     if rows:
         cols = 2 if len(rows) > 4 else 1
