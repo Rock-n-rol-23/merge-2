@@ -241,6 +241,20 @@ def build_bg():
         side = load(name)
         if side is not None:
             save(side.crop((0, top, side.width, top + side.height - 5)), OUT / f"bg/{out}.webp", 88)
+    # Значок вкладки: фонарь маяка с правой картины, со скруглёнными углами.
+    light = load("bg_side_right")
+    if light is not None:
+        x, y, s = 588, 138, 400
+        tile = light.crop((x, y, x + s, y + s)).convert("RGBA")
+        for px in (64, 180):
+            big = px * 4
+            mask = Image.new("L", (big, big), 0)
+            ImageDraw.Draw(mask).rounded_rectangle((0, 0, big - 1, big - 1), radius=big * 0.22, fill=255)
+            icon = tile.resize((px, px), Image.LANCZOS)
+            icon.putalpha(mask.resize((px, px), Image.LANCZOS))
+            name = "favicon.png" if px == 64 else "apple-touch-icon.png"
+            icon.save(ROOT / "public" / name, optimize=True)
+            print(f"public/{name}  {px}x{px}")
     night = load("bg_night")
     if night is not None:
         # crop to exact 2:3 around the centre, then scale
