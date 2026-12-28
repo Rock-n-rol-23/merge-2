@@ -48,6 +48,9 @@ UI_SHEETS = {
 }
 # Redrawn single items: these replace the frames of the same name, atlas order does not change.
 FIX_SHEETS = {"fixes": (2, 1, ["garden.5", "kitchen.3"])}
+# Правки силуэта без перерисовки: отражение, поворот в градусах, масштаб. Гвоздь отражён, чтобы на
+# мелкой клетке он клонился в другую сторону, чем отвёртка: по наклону их и различают.
+TWEAKS = {"tools.1": {"flip": True}}
 CHAINS = [("tools", 8), ("garden", 8), ("kitchen", 7), ("sea", 8), ("textile", 7), ("light", 6), ("coins", 5), ("gems", 4)]
 
 
@@ -132,10 +135,15 @@ def cut_sheet(sheet, spec, fit, cell, table, outline=OUTLINE_PX):
         crop = px[box].copy()
         crop[labels[box] != i] = 0
         crop[..., 3][crop[..., 3] >= 250] = 255
+        tweak = TWEAKS.get(name, {})
+        if tweak.get("flip"):
+            crop = crop[:, ::-1].copy()
+        if tweak.get("rot"):
+            crop = np.array(Image.fromarray(crop).rotate(tweak["rot"], Image.BICUBIC, expand=True))
         if name == "web":
             crop = key_web(crop)
         h, w = crop.shape[:2]
-        k = fit / max(w, h)
+        k = fit * tweak.get("scale", 1) / max(w, h)
         size = (max(1, round(w * k)), max(1, round(h * k)))
         out = np.zeros((cell, cell, 4), np.float32)
         x, y = (cell - size[0]) // 2, (cell - size[1]) // 2
