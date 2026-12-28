@@ -158,7 +158,9 @@ export type GameEvent =
   | { t: "swap"; a: number; b: number }
   | { t: "reject"; from: number; reason: "locked" | "same" | "max" | "web" | "bubble" | "generator" }
   | { t: "cell"; index: number; how: "web" | "crate" | "zone"; first?: boolean }
-  | { t: "remove"; index: number; how: "sell" | "collect" | "order" | "store" | "pop" | "open" }
+  | { t: "remove"; index: number; how: "sell" | "collect" | "order" | "store" | "pop" | "open"; needed?: boolean }
+  /** Игра переспрашивает: предмет ждёт заказ, продать его можно только с подтверждением. */
+  | { t: "ask"; what: "sell"; index: number }
   | { t: "place"; index: number; piece: Piece; how: "undo" | "storage" | "pending" | "chest" | "bubble" | "pop" }
   | { t: "bubble"; index: number; piece: Piece }
   | { t: "gen"; index: number; piece: Piece; state: "empty" | "ready" | "noEnergy" | "full" }

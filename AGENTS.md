@@ -34,8 +34,8 @@ npm run play                      # сквозные сценарии в бра�
 ```
 
 Один сценарий: `node tests/e2e/play.mjs abuse` (имена: `ftue guide restart rotate abuse
-fingers touchwin greedy pace edges feel tabs cloud money windows energy screens desk finale talk warm restore
-perf`).
+fingers touchwin greedy pace edges feel tabs cloud money windows energy screens desk timers room undo
+finale talk warm restore perf`).
 Снимки экранов ложатся в `art/tmp/shots/`. То же самое GitHub запускает на каждый PR; видеокарты там
 нет, поэтому скорость кадров проверяется только на компьютере.
 

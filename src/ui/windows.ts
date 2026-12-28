@@ -160,7 +160,8 @@ export class Windows {
     return [
       put ? this.btn([item(put), t("storage.put")], () => this.h.putAway(), "cta wide") : null,
       el("p", { class: "dim" }, t(st.items.length ? "storage.hint" : "storage.empty")), el("div", { class: "slots" }, ...cells),
-      price ? this.btn([t("storage.buy"), icon(price.cur === "coins" ? "coin" : "gem"), String(price.n)], () => { if (!g.buySlot()) this.h.toast(price.cur === "coins" ? "toast.noCoins" : "toast.noGems"); }) : el("p", { class: "dim" }, t("storage.max")),
+      // Цена и валюта следующей ячейки видны до покупки: монета или кристалл и число. Кнопка за кристаллы сиреневая.
+      price ? this.btn([t("storage.buy"), icon(price.cur === "coins" ? "coin" : "gem"), String(price.n)], () => { if (!g.buySlot()) this.h.toast(price.cur === "coins" ? "toast.noCoins" : "toast.noGems"); }, price.cur === "coins" ? "slot-buy coin" : "slot-buy gem") : el("p", { class: "dim" }, t("storage.max")),
     ];
   }
   private menu() {
@@ -230,33 +231,44 @@ export class Windows {
   }
 }
 
-/** Карточка выбранного предмета в нижней панели. */
-export function itemCard(g: Game, i: number, act: { do(name: string): void; ads: boolean }): (Node | null)[] {
-  const c = g.cell(i), p = c?.p, undo = g.undoLeft > 0;
+/**
+ * Карточка выбранного предмета в нижней панели. ask — игра переспросила про продажу предмета, который ждёт заказ.
+ * gap — время отмены только что вышло: место «Вернуть» ненадолго остаётся пустым, соседние кнопки не переезжают под палец.
+ */
+export function itemCard(g: Game, i: number, act: { do(name: string): void; ads: boolean; ask?: boolean; gap?: boolean }): (Node | null)[] {
+  const c = g.cell(i), p = c?.p, undo = g.undoLeft > 0, slot = undo || !!act.gap;
   const b = (name: string, label: string, ic?: string, n?: number, cls = "") => el("button", { class: `mini ${cls}`, onclick: () => act.do(name) }, el("span", {}, label), ic ? el("span", { class: "cost" }, icon(ic), n ? String(n) : null) : null);
-  if (!p || c.s === 3 || c.s === 2) return undo ? [el("span", { class: "hint grow" }, ""), b("undo", t("card.undo"), "back", undefined, "undo")] : [el("span", { class: "hint grow" }, t(c?.s === 3 ? "toast.locked" : "card.empty"))];
-  const name = pieceName(p.id), now = g.now;
-  let sub = "";
+  if (!p || c.s === 3 || c.s === 2) return slot ? [el("span", { class: "hint grow" }, ""), undo ? b("undo", t("card.undo"), "back", undefined, "undo") : null] : [el("span", { class: "hint grow" }, t(c?.s === 3 ? "toast.locked" : "card.empty"))];
+  const now = g.now;
+  let name = pieceName(p.id), sub = "";
   const btns: (Node | null)[] = [];
+  // Пока рядом стоит «Вернуть», места меньше: в подписи остаётся одно время — то же, что на самом предмете.
+  const when = (key: string, ms: number) => slot ? fmtTime(ms) : t(key, { t: fmtTime(ms) });
   if (c.s === 1) sub = t("toast.webbed");
   else if (p.bubbleUntil) {
-    sub = t("card.bubble", { t: fmtTime(p.bubbleUntil - now) });
-    btns.push(act.ads ? b("bubbleAd", t("card.ad"), "video") : null, b("bubble", t("card.buyout"), "gem", g.bubblePrice(i), "gem"));
+    sub = when("card.bubble", p.bubbleUntil - now);
+    // Оба способа выкупа сразу в карточке, без отдельного окна.
+    btns.push(act.ads ? b("bubbleAd", t("card.ad"), "video", undefined, "ad") : null, b("bubble", t("card.buyout"), "gem", g.bubblePrice(i), "gem"));
   } else if (p.id.startsWith("gen:")) {
-    sub = p.readyAt ? t("card.recharge", { t: fmtTime(p.readyAt - now) }) : t("card.charges", { n: p.charges ?? 0 });
-    if (p.readyAt) btns.push(act.ads && !p.adUsed ? b("speedAd", t("card.speed"), "video") : null, b("speed", t("card.speed"), "gem", g.speedupPrice(i), "gem"));
+    sub = p.readyAt ? when("card.recharge", p.readyAt - now) : t("card.charges", { n: p.charges ?? 0 });
+    // Ролик — один раз за цикл: после него остаётся только ускорение за кристаллы, цена падает вместе с остатком времени.
+    if (p.readyAt) btns.push(act.ads && !p.adUsed ? b("speedAd", t("card.ad"), "video", undefined, "ad") : null, b("speed", t("card.speed"), "gem", g.speedupPrice(i), "gem"));
   } else if (p.id.startsWith("chest:")) {
     const wait = (p.opensAt ?? 0) > now;
-    sub = wait ? t("card.recharge", { t: fmtTime(p.opensAt! - now) }) : "";
+    sub = wait ? when("card.recharge", p.opensAt! - now) : "";
     btns.push(wait ? b("skip", t("card.skip"), "gem", g.chestSkipPrice(i), "gem") : b("open", t("card.open"), undefined, undefined, "cta"));
   } else if (isChainItem(p.id)) {
     const [chain, lv] = p.id.split(".") as [string, string], cfg = B.chains[chain]!, max = Number(lv) >= cfg.levels;
-    sub = max ? t("card.max") : t("card.level", { n: lv });
+    // Предмет ждёт заказ: карточка говорит об этом, а «Продать» сначала переспрашивает.
+    const needed = !cfg.collect && !!g.neededBy(i);
+    sub = needed ? t("card.needed") : max ? t("card.max") : t("card.level", { n: lv });
     if (cfg.collect) btns.push(b("collect", t("card.collect"), undefined, undefined, "cta"));
+    else if (needed && act.ask) { name = t("card.needed"); sub = t("card.sellSure"); btns.push(b("keep", t("card.keep"), undefined, undefined, "keep"), b("sellSure", t("card.sell"), "coin", g.sellPrice(p.id), "sure")); }
     else btns.push(b("store", t("card.store"), "storage", undefined, "roomy"), b("sell", t("card.sell"), "coin", g.sellPrice(p.id)));
   }
   // Выбран другой предмет: его кнопки остаются, возврат продажи — стрелкой рядом.
   if (undo) btns.push(el("button", { class: "mini undo", "aria-label": t("card.undo"), onclick: () => act.do("undo") }, icon("back")));
+  else if (act.gap) btns.push(el("span", { class: "gap" }));
   const tight = p.readyAt || p.bubbleUntil || p.opensAt;
-  return [item(p.id, "pic"), el("span", { class: tight ? "grow txt tight" : "grow txt" }, el("b", {}, name), el("small", {}, sub)), ...btns];
+  return [item(p.id, "pic"), el("span", { class: tight ? slot ? "grow txt tight short" : "grow txt tight" : "grow txt" }, el("b", {}, name), el("small", {}, sub)), ...btns];
 }
