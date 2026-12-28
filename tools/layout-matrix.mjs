@@ -10,6 +10,17 @@ for (let w = 360; w <= 1000; w += 40) for (let h = 600; h <= 1300; h += 50) scre
 // Окно браузера на компьютере: любая форма, в том числе у самой границы «телефон или простор».
 for (let w = 560; w <= 2600; w += 120) for (let h = 600; h <= 1480; h += 80) screens.push([w, h, none]);
 for (let w = 640; w <= 2600; w += 140) for (let h = 360; h < 600; h += 60) screens.push([w, h, none]);
+// Густая сетка и сама граница «телефон или простор» (меньшая сторона 560): здесь раньше была дыра.
+for (let w = 560; w <= 2600; w += 20) for (let h = 560; h <= 1500; h += 20) screens.push([w, h, none]);
+for (let w = 640; w <= 2600; w += 20) for (const h of [540, 556, 559]) screens.push([w, h, none]);
+for (const [w, h] of [[3840, 2160], [5120, 2880], [2160, 3840]]) screens.push([w, h, none]);
+// Соседние размеры: окно выросло на 4 px, а клетка не должна заметно мельчать.
+const cellAt = (w, h) => { const l = computeLayout(w, h, none); return l.board.cell * l.scale; };
+let cliff = null;
+for (let w = 560; w <= 2600; w += 4) for (let h = 520; h <= 1500; h += 4) {
+  const c = cellAt(w, h);
+  for (const [dw, dh] of [[4, 0], [0, 4]]) { const d = 1 - cellAt(w + dw, h + dh) / c; if (d > (cliff?.d ?? 0.13)) cliff = { d, at: `${w}×${h} → ${w + dw}×${h + dh}` }; }
+}
 screens.push([1194, 834, { top: 24, bottom: 20, left: 0, right: 0 }], [834, 1194, { top: 24, bottom: 20, left: 0, right: 0 }]);
 const bad = []; const rows = [];
 const inside = (r, f) => r.x >= -0.5 && r.y >= -0.5 && r.x + r.w <= f.w + 0.5 && r.y + r.h <= f.h + 0.5;
@@ -17,10 +28,11 @@ const cross = (a, b) => a.x + a.w > b.x + 1 && b.x + b.w > a.x + 1 && a.y + a.h 
 for (const [w, h, ins] of screens) {
   const l = computeLayout(w, h, ins), name = `${w}×${h}`;
   const k = l.scale, cell = l.board.cell * k, share = (l.board.h * k) / (h - ins.top - ins.bottom);
-  const min = l.mode === "wide" ? 38 : w < 360 ? 40 : 44;
+  // Колонка в почти квадратном окне ниже 600 px — тот же тесный случай, что телефон на боку.
+  const min = l.mode === "wide" ? 38 : w < 360 ? 40 : h < 600 ? 38 : 44;
   const why = [];
   if (cell < min) why.push(`клетка ${cell.toFixed(1)} < ${min}`);
-  if (cell > 133) why.push(`клетка ${cell.toFixed(1)} крупнее 132`);
+  if (cell > 180.5) why.push(`клетка ${cell.toFixed(1)} крупнее 180`);
   if (k < 1 || k > 1.5) why.push(`масштаб ${k}`);
   // Игра целиком в окне, а на просторном экране ещё и с воздухом до каждого края.
   const fx = l.frame.x, fy = l.frame.y, fr = fx + l.frame.w * k, fb = fy + l.frame.h * k, a = l.air;
@@ -30,15 +42,16 @@ for (const [w, h, ins] of screens) {
   if (a && cell < 45) why.push(`воздух отнял поле: клетка ${cell.toFixed(1)}`);
   // Экранов вытянутее 1:2,22 не бывает: там поле упирается в ширину.
   // …а у предельной клетки дальше растёт воздух.
-  if (share < 0.55 && h / w <= 2.225 && cell < 128) why.push(`поле ${(share * 100).toFixed(0)}% высоты`);
+  if (share < 0.55 && h / w <= 2.225 && cell < 176) why.push(`поле ${(share * 100).toFixed(0)}% высоты`);
   for (const k of ["hud", "orders", "board", "bottom", "scene", "panel"]) if (!inside(l[k], l.frame)) why.push(`${k} вне фрейма`);
   for (const [a, b] of [["hud", "orders"], ["orders", "board"], ["board", "bottom"], ["hud", "board"], ["scene", "panel"], ["orders", "bottom"]]) if (cross(l[a], l[b])) why.push(`${a} на ${b}`);
   if (l.mode === "portrait" && l.panel.h < 170) why.push(`панель усадьбы ${l.panel.h}`);
   if (l.scene.w < 240) why.push(`сцена ${l.scene.w}`);
-  if (l.mode === "wide" && a && (l.orders.w < 190 || l.bottom.w < 190 || l.panel.w < 300)) why.push(`узкая колонка: заказы ${l.orders.w}, карточка ${l.bottom.w}, панель ${l.panel.w}`);
+  if (l.mode === "wide" && a && (l.orders.w < 170 || l.bottom.w < 170 || l.panel.w < 300)) why.push(`узкая колонка: заказы ${l.orders.w}, карточка ${l.bottom.w}, панель ${l.panel.w}`);
   if (why.length) bad.push(`${name}: ${why.join(", ")}`);
   if (rows.length < 36) rows.push(`${name.padEnd(10)} ${l.mode.padEnd(8)} клетка ${cell.toFixed(0).padStart(3)}  ×${k.toFixed(2)}  поле ${(share * 100).toFixed(0)}%  игра ${Math.round(l.frame.w * k)}×${Math.round(l.frame.h * k)}  воздух ${a}  сцена ${Math.round(l.scene.w * k)}`);
 }
 console.log(rows.join("\n"));
+if (cliff) bad.push(`клетка мельчает скачком на ${(cliff.d * 100).toFixed(0)} %: ${cliff.at}`);
 if (bad.length) { console.error(`\nНе проходят ${bad.length} из ${screens.length}:\n` + bad.slice(0, 20).join("\n")); process.exit(1); }
 console.log(`\nВсе ${screens.length} размеров в порядке`);

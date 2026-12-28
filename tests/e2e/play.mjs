@@ -337,11 +337,14 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
   },
   /** Планшет и компьютер: игра лежит карточкой с воздухом вокруг и увеличена, поэтому касания, рука и хранилище считаются с учётом масштаба. */
   async desk() {
-    for (const [w, h, mode] of [[1440, 900, "wide"], [2000, 1250, "wide"], [1024, 768, "wide"], [2560, 1440, "wide"], [820, 1180, "portrait"], [1000, 1400, "portrait"]]) {
+    for (const [w, h, mode] of [[1440, 900, "wide"], [2000, 1250, "wide"], [1024, 768, "wide"], [2560, 1440, "wide"], [820, 1180, "portrait"], [1000, 1400, "portrait"], [800, 600, "wide"], [1031, 580, "wide"], [760, 560, "wide"]]) {
       const p = await open({ w, h }), L = await S(p, () => window.__game.L), f = await rect(p, ".frame"), at = `${w}×${h}`;
       ok(L.mode === mode, `${at}: раскладка ${L.mode}, ждали ${mode}`);
-      ok(L.air >= 14 && f.x >= L.air - 1 && f.y >= L.air - 1 && f.x + f.width <= w - L.air + 1 && f.y + f.height <= h - L.air + 1, `${at}: вокруг игры воздух ${L.air} px, фрейм ${Math.round(f.x)},${Math.round(f.y)} ${Math.round(f.width)}×${Math.round(f.height)}`);
-      const cell = L.board.cell * L.scale; ok(cell <= 133 && (mode !== "wide" || L.board.h * L.scale >= (h - L.air * 2) * 0.9 || cell > 130), `${at}: поле занимает высоту окна, клетка ${cell.toFixed(0)} px`);
+      ok(L.air >= (Math.min(w, h) >= 700 ? 14 : 4) && f.x >= L.air - 1 && f.y >= L.air - 1 && f.x + f.width <= w - L.air + 1 && f.y + f.height <= h - L.air + 1, `${at}: вокруг игры воздух ${L.air} px, фрейм ${Math.round(f.x)},${Math.round(f.y)} ${Math.round(f.width)}×${Math.round(f.height)}`);
+      const cell = L.board.cell * L.scale; ok(cell <= 181 && (mode !== "wide" || L.board.h * L.scale >= (h - L.air * 2) * 0.9 || cell > 176 || f.width >= w - L.air * 2 - 8), `${at}: поле занимает высоту окна или игра — всю его ширину, клетка ${cell.toFixed(0)} px`);
+      // Просторные колонки (заказы списком, плитка усадьбы) — только когда им хватает ширины; в тесном окне они как на телефоне на боку.
+      const roomy = await S(p, () => document.body.classList.contains("desk")); ok(roomy === (mode === "wide" && L.orders.w >= 190), `${at}: просторные колонки ${roomy} при ширине колонки ${L.orders.w}`);
+      const tight = await audit(p, ".frame"); ok(!tight.length, `${at}: ${tight.slice(0, 5).join(" | ")}`); await shot(p, `desk-${w}x${h}`);
       const sharp = await S(p, () => { const c = document.querySelector(".stage"), r = c.getBoundingClientRect(); return c.width / r.width; }); ok(sharp >= 0.99, `${at}: холст не мутнее экрана: ${sharp.toFixed(2)} точки на пиксель`);
       // Предмет на клетке рисуется не крупнее, чем он есть в атласе (с запасом на 40 %): на крупной клетке атлас берётся вдвое больше.
       const art = await S(p, () => window.__game.st.items.json.cell), need = cell * 2 * 0.9; ok(art * 0.9 * 1.4 >= need, `${at}: атлас ${art} px на клетку в ${need.toFixed(0)} точек`); ok((art === 320) === (cell * 2 > 200), `${at}: крупный атлас только для крупной клетки (${art})`);

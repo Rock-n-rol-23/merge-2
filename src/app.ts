@@ -13,7 +13,7 @@ import { Hud, OrdersBar } from "./ui/hud";
 import { Windows, itemCard } from "./ui/windows";
 import { BoardView } from "./view/board";
 import { Fx, type Pt } from "./view/fx";
-import { computeLayout, type Layout } from "./view/layout";
+import { DESK_COL, computeLayout, type Layout } from "./view/layout";
 import { ManorView, type Regions } from "./view/manor";
 import { ASSET, Stage } from "./view/stage";
 import { ease, tween } from "./view/tween";
@@ -72,7 +72,8 @@ export class App {
     this.claimTab();
     const read = this.loadCloud().then((r) => (r.ok ? r : wait(800).then(() => this.loadCloud())));
     // Клетка на экране крупнее 200 точек — берём атлас предметов вдвое крупнее, иначе они мутные.
-    const first = computeLayout(innerWidth, innerHeight), hd = first.board.cell * first.scale * Math.min(2, devicePixelRatio || 1) > HD_CELL;
+    // Атлас выбирается один раз, поэтому смотрим не на окно, а на экран: окно могут развернуть позже.
+    const first = computeLayout(Math.max(innerWidth, screen.availWidth || 0), Math.max(innerHeight, screen.availHeight || 0)), hd = first.board.cell * first.scale * Math.min(2, devicePixelRatio || 1) > HD_CELL;
     const [cloud] = await Promise.all([Promise.race([read, wait(CLOUD_START_MS).then((): CloudLoad => ({ ok: false }))]), this.st.init(this.frame, hd)]);
     this.cloudOk = cloud.ok;
     // Копия из истории вкладки одноразовая: при возврате «Назад» она была бы старее облака и затёрла бы его.
@@ -159,6 +160,8 @@ export class App {
     this.frame.style.setProperty("--fh", `${L.frame.h}px`);
     document.body.classList.toggle("sides", L.frame.x > 0 || L.frame.y > 0);
     document.body.classList.toggle("air", L.air > 0);
+    // Просторные колонки по бокам от поля: заказы списком, плитка усадьбы с картинкой.
+    document.body.classList.toggle("desk", L.air > 0 && L.mode === "wide" && L.orders.w >= DESK_COL);
     this.scenery(L);
     put(this.hud.root, L.hud); put(this.orders.root, L.orders); put(this.hit, L.board); put(this.bottom, L.bottom);
     put(this.head, L.mode === "wide" ? { x: L.panel.x, y: L.panel.y + 48, w: L.panel.w, h: 58 } : { x: 0, y: L.hud.y + L.hud.h, w: L.frame.w, h: L.scene.y - L.hud.y - L.hud.h - 4 });
