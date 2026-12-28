@@ -88,9 +88,12 @@ b.dailyTasks.milestones.forEach((m, k) => (rewards[`dailyTasks.milestones[${k}]`
 for (const [where, r] of Object.entries(rewards)) need(!r?.chest || r.chest in b.chests, `${where}: нет сундука ${r?.chest}`);
 // Гостеприимство: цена не убывает и упирается в потолок, поэтому следующий уровень всегда достижим.
 need(b.guests.price.cap >= b.guests.price.base, "guests.price: потолок ниже начальной цены");
+// Огоньков за заказ не больше 10: столько хранит заказ в сохранении (src/core/save.ts), как и звёзд.
+need(Math.max(...Object.values(b.guests.lights)) <= 10, "guests.lights: больше 10 огоньков за заказ сохранение не хранит");
 // Гонка: соседей хватает на все призовые места, следующая не начинается раньше конца прошлой, а сосед,
 // который догоняет игрока, его не обгоняет (иначе первое место не взять, сколько ни играй).
 need(b.race.rewards.length <= b.race.rivals.length + 1, "race.rewards: призовых мест больше, чем участников");
+need(!b.race.rivals.includes("me"), 'race.rivals: имя "me" занято игроком в таблице гонки');
 need(b.race.everyDays * 24 >= b.race.hours, "race: следующая гонка начинается раньше, чем кончается прошлая");
 need(b.race.power[0] <= b.race.power[1], "race.power: сначала меньшее, потом большее");
 need(b.race.par.min <= b.race.par.first && b.race.par.first <= b.race.par.max, "race.par: first должно лежать между min и max");
