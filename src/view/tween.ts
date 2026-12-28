@@ -20,7 +20,8 @@ export function advance(dtMs: number): boolean {
   for (const it of [...items]) {
     if (!it.alive || clock < it.t0) continue;
     const k = it.dur <= 0 ? 1 : Math.min(1, (clock - it.t0) / it.dur);
-    it.step(it.ease(k));
+    // Одна упавшая анимация не должна останавливать остальные и всю отрисовку.
+    try { it.step(it.ease(k)); } catch (e) { console.warn("[tween]", e); items.delete(it); it.alive = false; it.end(); continue; }
     if (k >= 1) { items.delete(it); it.alive = false; it.end(); }
   }
   return items.size > 0;

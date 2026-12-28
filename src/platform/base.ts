@@ -168,7 +168,7 @@ export abstract class BaseAdapter implements PlatformAdapter {
     return Promise.resolve({ ok: false, reason: "unsupported" });
   }
 
-  getPendingPurchases(): Promise<Purchase[]> {
+  getPendingPurchases(): Promise<Purchase[] | null> {
     return Promise.resolve([]);
   }
 
@@ -180,9 +180,11 @@ export abstract class BaseAdapter implements PlatformAdapter {
     return Promise.resolve({ ok: true, save: null });
   }
 
-  saveSave(_data: SaveData): Promise<void> {
-    return Promise.resolve();
+  saveSave(_data: SaveData, _urgent?: boolean): Promise<boolean> {
+    return Promise.resolve(true);
   }
+
+  dropSave(): void {}
 
   onPause(cb: () => void): void {
     this.hub.onPause(cb);

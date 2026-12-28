@@ -15,8 +15,13 @@ export interface WinHooks {
   toast(key: string): void;
   sound(): void;
   closed(kind: string): void;
+  /** Предмет, выбранный на поле, если его можно убрать в хранилище. */
+  storable(): string | null;
+  putAway(): void;
+  /** Есть ли облако площадки: от этого зависит совет про сохранение. */
+  cloud(): boolean;
 }
-type Kind = "energy" | "shop" | "storage" | "menu" | "book" | "tasks" | "calendar" | "level";
+type Kind = "energy" | "shop" | "storage" | "menu" | "book" | "tasks" | "calendar" | "level" | "guide";
 
 /** Все окна: одно за раз, закрываются крестиком, фоном и Esc. */
 export class Windows {
@@ -35,14 +40,14 @@ export class Windows {
   open(kind: Kind, data?: { level: number; gems: number }) {
     const views: Record<Kind, () => (Node | null)[]> = {
       energy: () => this.energy(), shop: () => this.shop(), storage: () => this.storage(), menu: () => this.menu(),
-      book: () => this.book(), tasks: () => this.tasks(), calendar: () => this.calendar(), level: () => this.level(data!),
+      book: () => this.book(), tasks: () => this.tasks(), calendar: () => this.calendar(), level: () => this.level(data!), guide: () => this.guide(),
     };
     const titles: Record<Kind, () => string> = {
       energy: () => t(this.g.s.wallet.energy < 1 ? "energy.title" : "energy.titleOk"), shop: () => t("shop.title"), storage: () => t("storage.title"),
-      menu: () => t("menu.title"), book: () => t("book.title"), tasks: () => t("tasks.title"), calendar: () => t("calendar.title"), level: () => t("level.title", { n: data?.level ?? 0 }),
+      menu: () => t("menu.title"), book: () => t("book.title"), tasks: () => t("tasks.title"), calendar: () => t("calendar.title"), level: () => t("level.title", { n: data?.level ?? 0 }), guide: () => t("guide.title"),
     };
     if (!this.kind) this.from = document.activeElement;
-    this.kind = kind;
+    this.kind = kind; this.lock = performance.now() + 250;
     this.render = () => {
       const scroll = this.body.querySelector(".scroll")?.scrollTop ?? 0;
       const sc = el("div", { class: "scroll" }, ...views[kind]().filter((x): x is Node => !!x));
@@ -69,10 +74,12 @@ export class Windows {
     this.h.sound();
     this.h.closed(k);
   }
+  /** Второе нажатие двойного щелчка не должно тратить кристаллы или запускать ролик. */
+  private lock = 0;
   private btn(label: (Node | string)[], act: () => void, cls = "", disabled = false) {
-    return el("button", { class: `btn ${cls}`, disabled, onclick: () => { this.h.sound(); act(); this.refresh(); } }, ...label);
+    return el("button", { class: `btn ${cls}`, disabled, onclick: () => { const now = performance.now(); if (now < this.lock) return; this.lock = now + 600; this.h.sound(); act(); this.refresh(); } }, ...label);
   }
-  private adBtn(placement: string, label: string, act: () => void, disabled = false) {
+  private adBtn(placement: string, label: string, act: () => void, disabled = false) { // act помнит, что было до ролика
     return this.btn([icon("video"), label], () => { void this.h.ad(placement).then((ok) => { if (ok) act(); this.refresh(); }); }, "ad", disabled);
   }
   private rewards(r: Reward) {
@@ -107,7 +114,7 @@ export class Windows {
     const g = this.g, d = g.s.daily, left = g.starterLeft(), out: (Node | null)[] = [];
     out.push(el("div", { class: "box" }, item("giftbox", "mid"), el("div", { class: "grow" }, el("b", {}, t("shop.box")), this.rewards(B.dailyBox)),
       !d.boxClaimed ? this.btn([t("shop.boxFree")], () => g.claimBox(), "cta")
-        : !d.boxDoubled && this.h.adsAvailable() ? this.adBtn("daily_box", t("shop.boxDouble"), () => g.doubleBox())
+        : !d.boxDoubled && this.h.adsAvailable() ? this.adBtn("daily_box", t("shop.boxDouble"), () => g.doubleBox(d.day))
         : el("small", {}, t("shop.boxTomorrow"))));
     if (left && this.h.canBuy("starter")) out.push(el("div", { class: "box starter" }, item("chest:gold", "mid"), el("div", { class: "grow" }, el("b", {}, t("shop.starter")), this.rewards(B.shop.products.starter!.gives), el("small", {}, t("shop.starterLeft", { t: fmtTime(left) }))), this.btn([this.price("starter")], () => this.h.buy("starter"), "cta")));
     const first = d.shopRefreshes === 0 && this.h.adsAvailable();
@@ -124,9 +131,10 @@ export class Windows {
     return out;
   }
   private storage() {
-    const g = this.g, st = g.s.storage, price = g.slotPrice(), cells: Node[] = [];
+    const g = this.g, st = g.s.storage, price = g.slotPrice(), cells: Node[] = [], put = st.items.length < st.slots ? this.h.storable() : null;
     for (let i = 0; i < st.slots; i++) { const p = st.items[i]; cells.push(p ? el("button", { class: "slot", "aria-label": pieceName(p.id), onclick: () => { g.takeOut(i); this.refresh(); } }, item(p.id)) : el("span", { class: "slot free" })); }
     return [
+      put ? this.btn([item(put), t("storage.put")], () => this.h.putAway(), "cta wide") : null,
       el("p", { class: "dim" }, t(st.items.length ? "storage.hint" : "storage.empty")), el("div", { class: "slots" }, ...cells),
       price ? this.btn([t("storage.buy"), icon(price.cur === "coins" ? "coin" : "gem"), String(price.n)], () => { if (!g.buySlot()) this.h.toast(price.cur === "coins" ? "toast.noCoins" : "toast.noGems"); }) : el("p", { class: "dim" }, t("storage.max")),
     ];
@@ -137,6 +145,7 @@ export class Windows {
     const link = (kind: Kind, ic: string, dot: boolean) => el("button", { class: "tile", onclick: () => { this.h.sound(); this.open(kind); } }, icon(ic, "mid"), el("span", {}, t(`menu.${kind}`)), dot && el("i", { class: "dot" }));
     const L = getLang();
     return [
+      this.btn([item("hand"), t("guide.title")], () => this.open("guide"), "ad wide"),
       el("div", { class: "tiles" }, link("book", "book", c.found.length > c.claimed.length), link("tasks", "tasks", false), link("calendar", "calendar", this.g.calendarReady())),
       sw("music", "menu.music", s.music, () => { s.music = !s.music; }), sw("sound", "menu.sfx", s.sfx, () => { s.sfx = !s.sfx; }),
       sw("clock", "menu.motion", !!s.reducedMotion, () => { s.reducedMotion = !s.reducedMotion; }),
@@ -170,6 +179,27 @@ export class Windows {
       ready ? this.btn([t("calendar.claim")], () => { this.g.claimCalendar(); }, "cta wide") : el("p", { class: "dim" }, t(c.claimed >= B.calendar.length ? "calendar.done" : "calendar.tomorrow")),
     ];
   }
+  /** Инструкция: настоящие предметы игры и простые слова. */
+  private guide() {
+    const box = (key: string, pics: (Node | string)[], vars?: Record<string, string | number>) =>
+      el("div", { class: "box" }, el("span", { class: "show", "aria-hidden": "true" }, ...pics.map((x) => (typeof x === "string" ? el("span", {}, x) : x))), el("div", { class: "grow" }, el("b", {}, t(`guide.${key}`)), el("p", {}, t(`guide.${key}.text`, vars))));
+    return [el("div", { class: "guide" },
+      el("p", {}, t("guide.goal")),
+      box("merge", [item("tools.1"), item("tools.1"), "=", item("tools.2")]),
+      box("gen", [item("gen:toolbox", "one"), icon("energy")], { m: B.energy.regenSec / 60 }),
+      box("orders", [item("tools.3"), icon("check"), icon("coin"), icon("star")]),
+      box("repair", [icon("manor", "one"), icon("hammer")]),
+      el("h3", {}, t("guide.trouble")),
+      box("cells", [item("crate"), item("web"), item("lock")]),
+      box("full", [icon("storage", "one"), icon("coin")], { s: B.undoSec }),
+      box("energy", [icon("energy", "one"), item("giftbox")], { n: B.dailyBox.energy ?? 0 }),
+      box("rest", [icon("clock", "one")]),
+      el("h3", {}, t("guide.extra")),
+      box("chests", [item("chest:wood"), item("chest:gold"), item("coins.3"), item("gems.2")], { m: B.chests.gold!.openSec / 60 }),
+      box("bubble", [item("tools.4"), icon("gem")], { s: B.bubble.lifeSec }),
+      this.h.cloud() ? null : box("save", [icon("check", "one")]),
+      this.btn([t("guide.play")], () => this.close(), "cta wide"))];
+  }
   private level(d: { level: number; gems: number }) {
     return [el("div", { class: "hero" }, icon("star", "big pop"), el("b", { class: "huge" }, String(d.level)), el("p", {}, t("level.full")), el("span", { class: "rws" }, el("span", { class: "rw" }, icon("energy"), `+${B.levels.energy}`), el("span", { class: "rw" }, icon("gem"), `+${d.gems}`))), this.btn([t("level.claim")], () => this.close(), "cta wide")];
   }
@@ -200,6 +230,8 @@ export function itemCard(g: Game, i: number, act: { do(name: string): void; ads:
     if (cfg.collect) btns.push(b("collect", t("card.collect"), undefined, undefined, "cta"));
     else btns.push(b("store", t("card.store"), "storage", undefined, "roomy"), b("sell", t("card.sell"), "coin", g.sellPrice(p.id)));
   }
-  if (undo) btns.splice(0, btns.length, b("undo", t("card.undo"), "back", undefined, "undo"));
-  return [item(p.id, "pic"), el("span", { class: "grow txt" }, el("b", {}, name), el("small", {}, sub)), ...btns];
+  // Выбран другой предмет: его кнопки остаются, возврат продажи — стрелкой рядом.
+  if (undo) btns.push(el("button", { class: "mini undo", "aria-label": t("card.undo"), onclick: () => act.do("undo") }, icon("back")));
+  const tight = p.readyAt || p.bubbleUntil || p.opensAt;
+  return [item(p.id, "pic"), el("span", { class: tight ? "grow txt tight" : "grow txt" }, el("b", {}, name), el("small", {}, sub)), ...btns];
 }

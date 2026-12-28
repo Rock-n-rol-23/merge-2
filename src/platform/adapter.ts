@@ -12,7 +12,7 @@ export type PlatformId = "yandex" | "crazygames" | "poki" | "standalone";
  *
  * Общие правила для всех реализаций:
  *  - ни один метод не бросает исключение наружу: сбой SDK превращается в
- *    "error" / null / пустой список и пишется в console.warn;
+ *    "error" / null / false / пустой список и пишется в console.warn;
  *  - init() не должен висеть вечно: таймаут 5 с, после него работа без SDK
  *    (сохранения в localStorage, без рекламы и покупок);
  *  - showRewarded() возвращает "rewarded" только после полного просмотра;
@@ -35,13 +35,16 @@ export interface PlatformAdapter {
   supportsPurchases(): boolean;
   getCatalog(): Promise<Product[]>;
   purchase(productId: string): Promise<PurchaseResult>;
-  /** Необработанные покупки: игра выдаёт их при запуске и подтверждает через consume(). */
-  getPendingPurchases(): Promise<Purchase[]>;
+  /** Необработанные покупки (null — спросить не удалось): игра выдаёт их при запуске и подтверждает через consume(). */
+  getPendingPurchases(): Promise<Purchase[] | null>;
   /** Подтвердить выдачу покупки (Yandex: payments.consumePurchase). */
   consume(purchase: Purchase): Promise<void>;
   /** Облако площадки; если его нет — ok и null (локальную копию читает сама игра). */
   loadSave(): Promise<CloudLoad>;
-  saveSave(data: SaveData): Promise<void>;
+  /** true — площадка подтвердила запись. urgent — без очереди: покупка, уход со страницы. */
+  saveSave(data: SaveData, urgent?: boolean): Promise<boolean>;
+  /** Забыть неотправленное: устройство проснулось, а в облаке уже может быть новее. */
+  dropSave(): void;
   onPause(cb: () => void): void;
   onResume(cb: () => void): void;
   /** Серверное время площадки в мс; если недоступно — Date.now(). */

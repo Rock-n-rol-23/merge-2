@@ -83,7 +83,7 @@ export class BoardView {
   get dragging() { return !!this.drag?.moved; }
 
   layout(l: Layout) {
-    this.abortDrag();
+    this.abortDrag(); this.stopHint();
     this.L = l;
     this.root.position.set(l.x, l.y);
     for (const v of this.views.values()) { this.stop(v); v.destroy({ children: true }); }

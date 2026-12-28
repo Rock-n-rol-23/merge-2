@@ -20,7 +20,8 @@ export async function createPlatform(): Promise<PlatformAdapter> {
         INIT_TIMEOUT_MS,
         false,
       );
-      if (ok) return adapter;
+      // SDK мог ответить в последний момент: тогда площадка рабочая, хоть init() и не успел.
+      if (ok || adapter.sdkOk) return adapter;
       warn(`${adapter.id} SDK unavailable, falling back to standalone`);
     }
   } catch (error) {

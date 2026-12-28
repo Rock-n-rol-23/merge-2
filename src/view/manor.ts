@@ -28,6 +28,8 @@ export class ManorView {
   private skip: (() => void) | null = null;
   private seq = 0;
   playing = false;
+  /** Ремонт на экране: что открывается, насколько открылось и как близко камера. */
+  private live: { obj: string; v: number; set: ((k: number) => void) | null; cam: number } | null = null;
 
   constructor(private st: Stage, private fx: Fx, private regions: Regions) {
     this.root.addChild(this.world, this.clip, this.frame);
@@ -41,6 +43,9 @@ export class ManorView {
     this.clip.clear().roundRect(0, 0, r.w, r.h, 16).fill(0xffffff);
     this.frame.clear().roundRect(-1.5, -1.5, r.w + 3, r.h + 3, 17).stroke({ width: 5, color: 0x9c6b43 }).roundRect(-3, -3, r.w + 6, r.h + 6, 19).stroke({ width: 1.5, color: 0xc99a63 });
     this.build();
+    // Поворот посреди ремонта: картинка собрана заново, сцена продолжается с того же места.
+    const l = this.live;
+    if (l) { if (l.set) l.set = this.patch(l.obj, l.v); this.cam(l.cam); }
   }
   private tex(name: string): Promise<Texture> {
     let p = this.cache.get(name);
@@ -86,6 +91,13 @@ export class ManorView {
     set(k);
     return set;
   }
+  private cam(k: number) {
+    const l = this.live; if (!l) return;
+    l.cam = k;
+    const { w, h } = this.r, q = this.region(l.obj), z = lerp(1, this.st.reduced ? 1.06 : 1.3, k), cx = q.x * w, cy = q.y * h;
+    this.world.scale.set(z);
+    this.world.position.set(Math.min(0, Math.max(w - w * z, lerp(0, w / 2 - cx * z, k))), Math.min(0, Math.max(h - h * z, lerp(0, h / 2 - cy * z, k))));
+  }
   tap() { this.skip?.(); }
 
   /** Пыль → вспышка → появление по частям → свет и конфетти. Пропуск касанием после 1 с. */
@@ -94,25 +106,23 @@ export class ManorView {
     if (this.zone !== zone) await this.show(zone, this.done.filter((d) => d !== taskId));
     if (!this.texNew || this.zone !== zone) return;
     this.playing = true;
-    const q = this.region(obj), { w, h, x, y } = this.r, Z = this.st.reduced ? 1.06 : 1.3;
+    const q = this.region(obj), Z = this.st.reduced ? 1.06 : 1.3;
+    const live = (this.live = { obj, v: 0, set: null as ((k: number) => void) | null, cam: 0 });
     let skipped = false;
     const gate = new Promise<void>((res) => { setTimeout(() => { this.skip = () => { skipped = true; res(); }; }, 1000); });
-    const cam = (k: number) => {
-      const z = lerp(1, Z, k), cx = q.x * w, cy = q.y * h;
-      const px = Math.min(0, Math.max(w - w * z, lerp(0, w / 2 - cx * z, k))), py = Math.min(0, Math.max(h - h * z, lerp(0, h / 2 - cy * z, k)));
-      this.world.scale.set(z); this.world.position.set(px, py);
-    };
-    const at = () => ({ x: x + this.world.x + q.x * w * this.world.scale.x, y: y + this.world.y + q.y * h * this.world.scale.y });
+    const cam = (k: number) => this.cam(k), set = (v: number) => { live.v = v; live.set?.(v); };
+    // Размеры берём каждый раз заново: экран могли повернуть.
+    const at = () => ({ x: this.r.x + this.world.x + q.x * this.r.w * this.world.scale.x, y: this.r.y + this.world.y + q.y * this.r.h * this.world.scale.y });
     const step = (p: Promise<unknown>) => (skipped ? Promise.resolve() : Promise.race([p, gate]));
     const zoomIn = tween(300, cam, ease.inOut);
     await zoomIn.done;
     snd.dust();
-    this.fx.dust(at(), q.rx * w * Z, q.ry * h * Z);
+    this.fx.dust(at(), q.rx * this.r.w * Z, q.ry * this.r.h * Z);
     await step(wait(650));
-    this.fx.glow(at(), q.rx * w * Z, q.ry * h * Z);
+    this.fx.glow(at(), q.rx * this.r.w * Z, q.ry * this.r.h * Z);
     snd.restore();
     await step(wait(240));
-    const set = this.patch(obj, 0);
+    live.set = this.patch(obj, 0);
     const stages = [[0, 0.5], [0.5, 0.8], [0.8, 1]] as const;
     for (const [a, b] of stages) {
       if (skipped) break;
@@ -125,12 +135,12 @@ export class ManorView {
     if (!this.done.includes(taskId)) this.done = [...this.done, taskId];
     if (zoneDone) {
       const f = this.full(this.texNew); f.alpha = 0; this.world.addChild(f);
-      await step(tween(500, (v) => { f.alpha = v; }, ease.out).done); f.alpha = 1;
+      await step(tween(500, (v) => { if (!f.destroyed) f.alpha = v; }, ease.out).done); if (!f.destroyed) f.alpha = 1;
     }
-    this.fx.confetti({ x, y, w, h });
+    this.fx.confetti(this.r);
     const out = tween(skipped ? 200 : 600, (v) => cam(1 - v), ease.inOut);
     await out.done;
-    this.skip = null; this.playing = false;
+    this.skip = null; this.playing = false; this.live = null;
     this.build();
   }
 }

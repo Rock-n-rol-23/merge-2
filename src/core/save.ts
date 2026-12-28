@@ -1,6 +1,6 @@
 import { TASKS, balance as B, isGenerator, isKnownPiece } from "./config";
 import { SAVE_VERSION, createSave } from "./game";
-import { CELLS, CellState, type Cell, type Order, type Piece, type SaveData } from "./types";
+import { CELLS, CellState, type Cell, type Order, type Piece, type Purchase, type SaveData } from "./types";
 
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
 const num = (x: unknown, def: number, min = 0, max = 1e9) =>
@@ -73,6 +73,10 @@ export function sanitizeSave(raw: unknown, now: number): SaveData | null {
     const src = raw[k];
     if (isObj(src)) Object.assign(s[k], pickKnown(src, d[k] as unknown as Record<string, unknown>, k === "settings"));
   }
+  s.purchases.processed = strings(s.purchases.processed);
+  s.purchases.log = (s.purchases.log as unknown[]).filter((x): x is Purchase & Record<string, unknown> =>
+    isObj(x) && typeof x.token === "string" && typeof x.productId === "string" && !!B.shop.products[x.productId])
+    .map((x) => ({ productId: x.productId, token: x.token }));
   s.calendar.claimed = Math.round(num(s.calendar.claimed, 0, 0, B.calendar.length));
   const maxUid = [...s.board.map((c) => c.p), ...s.storage.items, ...s.pending].reduce((m, p) => Math.max(m, p?.uid ?? 0), 0);
   s.uidSeq = Math.max(maxUid, num(raw.uidSeq, 0));
@@ -91,6 +95,15 @@ function pickKnown(src: Record<string, unknown>, def: Record<string, unknown>, e
   return out;
 }
 
+/** Оплаченное не пропадает: чего в победившей копии нет, то доначисляем. */
+function carry(s: SaveData, p: Purchase) {
+  const give = B.shop.products[p.productId]?.gives;
+  if (!give || s.purchases.processed.includes(p.token)) return;
+  s.purchases.processed.push(p.token); s.purchases.log.push(p);
+  s.wallet.energy += give.energy ?? 0; s.wallet.coins += give.coins ?? 0; s.wallet.gems += give.gems ?? 0;
+  if (give.chest) s.pending.push({ uid: ++s.uidSeq, id: `chest:${give.chest}` });
+}
+
 /**
  * Конфликт копий. Ремонты и уровень в одной игре только растут, поэтому у более поздней копии их
  * не меньше. Если меньше — это другая, начатая заново игра (сбой облака, новое устройство), и
@@ -100,6 +113,7 @@ export function pickSave(a: SaveData | null, b: SaveData | null): SaveData | nul
   if (!a || !b) return a ?? b;
   const d = b.manor.done.length - a.manor.done.length || b.player.level - a.player.level || b.savedAt - a.savedAt;
   const [win, lose] = d > 0 ? [b, a] : [a, b];
+  for (const p of lose.purchases.log) carry(win, p);
   win.purchases.noAds ||= lose.purchases.noAds;
   win.purchases.starter ||= lose.purchases.starter;
   return win;

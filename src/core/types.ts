@@ -129,7 +129,9 @@ export interface SaveData {
   };
   calendar: { claimed: number; lastDay: string };
   ftue: { step: number; done: boolean };
-  purchases: { noAds: boolean; starter: boolean; starterOfferAt: number; processed: string[] };
+  purchases: { noAds: boolean; starter: boolean; starterOfferAt: number; processed: string[];
+    /** Журнал выданного: по нему купленное переносится, если победила другая копия сохранения. */
+    log: Purchase[] };
   stats: {
     firstSeenAt: number;
     sessions: number;

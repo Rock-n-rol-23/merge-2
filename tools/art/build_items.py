@@ -198,6 +198,8 @@ def chain_strips(frames):
 
 def main():
     partial = "--partial" in sys.argv
+    if not RAW.is_dir() or not any(RAW.glob("*.png")):
+        sys.exit("Нет исходных листов art/raw: они хранятся только у владельца. Атлас не тронут.")
     ATLAS.mkdir(parents=True, exist_ok=True)
     CHECKS.mkdir(parents=True, exist_ok=True)
     table, items, ui = [], {}, {}

@@ -29,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [ftue finale, restart tabs, abuse, fingers, cloud, windows, screens, perf]
+        scenario: [ftue finale, guide, rotate, restart tabs, abuse, fingers, cloud, windows, screens, perf]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

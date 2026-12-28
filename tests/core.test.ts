@@ -211,6 +211,26 @@ describe("пузырь, хранилище, сундук, покупки", () =>
     expect(g.buyEnergy()).toBe(false); expect(g.s.wallet.gems).toBe(50);
     g.s.wallet.energy = 100; expect(g.buyEnergy()).toBe(true); expect(g.s.wallet.energy).toBe(200);
   });
+  it("оплаченное переходит в победившую копию ровно один раз", () => {
+    const a = game(1).g, b = game(2).g;
+    a.s.manor.done = ["porch.steps"];
+    b.applyPurchase({ productId: "gems5", token: "T" }); b.applyPurchase({ productId: "starter", token: "S" });
+    const was = { ...a.s.wallet }, win = pickSave(a.s, b.s)!;
+    expect(win).toBe(a.s);
+    expect(win.wallet.gems).toBe(was.gems + 1500 + 80); expect(win.wallet.energy).toBe(was.energy + 200);
+    expect(win.pending.map((p) => p.id)).toContain("chest:gold"); expect(win.purchases.starter).toBe(true);
+    pickSave(a.s, b.s); expect(a.s.wallet.gems).toBe(was.gems + 1580);
+    expect(a.applyPurchase({ productId: "gems5", token: "T" })).toBe(false);
+    const back = sanitizeSave(JSON.parse(JSON.stringify({ ...a.s, purchases: { ...a.s.purchases, log: [...a.s.purchases.log, 7, { token: 1 }, { token: "x", productId: "нет" }] } })), 1)!;
+    expect(back.purchases.log).toEqual(a.s.purchases.log);
+  });
+  it("ролик за удвоение коробки засчитан, даже если закончился после полуночи", () => {
+    const { g, clock } = empty();
+    g.claimBox(); const day = g.s.daily.day, gems = g.s.wallet.gems;
+    clock.add(86400); g.tick();
+    expect(g.doubleBox()).toBe(false); expect(g.doubleBox(day)).toBe(true);
+    expect(g.s.wallet.gems).toBe(gems + (B.dailyBox.gems ?? 0)); expect(g.s.daily.boxClaimed).toBe(false);
+  });
   it("пузырь не лопается, пока за него смотрят ролик", () => {
     const { g, clock } = empty();
     put(g, 4, "tools.4", { bubbleUntil: clock.t + 2500 }); const uid = g.s.board[4]!.p!.uid;

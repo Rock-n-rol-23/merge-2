@@ -1,7 +1,7 @@
 import { TASKS, balance as B, isGenerator } from "./core/config";
 import { Game } from "./core/game";
 import { pickSave, sanitizeSave } from "./core/save";
-import { CellState, type Currency, type GameEvent, type Lang, type Product, type SaveData } from "./core/types";
+import { CellState, type Currency, type GameEvent, type Lang, type Product, type Purchase, type SaveData } from "./core/types";
 import story from "./config/story.json";
 import { getLang, pieceName, setLang, t } from "./i18n";
 import type { CloudLoad, PlatformAdapter } from "./platform/adapter";
@@ -23,6 +23,8 @@ const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const KEY = "lighthouse-manor.save", OWNER = "lighthouse-manor.tab";
 /** После такого перерыва на другом устройстве могли уйти вперёд: перечитываем облако. */
 const AWAY_MS = 30_000;
+/** Сколько старт ждёт облако. Не ответило — играем, сверим позже. */
+const CLOUD_START_MS = 3500;
 const scenes = story.scenes as Record<string, { who: string; mood: string }[]>;
 const chapterEnd = story.chapterEnd as Record<string, string>;
 const CUR_ICON: Record<Currency, string> = { energy: "energy", coins: "coin", gems: "gem", stars: "star" };
@@ -64,13 +66,15 @@ export class App {
     const server = await this.pf.serverTime().catch(() => Date.now());
     this.offset = Math.abs(server - Date.now()) > 2000 ? server - Date.now() : 0;
     this.claimTab();
-    const [cloud] = await Promise.all([this.loadCloud().then((r) => (r.ok ? r : wait(800).then(() => this.loadCloud()))), this.st.init(this.frame)]);
+    const read = this.loadCloud().then((r) => (r.ok ? r : wait(800).then(() => this.loadCloud())));
+    const [cloud] = await Promise.all([Promise.race([read, wait(CLOUD_START_MS).then((): CloudLoad => ({ ok: false }))]), this.st.init(this.frame)]);
     this.cloudOk = cloud.ok;
     const save = pickSave(sanitizeSave(this.readLocal(), this.now()), sanitizeSave(cloud.ok ? cloud.save : null, this.now()));
     this.g = new Game(save, this.now, (Math.random() * 2 ** 32) >>> 0);
     const s = this.g.s;
     s.stats.sessions++;
     setLang(this.forceLang ?? s.settings.lang ?? this.pf.getLanguage());
+    document.title = t("game.title");
     setAtlases(this.st.items, this.st.ui);
     this.fx = new Fx(this.st);
     this.build();
@@ -82,6 +86,7 @@ export class App {
     if (!save) track("ftue_step", { step: 0 });
     this.persist();
     this.bindSystem();
+    for (const s of [2, 6, 12, 25, 60]) setTimeout(() => void this.purchasesInit(), s * 1000);
     if (this.cloudOk) void this.purchasesInit(); else setTimeout(() => void this.syncCloud(), 5000);
     // Незаконченная сцена (закрыли игру посреди диалога) продолжится на экране усадьбы.
     if (this.pendingScene()) this.queue.push(() => void this.goManor().then(() => this.playScenes()));
@@ -110,13 +115,14 @@ export class App {
       buy: (id) => void this.buy(id), catalog: () => this.catalog, settings: () => this.applySettings(),
       setLang: (l) => { g.s.settings.lang = l; setLang(l); this.relabel(); this.persist(); },
       toast: (k) => this.toast(t(k)), sound: () => this.audio.ui(),
+      storable: () => { const i = this.board.selected; return this.g.canStore(i) ? this.g.cell(i)!.p!.id : null; }, putAway: () => { this.storeAt(this.board.selected); }, cloud: () => this.pf.id !== "standalone",
       closed: (k) => { this.refresh(); this.playState(); if (k === "shop") void this.ads.interstitial("shop_exit"); },
     });
     this.frame.append(this.win.root);
     this.host.append(this.frame);
     this.board = new BoardView(this.st, this.fx, g, this.hit, {
       select: () => this.drawCard(), tap: (i, dbl) => this.tapPiece(i, dbl), dropOutside: (i) => this.storeAt(i), overOutside: (i, p, out) => this.overStorage(i, p, out),
-      busy: () => this.screen !== "board" || this.win.isOpen || this.inDialog, pick: () => this.audio.pick(), put: () => this.audio.put(), back: () => this.audio.back(),
+      busy: () => this.screen !== "board" || this.win.isOpen || this.inDialog, pick: () => { this.audio.pick(); this.bottom.classList.remove("focus"); }, put: () => this.audio.put(), back: () => this.audio.back(),
     });
     this.board.newText = () => t("new.badge");
     this.manor = new ManorView(this.st, this.fx, this.regions);
@@ -130,6 +136,7 @@ export class App {
     // Ярлыки карточек заказов собираются заново на новом языке.
     this.orders.root.replaceChildren();
     this.orders = Object.assign(this.orders, { cards: new Map() });
+    delete this.card.dataset.tip;
     this.drawManor(); this.refresh();
     document.title = t("game.title");
   }
@@ -148,6 +155,7 @@ export class App {
     this.gift.style.cssText = `left:${L.board.x + L.board.w - 50}px;top:${L.board.y + L.board.h - 50}px`;
     this.frame.style.setProperty("--cell", `${L.board.cell}px`);
     this.st.resize(L.frame.w, L.frame.h);
+    this.board.stopHand();
     this.board.layout(L.board); this.manor.layout(L.scene);
     this.showScreen();
   };
@@ -195,12 +203,35 @@ export class App {
       if (this.win.isOpen) this.win.refresh();
     });
   }
+  /** Что делать прямо сейчас: одна фраза на каждый шаг обучения. */
+  private coach(): string | null {
+    const g = this.g, { ftue: f, board } = g.s;
+    if (f.done || !board.some((c) => c.s === CellState.Open && !c.p)) return null;
+    if (f.step <= 2) return t(`coach.merge${f.step}`);
+    if (f.step >= 5 && g.canRepair()) return t("coach.repair");
+    if (this.orders.ready) return t("coach.order");
+    if (f.step === 3) return t("coach.gen");
+    return t(g.hint() ? "coach.collect" : "coach.more");
+  }
   private drawCard() {
+    const tip = this.coach(), p = this.g.cell(this.board.selected)?.p;
+    this.bottom.classList.toggle("learn", !!tip);
+    this.bottom.classList.toggle("focus", !tip && !this.board.dragging && (!!p && !!(p.readyAt || p.bubbleUntil || (p.opensAt ?? 0) > this.g.now)
+      // Сразу после нажатия кнопки не сдвигаем: второе нажатие попало бы в магазин.
+      || (performance.now() < this.cardLock && this.bottom.classList.contains("focus"))));
+    if (tip) {
+      if (this.card.dataset.tip === tip) return;
+      this.card.dataset.tip = tip;
+      this.card.replaceChildren(el("div", { class: "coach" }, el("p", { role: "status" }, tip), el("button", { class: "ask", "aria-label": t("guide.title"), onclick: () => this.open("guide") }, "?")));
+      return;
+    }
+    delete this.card.dataset.tip;
     const kids = itemCard(this.g, this.board.selected, { do: (n) => this.cardAction(n), ads: this.ads?.available ?? false }).filter((x): x is Node => !!x);
     if (this.card.querySelector("button:active")) return;
     this.card.replaceChildren(...kids);
   }
   private second() {
+    if (this.cloudOk) this.slept(); else this.beat = Date.now();
     this.g.s.stats.playSec++;
     this.g.tick();
     this.board.tickTimers();
@@ -212,8 +243,8 @@ export class App {
   /** Очередь окон и подсказки: только когда игрок не занят. */
   private pump() {
     if (document.hidden) return;
-    const free = !this.board.dragging && !this.win.isOpen && !this.inDialog && !this.manor.playing;
-    if (free && this.toastQueue.length && !this.toasts.firstElementChild) this.toast(this.toastQueue.shift()!);
+    const free = !this.board.dragging && !this.win.isOpen && !this.inDialog && !this.manor.playing && !this.ads.busy && !this.buying;
+    if (free && this.screen === "board" && this.toastQueue.length && !this.toasts.firstElementChild) this.toast(this.toastQueue.shift()!, true);
     if (free && this.queue.length && performance.now() - this.lastInput > 350) { this.queue.shift()!(); return; }
     if (free && this.screen === "manor" && !this.g.s.ftue.done && !this.board.handShown) {
       const b = this.panel.querySelector(".repair");
@@ -247,7 +278,7 @@ export class App {
     this.board.handle(e);
     switch (e.t) {
       case "saved": this.persist(); this.refresh(); break;
-      case "merge": this.audio.merge(e.combo, e.top); navigator.vibrate?.(12); if (!this.g.s.ftue.done) track("merge", { n: this.g.s.stats.merges }); break;
+      case "merge": this.audio.merge(e.combo, e.top); if (e.isNew) this.toBook(e.to, e.piece.id); navigator.vibrate?.(12); if (!this.g.s.ftue.done) track("merge", { n: this.g.s.stats.merges }); break;
       case "spawn": this.audio.tap(); break;
       case "cell": if (e.how === "crate") this.audio.crate(); else if (e.how === "web") this.audio.web(); break;
       case "remove":
@@ -255,18 +286,26 @@ export class App {
         break;
       case "gen":
         if (e.state === "empty" && !e.piece.charges) { this.audio.empty(); }
-        if (e.state === "full") { this.audio.empty(); this.toast(t("toast.boardFull")); }
+        if (e.state === "full") { this.audio.empty(); this.toast(t("toast.boardFullTip")); bump(this.storageBtn, this.reduced); }
         if (e.state === "noEnergy") { this.audio.empty(); track("energy_empty", { n: this.g.s.stats.energyEmpty }); if (!this.queue.includes(this.askEnergy)) this.queue.push(this.askEnergy); }
         break;
       case "wallet": this.onWallet(e); break;
       case "order": this.onOrder(e.cells.map((i) => this.board.global(i)), e.order.items, e.order.id); track("order_complete", { diff: e.order.diff, coins: e.order.coins, stars: e.order.stars }); break;
       case "level": this.queue.push(() => { this.audio.level(); this.open("level", e); }); track("level_up", { level: e.level }); break;
       case "unlock": if (e.what === "generator") this.toast(t("toast.newGenerator", { name: t(`gen.${e.id}`) }), true); break;
-      case "toast": this.toast(t(e.key, e.vars)); break;
+      case "toast": this.toast(t(e.key, e.vars), e.key === "toast.dailyDone"); break;
       case "ftue": track("ftue_step", { step: e.step }); this.board.stopHand(); break;
       case "task": track("repair", { task: e.taskId, chapter: e.chapter }); break;
       default: break;
     }
+  }
+  /** Новый предмет улетает отметкой в меню: там лежит книга коллекции. */
+  private toBook(i: number, id: string) {
+    void tween(520, () => {}, ease.linear).done.then(() => {
+      if (this.screen !== "board") return;
+      const cell = this.L.board.cell;
+      return this.fx.flyOne(this.st.items.tex(id), this.board.global(i), center(this.hud.menu, this.frame), cell * 0.7, cell * 0.3, 700).then(() => bump(this.hud.menu, this.reduced));
+    });
   }
   private muted = false;
   /** Одна просьба в очереди, сколько бы раз ни нажали на генератор без энергии. */
@@ -313,7 +352,7 @@ export class App {
   /** Предмет можно бросить прямо на кнопку хранилища. */
   private overStorage(i: number, p: Pt | null, outside: boolean): boolean {
     let on = false;
-    if (p) {
+    if (p && this.storageBtn.offsetWidth) {
       const b = this.storageBtn.getBoundingClientRect(), f = this.frame.getBoundingClientRect(), x = p.x + f.left, y = p.y + f.top;
       // Верхняя четверть кнопки остаётся нижнему ряду поля: палец там, когда предмет над клеткой.
       const top = outside ? b.top - 8 : b.top + b.height * 0.25;
@@ -329,7 +368,11 @@ export class App {
     void this.fx.flyOne(this.st.items.tex(p.id), at, center(this.storageBtn, this.frame), this.L.board.cell, 18).then(() => bump(this.storageBtn, this.reduced));
     return true;
   }
+  private cardLock = 0;
   private cardAction(name: string) {
+    // Кнопки меняются на месте: второе нажатие двойного щелчка попало бы уже в другую, платную.
+    const now = performance.now(); if (now < this.cardLock) return;
+    this.cardLock = now + 700; setTimeout(() => this.drawCard(), 720);
     this.audio.unlock();
     const i = this.board.selected, g = this.g, p = g.cell(i)?.p, uid = p?.uid;
     const same = () => g.cell(i)?.p?.uid === uid;
@@ -359,6 +402,8 @@ export class App {
     if (kind === "energy" && this.ads.available) track("ad_offer", { placement: "energy" });
     this.board.stopHint(); this.board.stopHand();
     this.audio.ui();
+    // Новость не должна лежать поверх окна: покажем её, когда окно закроют.
+    const news = this.toasts.querySelector(".news"); if (news) { news.remove(); this.toastQueue.unshift(news.textContent!); }
     this.win.open(kind, data);
     this.playState();
   }
@@ -366,15 +411,15 @@ export class App {
   toast(text: string, news = false) {
     const cur = this.toasts.firstElementChild;
     if (cur && cur.textContent === text && !cur.classList.contains("out")) return;
-    if (news && (cur || this.win.isOpen || this.inDialog)) { if (!this.toastQueue.includes(text)) this.toastQueue = [...this.toastQueue, text].slice(-3); return; }
+    if (news && (cur || this.win.isOpen || this.inDialog || this.screen === "manor")) { if (!this.toastQueue.includes(text)) this.toastQueue = [...this.toastQueue, text].slice(-3); return; }
     cur?.remove();
-    const n = el("div", { class: "toast" }, text);
+    const n = el("div", { class: news ? "toast news" : "toast" }, text);
     this.toasts.append(n);
     setTimeout(() => {
       if (!n.isConnected) return;
       n.classList.add("out");
       setTimeout(() => { if (!n.isConnected) return; n.remove(); }, 200);
-    }, 1600);
+    }, 1600 + Math.max(0, text.length - 24) * 45); // длинную фразу надо успеть прочесть
   }
 
   // ───────── усадьба ─────────
@@ -390,7 +435,7 @@ export class App {
   }
   goBoard() {
     if (this.screen === "board" || this.manor.playing || this.inDialog) return;
-    this.swap("board"); this.refresh();
+    this.board.stopHand(); this.swap("board"); this.refresh();
   }
   /** Переход 320 мс: слои сменяются без чёрного экрана. */
   private swap(to: "board" | "manor") {
@@ -500,21 +545,34 @@ export class App {
   private canBuy(id: string) {
     return this.pf.supportsPurchases() && this.cloudOk && (this.pf.id === "standalone" || this.catalog.some((p) => p.id === id));
   }
-  private purchasesReady = false;
-  private async purchasesInit() {
-    if (this.purchasesReady || !this.pf.supportsPurchases()) return;
-    this.purchasesReady = true;
-    this.catalog = await this.pf.getCatalog().catch(() => []);
-    for (const p of await this.pf.getPendingPurchases().catch(() => [])) await this.settle(p);
+  private settling = false; private checked = false;
+  /** Оплачено, но выдавать пока нельзя: облако не сверено. */
+  private held: Purchase[] = [];
+  /** Каталог и невыданные покупки. Площадка могла опоздать или сбоить, поэтому зовём не один раз. */
+  private async purchasesInit(again = false) {
+    if (this.settling || this.wiped || !this.cloudOk || !this.pf.supportsPurchases()) return;
+    if (!again && this.checked && this.catalog.length && !this.held.length) return;
+    this.settling = true;
+    try {
+      if (!this.catalog.length) { this.catalog = await this.pf.getCatalog().catch(() => []); if (this.catalog.length) this.win.refresh(); }
+      const list = await this.pf.getPendingPurchases().catch(() => null);
+      this.checked = !!list;
+      for (const p of [...this.held.splice(0), ...(list ?? [])]) await this.settle(p);
+    } finally { this.settling = false; }
   }
   /** Выдать и подтвердить. Постоянную покупку не подтверждаем: площадка хранит её для переноса. */
   private async settle(p: { productId: string; token: string }) {
     // Товара нет в этой версии: не выдаём и не подтверждаем, чтобы его выдала версия, которая его знает.
     if (!B.shop.products[p.productId]) { track("iap_fail", { productId: p.productId, reason: "unknown" }); return; }
+    // Спящая вкладка не выдаёт и не подтверждает: это сделает живая.
+    if (this.wiped || !this.ownsTab()) return;
+    if (!this.cloudOk) { this.held.push(p); return; }
     const fresh = this.g.applyPurchase(p);
-    this.persist(true);
-    if (p.productId !== "noads") await this.pf.consume(p).catch(() => {});
     if (fresh) { this.toast(t("toast.bought")); track("iap_success", { productId: p.productId }); }
+    if (p.productId === "noads") { if (fresh) this.persist(true); return; }
+    // Подтверждаем, только когда облако приняло запись. Иначе площадка вернёт покупку при следующем
+    // запуске, а номер покупки не даст выдать её дважды.
+    if (await this.persist(true)) await this.pf.consume(p).catch(() => {});
   }
   private buying = false;
   private async buy(id: string) {
@@ -530,9 +588,10 @@ export class App {
   }
   /** Геймплей для площадки — только активное поле без окон и диалогов. */
   private playState() {
-    if (this.screen === "board" && !this.win?.isOpen && !this.inDialog && !document.hidden && !this.ads?.busy && !this.buying) this.pf.gameplayStart(); else this.pf.gameplayStop();
+    if (this.screen === "board" && !this.win?.isOpen && !this.inDialog && !document.hidden && !this.ads?.busy && !this.buying && !this.wiped) this.pf.gameplayStart(); else this.pf.gameplayStop();
   }
   private bindSystem() {
+    this.hit.addEventListener("pointerdown", () => { this.cardLock = 0; });
     const input = () => { this.lastInput = performance.now(); this.quiet("blur", false); this.audio.unlock(); this.board.stopHint(); this.orders.root.classList.remove("nudge"); };
     addEventListener("pointerdown", input, true); addEventListener("keydown", input, true);
     addEventListener("pointermove", (e) => { if (e.buttons) this.lastInput = performance.now(); }, true);
@@ -547,7 +606,8 @@ export class App {
         this.hiddenAt = Date.now(); this.cloudWas = this.cloudOk; this.cloudOk = false;
         track("session_end", { sec: Math.round((Date.now() - this.sessionAt) / 1000) });
       } else {
-        if (this.cloudWas && Date.now() - this.hiddenAt < AWAY_MS) this.cloudOk = true; else void this.syncCloud();
+        if (this.cloudWas && Date.now() - this.hiddenAt < AWAY_MS) { this.cloudOk = true; void this.purchasesInit(true); } else { this.pf.dropSave(); void this.syncCloud(); }
+        this.beat = Date.now();
         this.g.tick(); this.quiet("hidden", false); this.refresh();
       }
       this.playState();
@@ -603,21 +663,37 @@ export class App {
       });
       return;
     }
-    this.cloudOk = true; this.persist(true);
-    void this.purchasesInit();
+    this.cloudOk = true; void this.persist(true);
+    this.refresh(); // из облака могли перейти покупки
+    void this.purchasesInit(true);
+  }
+  /** Устройство спало без события «вкладка скрыта»: прежде чем писать в облако, перечитать его. */
+  private beat = Date.now();
+  private slept(): boolean {
+    const gap = Date.now() - this.beat; this.beat = Date.now();
+    if (gap < AWAY_MS || document.hidden) return false;
+    this.pf.dropSave(); void this.syncCloud();
+    return true;
   }
 
   private wiped = false;
-  persist(cloudNow = false) {
-    if (this.wiped) return;
-    if (!this.ownsTab()) { this.retire(); return; }
+  /** Обещает true, когда сохранение приняло облако площадки. */
+  async persist(cloudNow = false): Promise<boolean> {
+    if (this.wiped) return false;
+    if (!this.ownsTab()) { this.retire(); return false; }
     const s = this.g.s;
     try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* приватный режим: остаётся облако */ }
     clearTimeout(this.cloudTimer);
-    if (!this.cloudOk) return;
-    const send = () => { if (!this.cloudOk || this.wiped) return; this.cloudAt = Date.now(); void this.pf.saveSave(structuredClone(s) as SaveData).catch(() => {}); };
+    if (!this.cloudOk) return false;
+    const send = async () => {
+      if (!this.cloudOk || this.wiped || this.slept()) return false;
+      this.cloudAt = Date.now();
+      return this.pf.saveSave(structuredClone(s) as SaveData, cloudNow).catch(() => false);
+    };
     const left = this.cloudAt + 10000 - Date.now();
-    if (cloudNow || left <= 0) send(); else this.cloudTimer = window.setTimeout(send, left);
+    if (cloudNow || left <= 0) return send();
+    this.cloudTimer = window.setTimeout(() => void send(), left);
+    return false;
   }
   /** Для отладки и тестов: стереть прогресс и не записать его обратно при закрытии. */
   wipe() { this.wiped = true; clearTimeout(this.cloudTimer); localStorage.removeItem(KEY); }

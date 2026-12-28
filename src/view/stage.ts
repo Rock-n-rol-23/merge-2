@@ -76,6 +76,7 @@ export class Stage {
     this.petal = this.shape(new Graphics().moveTo(0, 12).bezierCurveTo(6, -4, 24, -4, 30, 12).bezierCurveTo(22, 22, 8, 22, 0, 12).fill(0xffffff));
     this.ring = this.shape(new Graphics().circle(64, 64, 56).stroke({ width: 9, color: 0xffffff }));
     const loop = (t: number) => {
+      requestAnimationFrame(loop);
       const dt = t - this.last; this.last = t;
       let moving = advance(dt);
       for (const h of this.hooks) moving = h(Math.min(dt, 50)) || moving;
@@ -84,7 +85,6 @@ export class Stage {
         this.app.render();
         if (this.frameTimes.push(dt) > 600) this.frameTimes.shift();
       }
-      requestAnimationFrame(loop);
     };
     requestAnimationFrame(loop);
   }

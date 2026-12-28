@@ -170,8 +170,7 @@ export class CrazyGamesAdapter extends BaseAdapter {
   }
 
   // https://docs.crazygames.com/sdk/data/ — лимит 1 МБ, запись SDK откладывает сам.
-  override saveSave(data: SaveData): Promise<void> {
-    safe("data.setItem", () => this.sdk?.data.setItem(SAVE_KEY, JSON.stringify(data)));
-    return Promise.resolve();
+  override saveSave(data: SaveData): Promise<boolean> {
+    return Promise.resolve(safe("data.setItem", () => { this.sdk?.data.setItem(SAVE_KEY, JSON.stringify(data)); return true; }) ?? false);
   }
 }

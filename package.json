@@ -5,6 +5,9 @@
   "description": "Усадьба у маяка (Lighthouse Manor) — merge-2 с сюжетом. TypeScript + PixiJS v8 + Vite.",
   "license": "UNLICENSED",
   "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5180",
     "validate": "node tools/validate-config.mjs",

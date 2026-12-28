@@ -1,5 +1,5 @@
 // Без SDK: локальный запуск и свой хостинг. В demo-режиме реклама и покупки имитируются.
-import type { Purchase, PurchaseResult } from "../core/types";
+import type { Lang, Purchase, PurchaseResult } from "../core/types";
 import { BaseAdapter, warn } from "./base";
 
 const AD_MS = 3000;
@@ -14,6 +14,9 @@ export class StandaloneAdapter extends BaseAdapter {
   readonly id = "standalone" as const;
   private readonly demo: boolean;
   private overlayOpen = false;
+
+  /** Своя страница игры — на русском, английский включают в меню. Аварийный режим площадки берёт язык браузера. */
+  override getLanguage(): Lang { return __PLATFORM__ === "standalone" ? "ru" : super.getLanguage(); }
 
   constructor(options: { demo?: boolean } = {}) {
     super();

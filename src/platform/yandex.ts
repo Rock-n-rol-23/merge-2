@@ -18,6 +18,8 @@ const SDK_SRC = "/sdk.js";
 const SAVE_KEY = "save";
 // https://yandex.ru/dev/games/doc/ru/sdk/sdk-player — лимит setData: 100 запросов за 5 минут.
 const SAVE_INTERVAL_MS = 3500;
+/** Запись, пролежавшая дольше, — след сна устройства: отправлять её поверх облака нельзя. */
+const SAVE_STALE_MS = 30_000;
 
 interface AdvCallbacks {
   onOpen?: () => void;
@@ -79,7 +81,8 @@ export class YandexAdapter extends BaseAdapter {
   private adBusy = false;
   private lastSaveAt = 0;
   private queuedSave: SaveData | null = null;
-  private saveWaiters: Array<() => void> = [];
+  private queuedAt = 0;
+  private saveWaiters: Array<(ok: boolean) => void> = [];
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
 
   async init(): Promise<void> {
@@ -95,13 +98,11 @@ export class YandexAdapter extends BaseAdapter {
     });
 
     // https://yandex.ru/dev/games/doc/ru/sdk/sdk-purchases
-    // Короткое ожидание, чтобы не упереться в общий таймаут; поздний ответ тоже примется.
-    const payments = new Promise<YaPayments>((resolve) => resolve(sdk.getPayments({ signed: false }))).then(
-      (value) => {
-        this.payments = value;
-      },
+    // Не ждём: медленные платежи не должны задерживать игру. Она спросит каталог, когда он появится.
+    new Promise<YaPayments>((resolve) => resolve(sdk.getPayments({ signed: false }))).then(
+      (value) => { this.payments = value; },
+      (error: unknown) => warn("getPayments failed", error),
     );
-    await withTimeout(payments, 1500, undefined);
   }
 
   private async connect(): Promise<YaSdk | null> {
@@ -235,13 +236,14 @@ export class YandexAdapter extends BaseAdapter {
   }
 
   // https://yandex.ru/dev/games/doc/ru/sdk/sdk-purchases
-  override async getPendingPurchases(): Promise<Purchase[]> {
+  override async getPendingPurchases(): Promise<Purchase[] | null> {
     try {
-      const list = (await this.payments?.getPurchases()) ?? [];
+      if (!this.payments) return null;
+      const list = (await this.payments.getPurchases()) ?? [];
       return Array.from(list, (p) => ({ productId: p.productID, token: p.purchaseToken }));
     } catch (error) {
       warn("getPurchases failed", error);
-      return [];
+      return null;
     }
   }
 
@@ -284,11 +286,17 @@ export class YandexAdapter extends BaseAdapter {
   }
 
   /** Частые вызовы склеиваются: в облако уходит только последнее состояние. */
-  override saveSave(data: SaveData): Promise<void> {
-    if (!this.sdk) return Promise.resolve();
+  override saveSave(data: SaveData, urgent = false): Promise<boolean> {
+    if (!this.sdk) return Promise.resolve(false);
     this.queuedSave = data;
-    return new Promise<void>((resolve) => {
+    this.queuedAt = Date.now();
+    return new Promise<boolean>((resolve) => {
       this.saveWaiters.push(resolve);
+      if (urgent) {
+        if (this.saveTimer) clearTimeout(this.saveTimer);
+        void this.flushSave();
+        return;
+      }
       this.saveTimer ??= setTimeout(
         () => void this.flushSave(),
         Math.max(0, this.lastSaveAt + SAVE_INTERVAL_MS - Date.now()),
@@ -296,20 +304,32 @@ export class YandexAdapter extends BaseAdapter {
     });
   }
 
+  override dropSave(): void {
+    if (this.saveTimer) clearTimeout(this.saveTimer);
+    this.saveTimer = null;
+    this.queuedSave = null;
+    for (const resolve of this.saveWaiters.splice(0)) resolve(false);
+  }
+
   // https://yandex.ru/dev/games/doc/ru/sdk/sdk-player
   private async flushSave(): Promise<void> {
-    const data = this.queuedSave;
+    const data = Date.now() - this.queuedAt < SAVE_STALE_MS ? this.queuedSave : null;
     const waiters = this.saveWaiters;
     this.queuedSave = null;
     this.saveWaiters = [];
     this.saveTimer = null;
     this.lastSaveAt = Date.now();
+    let ok = false;
     try {
-      if (data) await (await this.getPlayer())?.setData({ [SAVE_KEY]: data }, true);
+      const player = data && (await this.getPlayer());
+      if (player) {
+        await player.setData({ [SAVE_KEY]: data }, true);
+        ok = true;
+      }
     } catch (error) {
       warn("setData failed", error);
     }
-    for (const resolve of waiters) resolve();
+    for (const resolve of waiters) resolve(ok);
   }
 
   // https://yandex.ru/dev/games/doc/ru/sdk/sdk-server-time

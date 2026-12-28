@@ -899,10 +899,13 @@ export class Game {
     this.commit();
     return true;
   }
-  doubleBox(): boolean {
+  /** day — день, когда начали ролик: если он закончился после полуночи, награда всё равно положена. */
+  doubleBox(day = this.s.daily.day): boolean {
     const d = this.s.daily;
-    if (!d.boxClaimed || d.boxDoubled) return false;
-    d.boxDoubled = true;
+    if (day === d.day) {
+      if (!d.boxClaimed || d.boxDoubled) return false;
+      d.boxDoubled = true;
+    }
     this.grant(B.dailyBox, "daily_box_x2");
     this.emit({ t: "daily" });
     this.commit();
@@ -970,6 +973,9 @@ export class Game {
     if (!cfg || seen.includes(p.token)) return false;
     seen.push(p.token);
     if (seen.length > 200) seen.splice(0, seen.length - 200);
+    const log = this.s.purchases.log;
+    log.push({ productId: p.productId, token: p.token });
+    if (log.length > 200) log.splice(0, log.length - 200);
     this.grant(cfg.gives, "iap");
     // Любая покупка отключает interstitial (п. 6.2 ТЗ).
     this.s.purchases.noAds = true;
@@ -1023,7 +1029,7 @@ export function createSave(now: number, seed: number): SaveData {
     },
     calendar: { claimed: 0, lastDay: "" },
     ftue: { step: 0, done: false },
-    purchases: { noAds: false, starter: false, starterOfferAt: 0, processed: [] },
+    purchases: { noAds: false, starter: false, starterOfferAt: 0, processed: [], log: [] },
     stats: { firstSeenAt: now, sessions: 0, merges: 0, taps: 0, orders: 0, playSec: 0, interstitials: 0, energyEmpty: 0 },
     settings: { music: true, sfx: true },
   };

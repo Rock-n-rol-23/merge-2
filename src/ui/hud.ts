@@ -33,6 +33,7 @@ class Counter {
 
 export class Hud {
   root: HTMLElement;
+  menu: HTMLElement;
   counters: Record<Exclude<Currency, "stars">, Counter>;
   private level: HTMLElement; private ring: HTMLElement; private timer: HTMLElement; private bar: HTMLElement;
   constructor(private g: Game, on: { energy(): void; shop(): void; menu(): void; level(): void }) {
@@ -48,7 +49,7 @@ export class Hud {
     e.root.append(this.bar);
     this.counters = { energy: e.c, coins: c.c, gems: m.c };
     this.level = el("b"); this.ring = el("button", { class: "level", onclick: on.level }, this.level);
-    this.root = el("header", { class: "hud" }, this.ring, e.root, c.root, m.root, el("button", { class: "round", "aria-label": t("hud.menu"), onclick: on.menu }, icon("settings")));
+    this.root = el("header", { class: "hud" }, this.ring, e.root, c.root, m.root, (this.menu = el("button", { class: "round", "aria-label": t("hud.menu"), onclick: on.menu }, icon("settings"))));
     this.update(false);
   }
   update(reduced: boolean) {
@@ -57,6 +58,8 @@ export class Hud {
     this.ring.setAttribute("aria-label", t("hud.level", { n: s.player.level }));
     this.ring.style.setProperty("--p", String(Math.min(1, s.player.xp / need)));
     for (const k of ["energy", "coins", "gems"] as const) this.counters[k].set(s.wallet[k], reduced);
+    // Точка на меню: в книге или календаре ждёт награда.
+    this.menu.classList.toggle("dotted", s.ftue.done && (s.collection.found.length > s.collection.claimed.length || this.g.calendarReady()));
     const full = s.wallet.energy >= B.energy.cap;
     this.timer.textContent = full ? "" : fmtTime(this.g.energyNextIn());
     this.timer.hidden = full;
@@ -84,7 +87,7 @@ export class OrdersBar {
       const key = have.join() + !!cells;
       let c = this.cards.get(o.id);
       if (!c) {
-        const n = el("button", { class: `order ${o.slot === 3 ? "bonus" : ""}`, onclick: () => this.deliver(o.id, n) });
+        const n = el("button", { class: `order n${o.items.length} ${o.slot === 3 ? "bonus" : ""}`, onclick: () => this.deliver(o.id, n) });
         c = { el: n, o, key: "" };
         this.cards.set(o.id, c);
         const next = list.filter((x) => x.slot > o.slot).map((x) => this.cards.get(x.id)?.el).find((x) => x?.parentNode === this.root);
@@ -99,9 +102,9 @@ export class OrdersBar {
         c.el.replaceChildren(
           el("img", { class: "who", src: ASSET(`portraits/${o.who}_${MOOD[o.who]}.webp`), alt: "", draggable: "false" }),
           el("span", { class: "wants" }, ...o.items.map((id, i) => el("span", { class: have[i] ? "want have" : "want" }, item(id), have[i] && icon("check", "tick")))),
-          cells ? el("span", { class: "go" }, icon("check", "only4"), el("span", { class: "word" }, t("order.deliver")), o.stars > 0 && icon("star"), o.stars > 0 && String(o.stars)) : reward,
+          cells ? el("span", { class: "go" }, el("span", { class: "word" }, t("order.deliver")), o.stars > 0 && icon("star"), o.stars > 0 && el("span", { class: "cnt" }, String(o.stars))) : reward,
                   );
-        if (o.expiresAt && !cells) reward.prepend(el("small", { class: "ttl" }));
+        if (o.expiresAt) (cells ? c.el.querySelector(".go")! : reward).prepend(el("small", { class: "ttl" }));
         if (cells && !reduced) bump(c.el);
       }
       if (o.expiresAt) { const n = c.el.querySelector(".ttl"); if (n) n.textContent = fmtTime(o.expiresAt - now); }

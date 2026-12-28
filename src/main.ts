@@ -15,7 +15,6 @@ async function boot() {
   const pf = await createPlatform();
   const forced = q.get("lang") === "en" ? "en" : q.get("lang") === "ru" ? "ru" : undefined;
   setLang(forced ?? pf.getLanguage());
-  document.title = t("game.title");
   if (debug && q.has("reset")) localStorage.removeItem("lighthouse-manor.save");
   const regions = Object.values(import.meta.glob("./config/zone-regions.json", { eager: true, import: "default" }))[0] as Regions | undefined;
   await document.fonts.load('800 16px "Nunito Variable"', "Аа").catch(() => {});
