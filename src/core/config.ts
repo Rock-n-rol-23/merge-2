@@ -35,6 +35,8 @@ export interface ProductCfg {
   fallback: { ru: string; en: string };
   gives: Reward;
   offerHours?: number;
+  /** Сколько часов от первого запуска набор не предлагается вовсе. */
+  offerAfterHours?: number;
 }
 
 type Raw = typeof raw;

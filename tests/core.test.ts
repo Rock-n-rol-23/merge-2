@@ -93,6 +93,41 @@ describe("генератор и энергия", () => {
     clock.add(198 * 60); g.tick(); expect(g.s.wallet.energy).toBe(100);
     clock.add(86400); g.tick(); expect(g.s.wallet.energy).toBe(100);
   });
+  it("окно энергии называет близкий заказ: сколько предметов первого уровня до него осталось", () => {
+    const { g } = empty();
+    const order = (id: number, who: "mark" | "vera", items: string[]) => ({ id, slot: id, who, items, diff: "easy" as const, coins: 5, xp: 1, stars: 1 });
+    g.s.orders = [order(0, "mark", ["tools.3"])];
+    expect(g.orderGap(g.s.orders[0]!)).toBe(4);
+    expect(g.nearOrder()).toBeNull(); // четыре нажатия — это ещё не «близко»
+    put(g, 0, "tools.2");
+    expect(g.nearOrder()).toEqual({ who: "mark", left: 2 });
+    put(g, 1, "tools.1");
+    expect(g.nearOrder()).toEqual({ who: "mark", left: 1 });
+    put(g, 2, "tools.1");
+    expect(g.orderGap(g.s.orders[0]!)).toBe(0);
+    expect(g.nearOrder()).toBeNull(); // всё лежит на поле, осталось слить: энергия не нужна
+    // Предмет старше нужного не делится, пузырь и чужая цепочка не считаются, один предмет не идёт в счёт дважды.
+    g.s.board.forEach((c) => (c.p = null));
+    g.s.orders = [order(0, "mark", ["tools.2", "tools.2"]), order(1, "vera", ["garden.2"])];
+    put(g, 0, "tools.4"); put(g, 1, "tools.2"); put(g, 2, "tools.1", { bubbleUntil: g.now + 60_000 }); put(g, 3, "garden.1");
+    expect(g.orderGap(g.s.orders[0]!)).toBe(2);
+    expect(g.nearOrder()).toEqual({ who: "vera", left: 1 }); // из двух близких называем ближайший
+    g.s.board[5]!.s = CellState.Web; put(g, 5, "garden.1");
+    expect(g.orderGap(g.s.orders[1]!)).toBe(1); // под паутиной не считается
+  });
+  it("набор за деньги не предлагают в обучении и в первые сутки", () => {
+    const { g, clock } = empty();
+    put(g, 0, "gen:toolbox", { charges: 5 });
+    const dry = () => { g.s.wallet.energy = 0; g.s.energyAt = clock.t; g.tapGenerator(0); };
+    g.s.ftue = { step: 2, done: false }; dry();
+    expect(g.s.purchases.starterOfferAt).toBe(0);
+    g.s.ftue = { step: 7, done: true }; dry();
+    expect(g.s.purchases.starterOfferAt).toBe(0); // обучение пройдено, но сутки ещё не прошли
+    expect(g.starterLeft()).toBe(0);
+    clock.add(B.shop.products.starter!.offerAfterHours! * 3600); dry();
+    expect(g.s.purchases.starterOfferAt).toBe(g.now);
+    expect(g.starterLeft()).toBe(B.shop.products.starter!.offerHours! * 3600 * 1000);
+  });
   it("перевод часов назад не даёт и не отнимает энергию", () => {
     const { g, clock } = empty();
     g.s.wallet.energy = 10; g.s.energyAt = clock.t;

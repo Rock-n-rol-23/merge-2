@@ -319,7 +319,7 @@ export class App {
       case "gen":
         if (e.state === "empty" && !e.piece.charges) { this.audio.empty(); }
         if (e.state === "full") { this.audio.empty(); this.toast(t("toast.boardFullTip")); bump(this.storageBtn, this.reduced); }
-        if (e.state === "noEnergy") { this.audio.empty(); track("energy_empty", { n: this.g.s.stats.energyEmpty }); if (!this.queue.includes(this.askEnergy)) this.queue.push(this.askEnergy); }
+        if (e.state === "noEnergy") { this.audio.empty(); track("energy_empty", { n: this.g.s.stats.energyEmpty, rewarded_left: this.ads.available ? this.g.rewardedEnergyLeft() : 0, near_goal: this.g.nearOrder()?.left ?? 0 }); if (!this.queue.includes(this.askEnergy)) this.queue.push(this.askEnergy); }
         break;
       case "wallet": this.onWallet(e); break;
       case "order": this.onOrder(e.cells.map((i) => this.board.global(i)), e.order.items, e.order.id); track("order_complete", { diff: e.order.diff, coins: e.order.coins, stars: e.order.stars }); break;

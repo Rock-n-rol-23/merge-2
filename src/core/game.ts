@@ -415,7 +415,9 @@ export class Game {
     if (to < 0) { this.emit({ t: "gen", index: i, piece: p, state: "full" }); return false; }
     if (this.s.wallet.energy < 1) {
       this.s.stats.energyEmpty++;
-      if (!this.s.purchases.starter && !this.s.purchases.starterOfferAt) this.s.purchases.starterOfferAt = this.now;
+      // Набор за деньги не предлагается, пока идёт обучение, и в первые сутки: сначала игра, потом покупки.
+      const calm = this.s.ftue.done && this.now - this.s.stats.firstSeenAt >= (B.shop.products.starter!.offerAfterHours ?? 0) * 3600 * SEC;
+      if (calm && !this.s.purchases.starter && !this.s.purchases.starterOfferAt) this.s.purchases.starterOfferAt = this.now;
       this.emit({ t: "gen", index: i, piece: p, state: "noEnergy" });
       this.commit();
       return false;
@@ -749,6 +751,32 @@ export class Game {
       used.push(i);
     }
     return used;
+  }
+  /**
+   * Сколько предметов первого уровня не хватает до заказа. Готовые предметы и всё, что из лежащего
+   * на поле можно слить в нужный, уже учтены; пузыри и закрытые клетки не считаются.
+   */
+  orderGap(o: Order): number {
+    const have = this.s.board.filter((c) => c.s === CellState.Open && c.p && !c.p.bubbleUntil && isChainItem(c.p.id)).map((c) => c.p!.id);
+    const take = (id: string) => { const k = have.indexOf(id); if (k >= 0) have.splice(k, 1); return k >= 0; };
+    let gap = 0;
+    for (const id of [...o.items].sort((a, b) => parseItem(b).level - parseItem(a).level)) {
+      if (take(id)) continue;
+      const { chain, level } = parseItem(id);
+      let need = 2 ** (level - 1);
+      for (let l = level - 1; l >= 1 && need > 0; l--) while (need >= 2 ** (l - 1) && take(`${chain}.${l}`)) need -= 2 ** (l - 1);
+      gap += need;
+    }
+    return gap;
+  }
+  /** Близкая цель: заказ, до которого осталось несколько нажатий на генератор. Окно энергии называет её. */
+  nearOrder(): { who: Order["who"]; left: number } | null {
+    let best: { who: Order["who"]; left: number } | null = null;
+    for (const o of this.s.orders) {
+      const left = this.orderGap(o);
+      if (left >= 1 && left <= B.energy.nearGoal && (!best || left < best.left)) best = { who: o.who, left };
+    }
+    return best;
   }
   /** Предметы, которые просит хотя бы один заказ (для галочек на поле). */
   wanted(): Set<string> { return new Set(this.s.orders.flatMap((o) => o.items)); }

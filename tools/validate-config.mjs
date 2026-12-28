@@ -18,7 +18,7 @@ const schema = {
   properties: {
     chains: { type: "object", additionalProperties: { type: "object", required: ["generator", "levels"], properties: { generator: { type: ["string", "null"] }, levels: { type: "integer", minimum: 2, maximum: 8 }, collect: { type: "object", required: ["cur", "amounts"], properties: { cur: { enum: ["coins", "gems"] }, amounts: { type: "array", items: pos } } } }, additionalProperties: false } },
     generators: { type: "object", additionalProperties: { type: "object", required: ["chain", "charges", "rechargeSec", "unlock", "drops"], properties: { chain: { type: "string" }, charges: pos, rechargeSec: pos, unlock: { type: "object" }, drops }, additionalProperties: false } },
-    energy: { type: "object", required: ["cap", "hardCap", "regenSec", "rewardedAmount", "rewardedPerDay", "gemAmount", "gemPrices"], properties: { cap: pos, hardCap: pos, regenSec: pos, gemPrices: { type: "array", items: pos, minItems: 1 } } },
+    energy: { type: "object", required: ["cap", "hardCap", "regenSec", "rewardedAmount", "rewardedPerDay", "gemAmount", "gemPrices", "nearGoal"], properties: { cap: pos, hardCap: pos, regenSec: pos, nearGoal: pos, gemPrices: { type: "array", items: pos, minItems: 1 } } },
     orders: { type: "object", required: ["mix", "easy", "medium", "hard", "bonus"], properties: { easy: order, medium: order, hard: order, mix: { type: "object", additionalProperties: p01 } } },
     sell: { type: "array", items: pos, minItems: 8 },
     collection: { type: "object", properties: { gems: { type: "array", items: pos, minItems: 8 } } },

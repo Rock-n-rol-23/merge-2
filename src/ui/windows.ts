@@ -2,7 +2,9 @@ import { balance as B, isChainItem, type Reward } from "../core/config";
 import type { Game } from "../core/game";
 import type { Lang, Product } from "../core/types";
 import { fmtTime, getLang, pieceName, t } from "../i18n";
+import { ASSET } from "../view/stage";
 import { el, icon, item } from "./dom";
+import { MOOD } from "./hud";
 
 export interface WinHooks {
   ad(placement: string): Promise<boolean>;
@@ -93,8 +95,8 @@ export class Windows {
   private btn(label: (Node | string)[], act: () => void, cls = "", disabled = false) {
     return el("button", { class: `btn ${cls}`, disabled, onclick: () => { const now = performance.now(); if (now < this.lock) return; this.lock = now + 600; this.h.sound(); act(); this.refresh(); } }, ...label);
   }
-  private adBtn(placement: string, label: string, act: () => void, disabled = false) { // act помнит, что было до ролика
-    return this.btn([icon("video"), label], () => { void this.h.ad(placement).then((ok) => { if (ok) act(); this.refresh(); }); }, "ad", disabled);
+  private adBtn(placement: string, label: string, act: () => void, disabled = false, cls = "") { // act помнит, что было до ролика
+    return this.btn([icon("video"), label], () => { void this.h.ad(placement).then((ok) => { if (ok) act(); this.refresh(); }); }, `ad ${cls}`, disabled);
   }
   private rewards(r: Reward) {
     const out: Node[] = [];
@@ -107,12 +109,20 @@ export class Windows {
 
   private energy() {
     const g = this.g, w = g.s.wallet, full = w.energy >= B.energy.cap, left = g.rewardedEnergyLeft(), price = g.energyGemPrice();
+    const near = w.energy < 1 ? g.nearOrder() : null;
+    const adWhy = !left ? t("energy.adNone") : g.energyFits(B.energy.rewardedAmount) ? "" : t("energy.noRoom");
+    const gemWhy = !g.energyFits(B.energy.gemAmount) ? t("energy.noRoom") : w.gems < price ? t("energy.noGems", { n: price - w.gems }) : "";
+    // На площадке без роликов кнопки ролика нет вовсе.
+    const ad = this.h.adsAvailable() ? el("div", { class: "opt" }, this.adBtn("energy", t("energy.ad", { n: B.energy.rewardedAmount }), () => g.rewardedEnergy(), !!adWhy, "wide"), el("small", {}, adWhy || t("energy.adLeft", { n: left }))) : null;
+    const wait = el("div", { class: "opt" }, this.btn([t(full ? "energy.ok" : "energy.wait")], () => this.close(), ad && !adWhy ? "wide" : "cta wide"));
     return [
       el("div", { class: "hero" }, icon("energy", "big"), el("b", { class: "huge" }, `${w.energy}`), el("p", {}, full ? t("energy.isFull") : t("energy.next", { t: fmtTime(g.energyNextIn()) })), !full && el("p", { class: "dim" }, t("energy.full", { t: fmtTime(g.energyFullIn()) }))),
-      this.h.adsAvailable() ? el("div", { class: "row" }, this.adBtn("energy", t("energy.ad", { n: B.energy.rewardedAmount }), () => g.rewardedEnergy(), !left || !g.energyFits(B.energy.rewardedAmount)), el("small", {}, t("energy.adLeft", { n: left }))) : null,
-      this.btn([t("energy.buy", { n: B.energy.gemAmount }), icon("gem"), String(price)], () => { if (!g.buyEnergy()) this.h.toast("toast.noGems"); }, "gem", !g.energyFits(B.energy.gemAmount)),
-      g.energyFits(B.energy.gemAmount) ? null : el("p", { class: "dim" }, t("energy.noRoom")),
-      this.packs(["energy1", "energy2"]),
+      near && el("p", { class: "goal" }, el("img", { src: ASSET(`portraits/${near.who}_${MOOD[near.who]}.webp`), alt: "" }), t("energy.goal", { who: t(`char.${near.who}`), n: near.left })),
+      // Три выбора видны всегда: ролик, подождать, кристаллы. Недоступный серый и с причиной. Главный — ролик, без него — «подождать».
+      ad && !adWhy ? ad : null, wait, ad && adWhy ? ad : null,
+      el("div", { class: "opt" }, this.btn([t("energy.buy", { n: B.energy.gemAmount }), icon("gem"), String(price)], () => { if (!g.buyEnergy()) this.h.toast("toast.noGems"); }, "gem wide", !!gemWhy), gemWhy ? el("small", {}, gemWhy) : null),
+      // Наборы за деньги — только после обучения.
+      g.s.ftue.done ? this.packs(["energy1", "energy2"]) : null,
     ];
   }
   private price(id: string) { return this.h.catalog().find((p) => p.id === id)?.price ?? B.shop.products[id]!.fallback[getLang()]; }

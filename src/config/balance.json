@@ -41,7 +41,8 @@
   "energy": {
     "cap": 100, "hardCap": 200, "regenSec": 120,
     "rewardedAmount": 25, "rewardedPerDay": 5,
-    "gemAmount": 100, "gemPrices": [10, 20, 40]
+    "gemAmount": 100, "gemPrices": [10, 20, 40],
+    "nearGoal": 3
   },
   "start": { "energy": 100, "coins": 0, "gems": 10, "stars": 0 },
   "levels": {
@@ -160,7 +161,7 @@
   "shop": {
     "refreshCoins": 40, "offers": 3, "offerLevels": [2, 5], "offerCoinsPerLevel": [0, 12, 26, 55, 0], "offerGems": [0, 0, 0, 0, 8],
     "products": {
-      "starter": { "fallback": { "ru": "149 ₽", "en": "$1.99" }, "gives": { "energy": 200, "gems": 80, "chest": "gold", "noAds": true }, "offerHours": 48 },
+      "starter": { "fallback": { "ru": "149 ₽", "en": "$1.99" }, "gives": { "energy": 200, "gems": 80, "chest": "gold", "noAds": true }, "offerHours": 48, "offerAfterHours": 24 },
       "noads": { "fallback": { "ru": "249 ₽", "en": "$2.99" }, "gives": { "noAds": true } },
       "gems1": { "fallback": { "ru": "79 ₽", "en": "$0.99" }, "gives": { "gems": 50 } },
       "gems2": { "fallback": { "ru": "249 ₽", "en": "$2.99" }, "gives": { "gems": 160 } },

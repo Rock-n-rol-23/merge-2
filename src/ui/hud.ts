@@ -5,7 +5,7 @@ import { fmtTime, pieceName, t } from "../i18n";
 import { ASSET } from "../view/stage";
 import { bump, el, icon, item } from "./dom";
 
-const MOOD: Record<string, string> = { alice: "resolve", mark: "calm", vera: "joy", gleb: "smug" };
+export const MOOD: Record<string, string> = { alice: "resolve", mark: "calm", vera: "joy", gleb: "smug" };
 
 /** Счётчик, который досчитывает до значения и ждёт прилёта наград. */
 class Counter {

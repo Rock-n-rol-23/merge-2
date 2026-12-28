@@ -1,5 +1,5 @@
 // Сквозные прогоны в настоящем браузере, мышью и касаниями: npm run play [-- имя ...]
-// Имена: ftue guide restart rotate abuse fingers tabs touchwin greedy cloud money windows screens desk finale perf. Снимки — в art/tmp/shots (в git не идут).
+// Имена: ftue guide restart rotate abuse fingers tabs touchwin greedy cloud money windows energy screens desk finale perf. Снимки — в art/tmp/shots (в git не идут).
 import { chromium } from "playwright";
 import { createServer } from "vite";
 import { mkdirSync, rmSync } from "node:fs";
@@ -291,6 +291,28 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
         const end = await S(p, () => { const f = document.querySelector(".frame").getBoundingClientRect(), w = document.querySelector(".win").getBoundingClientRect(), n = document.querySelector(".scroll").lastElementChild.getBoundingClientRect(); return w.top >= f.top && w.bottom <= f.bottom + 1 && n.bottom <= w.bottom + 1; }); ok(end, `${k} ${w}×${h} ${lang}: до низа окна не добраться`); await p.keyboard.press("Escape"); await p.waitForTimeout(200);
       }
       ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
+    }
+  },
+  /** Окно энергии в момент нехватки: близкий заказ назван, три выбора видны, недоступный серый и с причиной. */
+  async energy() {
+    for (const [w, h, lang] of [[360, 640, "ru"], [375, 667, "en"], [740, 360, "ru"], [1440, 900, "en"]]) for (const ads of [true, false]) {
+      const p = await open({ w, h, lang, params: ads ? "&demo=1" : "&demo=0" }), at = `${w}×${h} ${lang}${ads ? "" : " без рекламы"}`; await grow(p, 6);
+      const set = (o) => S(p, (o) => { const a = window.__game, g = a.g; if (a.win.isOpen) a.win.close(); g.s.wallet.energy = 0; g.s.energyAt = g.now; g.s.wallet.gems = o.gems; g.s.daily.rewardedEnergy = o.watched; g.s.board.forEach((c) => { if (c.p && !c.p.id.startsWith("gen")) c.p = null; });
+        if (o.near) g.s.board[g.s.board.findIndex((c) => c.s === 0 && !c.p)].p = { uid: ++g.s.uidSeq, id: "tools.1" }; // Все места заказов заняты, иначе игра добавит свой заказ, и «близким» окажется он.
+        g.s.orders = [0, 1, 2, 3].map((k) => ({ id: 901 + k, slot: k, who: k ? "vera" : "mark", items: [k || !o.near ? "tools.5" : "tools.2"], diff: "easy", coins: 7, xp: 3, stars: 1 })); a.refresh(); a.open("energy"); }, o);
+      const look = () => S(p, () => { const q = (s) => document.querySelector(".w-energy " + s), all = [...document.querySelectorAll(".w-energy .opt .btn")]; return { goal: q(".goal")?.textContent ?? "", first: all[0]?.className ?? "", ad: q(".btn.ad") ? { off: q(".btn.ad").disabled, why: q(".btn.ad").parentElement.querySelector("small")?.textContent ?? "" } : null, wait: !!all.find((b) => !b.matches(".ad,.gem")), gem: { off: q(".btn.gem").disabled, why: q(".btn.gem").parentElement.querySelector("small")?.textContent ?? "" }, packs: !!q(".packs") }; });
+      await set({ gems: 100, watched: 0, near: true }); await p.waitForTimeout(350); let v = await look(), bad = await audit(p, ".win"); await shot(p, `energy-near-${w}-${lang}${ads ? "" : "-noads"}`);
+      ok(!bad.length, `${at}, близкий заказ: ${bad.slice(0, 5).join(" | ")}`);
+      ok(/Марк|Mark/.test(v.goal) && /1/.test(v.goal), `${at}: близкий заказ назван: «${v.goal}»`);
+      ok(v.wait && !v.gem.off && (ads ? v.ad && !v.ad.off && /\bad\b/.test(v.first) : !v.ad && /cta/.test(v.first)), `${at}: ${ads ? "ролик главный, " : "ролика нет, главный — подождать, "}кристаллы и ожидание на месте: ${JSON.stringify(v)}`);
+      await set({ gems: 3, watched: 5, near: false }); await p.waitForTimeout(350); v = await look(); bad = await audit(p, ".win"); await shot(p, `energy-dry-${w}-${lang}${ads ? "" : "-noads"}`);
+      ok(!bad.length, `${at}, всё недоступно: ${bad.slice(0, 5).join(" | ")}`);
+      ok(!v.goal && /cta/.test(v.first) && v.gem.off && /7/.test(v.gem.why) && (ads ? v.ad?.off && /закончились|No more/.test(v.ad.why) : !v.ad), `${at}: далёкий заказ не назван, недоступное серое и с причиной: ${JSON.stringify(v)}`);
+      if (ads) { const b = await rect(p, ".w-energy .btn.ad"); await p.mouse.click(b.x + b.width / 2, b.y + b.height / 2); await p.waitForTimeout(300); }
+      const g0 = await rect(p, ".w-energy .btn.gem"); await p.mouse.click(g0.x + g0.width / 2, g0.y + g0.height / 2); await p.waitForTimeout(300);
+      let s = await state(p); ok(s.wallet.energy === 0 && s.wallet.gems === 3, `${at}: серые кнопки ничего не дают: энергия ${s.wallet.energy}, кристаллы ${s.wallet.gems}`);
+      await p.locator(".w-energy .opt .btn.cta").click(); await p.waitForTimeout(400); ok(!(await p.locator(".modal:visible").count()) && (await state(p)).wallet.energy === 0, `${at}: «Подождать» закрывает окно и ничего не меняет`);
+      ok(p.errors.length === 0, `${at}: ошибки ${p.errors.slice(0, 3).join("; ")}`); await p.context().close();
     }
   },
   async screens() {
