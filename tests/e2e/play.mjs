@@ -321,6 +321,8 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       ok(L.air >= 14 && f.x >= L.air - 1 && f.y >= L.air - 1 && f.x + f.width <= w - L.air + 1 && f.y + f.height <= h - L.air + 1, `${at}: вокруг игры воздух ${L.air} px, фрейм ${Math.round(f.x)},${Math.round(f.y)} ${Math.round(f.width)}×${Math.round(f.height)}`);
       const cell = L.board.cell * L.scale; ok(cell <= 133 && (mode !== "wide" || L.board.h * L.scale >= (h - L.air * 2) * 0.9 || cell > 130), `${at}: поле занимает высоту окна, клетка ${cell.toFixed(0)} px`);
       const sharp = await S(p, () => { const c = document.querySelector(".stage"), r = c.getBoundingClientRect(); return c.width / r.width; }); ok(sharp >= 0.99, `${at}: холст не мутнее экрана: ${sharp.toFixed(2)} точки на пиксель`);
+      // Предмет на клетке рисуется не крупнее, чем он есть в атласе (с запасом на 40 %): на крупной клетке атлас берётся вдвое больше.
+      const art = await S(p, () => window.__game.st.items.json.cell), need = cell * 2 * 0.9; ok(art * 0.9 * 1.4 >= need, `${at}: атлас ${art} px на клетку в ${need.toFixed(0)} точек`); ok((art === 320) === (cell * 2 > 200), `${at}: крупный атлас только для крупной клетки (${art})`);
       const side = await S(p, () => { const n = document.querySelector(".scenery .l"), cs = getComputedStyle(n), r = n.getBoundingClientRect(); return { img: cs.backgroundImage, left: r.left, right: r.right, h: r.height }; });
       ok(/side_l/.test(side.img) && side.left <= 0 && side.right >= f.x && Math.abs(side.h - h) < 1, `${at}: картина слева закрывает полосу до игры: ${JSON.stringify(side).slice(0, 160)}`);
       for (let i = 0; i < 3; i++) { await drag(p, ...(await S(p, () => window.__game.g.hint()))); await p.waitForTimeout(150); }

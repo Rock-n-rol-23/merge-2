@@ -96,13 +96,13 @@ def resize_rgba(px, size):
     return np.clip(np.concatenate([rgb, a], -1), 0, 255)
 
 
-def add_outline(cell):
+def add_outline(cell, width=OUTLINE_PX):
     """Composite a dilated OUTLINE silhouette under the sprite; 4x supersampled for a soft edge."""
     h, w = cell.shape[:2]
     big = np.asarray(Image.fromarray(cell[..., 3].astype(np.float32)).resize((w * 4, h * 4), Image.BICUBIC))
     big = ndi.gaussian_filter(big, 3)  # rounds off pixel-level bumps, keeps the contour smooth
     d = ndi.distance_transform_edt(big < 128) / 4
-    ring = np.clip((OUTLINE_PX - d) * 2 + 0.5, 0, 1).reshape(h, 4, w, 4).mean((1, 3))[..., None]
+    ring = np.clip((width - d) * 2 + 0.5, 0, 1).reshape(h, 4, w, 4).mean((1, 3))[..., None]
     a = cell[..., 3:] / 255
     out_a = a + ring * (1 - a)
     rgb = (cell[..., :3] * a + np.array(OUTLINE, np.float32) * ring * (1 - a)) / np.maximum(out_a, 1e-4)
@@ -122,7 +122,7 @@ def key_web(px):
     return out
 
 
-def cut_sheet(sheet, spec, fit, cell, table):
+def cut_sheet(sheet, spec, fit, cell, table, outline=OUTLINE_PX):
     cols, rows, names = spec
     px = np.array(Image.open(RAW / f"{sheet}.png").convert("RGBA"))
     labels, order, boxes = find_objects(px[..., 3], len(names), rows, sheet)
@@ -141,13 +141,13 @@ def cut_sheet(sheet, spec, fit, cell, table):
         x, y = (cell - size[0]) // 2, (cell - size[1]) // 2
         out[y:y + size[1], x:x + size[0]] = resize_rgba(crop, size)
         if name != "web":
-            out = add_outline(out)
+            out = add_outline(out, outline)
         frames[name] = Image.fromarray(np.round(out).astype(np.uint8))
         table.append((name, sheet, f"{box[1].start},{box[0].start} {w}x{h}", f"{size[0]}x{size[1]}"))
     return frames
 
 
-def pack(name, frames, cell, cols):
+def pack(name, frames, cell, cols, png=True):
     rows = -(-len(frames) // cols)
     atlas = Image.new("RGBA", (cols * cell, rows * cell))
     pos = {}
@@ -155,11 +155,12 @@ def pack(name, frames, cell, cols):
         pos[frame] = [n % cols, n // cols]
         atlas.paste(im, (n % cols * cell, n // cols * cell))
     atlas.save(ATLAS / f"{name}.webp", quality=90, method=6)
-    atlas.save(ATLAS / f"{name}.png", optimize=True)
-    meta = {"image": f"{name}.webp", "fallback": f"{name}.png", "cell": cell, "cols": cols, "rows": rows, "frames": pos}
+    if png:
+        atlas.save(ATLAS / f"{name}.png", optimize=True)
+    meta = {"image": f"{name}.webp", "fallback": f"{name}.png" if png else f"{name}.webp", "cell": cell, "cols": cols, "rows": rows, "frames": pos}
     (ATLAS / f"{name}.json").write_text(json.dumps(meta, indent=1) + "\n")
-    kb = {e: (ATLAS / f"{name}.{e}").stat().st_size / 1024 for e in ("webp", "png")}
-    print(f"{name}: {atlas.width}x{atlas.height}, {len(frames)} frames, webp {kb['webp']:.0f} KB, png {kb['png']:.0f} KB")
+    kb = {e: (ATLAS / f"{name}.{e}").stat().st_size / 1024 for e in (("webp", "png") if png else ("webp",))}
+    print(f"{name}: {atlas.width}x{atlas.height}, {len(frames)} frames, " + ", ".join(f"{e} {v:.0f} KB" for e, v in kb.items()))
 
 
 def contact(frames, path, cols, tile=120):
@@ -202,17 +203,21 @@ def main():
         sys.exit("Нет исходных листов art/raw: они хранятся только у владельца. Атлас не тронут.")
     ATLAS.mkdir(parents=True, exist_ok=True)
     CHECKS.mkdir(parents=True, exist_ok=True)
-    table, items, ui = [], {}, {}
+    table, items, ui, big = [], {}, {}, {}
     for group, sheets, fit, cell in ((items, ITEM_SHEETS, 144, 160), (items, FIX_SHEETS, 144, 160), (ui, UI_SHEETS, 112, 128)):
         for sheet, spec in sheets.items():
             if partial and not (RAW / f"{sheet}.png").exists():
                 print(f"skip {sheet}: not drawn")
                 continue
             group.update(cut_sheet(sheet, spec, fit, cell, table))
+            # Те же предметы вдвое крупнее: для больших экранов с высокой плотностью пикселей.
+            if group is items:
+                big.update(cut_sheet(sheet, spec, fit * 2, cell * 2, [], OUTLINE_PX * 2))
     print(f"{'frame':14}{'sheet':18}{'source x,y wxh':22}content")
     for row in table:
         print(f"{row[0]:14}{row[1]:18}{row[2]:22}{row[3]}")
     pack("items", items, 160, 10)
+    pack("items2x", big, 320, 10, png=False)
     if ui:
         pack("ui", ui, 128, 5)
     contact({**items, **{f"ui {k}": v for k, v in ui.items()}}, CHECKS / "contact_items.jpg", 10)

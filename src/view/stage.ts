@@ -58,7 +58,8 @@ export class Stage {
   private hooks: ((dt: number) => boolean)[] = [];
   frameTimes: number[] = [];
 
-  async init(host: HTMLElement) {
+  /** hd — крупная клетка на экране с высокой плотностью: предметы берутся из атласа вдвое крупнее. */
+  async init(host: HTMLElement, hd = false) {
     await this.app.init({
       backgroundAlpha: 0, antialias: true, autoStart: false, preference: "webgl", powerPreference: "high-performance",
       resolution: Math.min(2, window.devicePixelRatio || 1), autoDensity: true, width: 360, height: 640,
@@ -68,7 +69,7 @@ export class Stage {
     host.appendChild(this.app.canvas);
     this.app.stage.addChild(this.manor, this.board, this.fx);
     this.app.stage.eventMode = "none";
-    [this.items, this.ui] = await Promise.all([Atlas.load("items"), Atlas.load("ui")]);
+    [this.items, this.ui] = await Promise.all([hd ? Atlas.load("items2x").catch(() => Atlas.load("items")) : Atlas.load("items"), Atlas.load("ui")]);
     this.soft = radial(128, [[0, 1], [0.55, 1], [1, 0]]);
     this.dot = radial(64, [[0, 1], [0.35, 0.7], [1, 0]]);
     this.shadow = radial(64, [[0, 0.34], [0.5, 0.22], [1, 0]], "107,74,51");

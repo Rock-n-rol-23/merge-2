@@ -27,6 +27,8 @@ const AWAY_MS = 30_000;
 const CLOUD_START_MS = 3500;
 /** Боковые картины большого экрана: ширина к высоте и где по ширине стоит главное (усадьба от левого края, маяк от правого). */
 const SIDE_ASPECT = 1024 / 1531, SIDE_MANOR = 0.3, SIDE_LIGHT = 0.26;
+/** С какой клетки в точках экрана нужен крупный атлас: обычный рисует предмет в 144 точки. */
+const HD_CELL = 200;
 const scenes = story.scenes as Record<string, { who: string; mood: string }[]>;
 const chapterEnd = story.chapterEnd as Record<string, string>;
 const CUR_ICON: Record<Currency, string> = { energy: "energy", coins: "coin", gems: "gem", stars: "star" };
@@ -69,7 +71,9 @@ export class App {
     this.offset = Math.abs(server - Date.now()) > 2000 ? server - Date.now() : 0;
     this.claimTab();
     const read = this.loadCloud().then((r) => (r.ok ? r : wait(800).then(() => this.loadCloud())));
-    const [cloud] = await Promise.all([Promise.race([read, wait(CLOUD_START_MS).then((): CloudLoad => ({ ok: false }))]), this.st.init(this.frame)]);
+    // Клетка на экране крупнее 200 точек — берём атлас предметов вдвое крупнее, иначе они мутные.
+    const first = computeLayout(innerWidth, innerHeight), hd = first.board.cell * first.scale * Math.min(2, devicePixelRatio || 1) > HD_CELL;
+    const [cloud] = await Promise.all([Promise.race([read, wait(CLOUD_START_MS).then((): CloudLoad => ({ ok: false }))]), this.st.init(this.frame, hd)]);
     this.cloudOk = cloud.ok;
     // Копия из истории вкладки одноразовая: при возврате «Назад» она была бы старее облака и затёрла бы его.
     const carried: unknown = history.state?.save;
