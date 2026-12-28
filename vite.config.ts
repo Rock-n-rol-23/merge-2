@@ -19,6 +19,7 @@ export default defineConfig(({ mode }) => {
       assetsInlineLimit: 0,
       chunkSizeWarningLimit: 900,
     },
-    test: { environment: "node", include: ["tests/**/*.test.ts"] },
+    // silent: false — таблицу метрик бота видно и там, где vitest по умолчанию прячет вывод прошедших тестов.
+    test: { environment: "node", include: ["tests/**/*.test.ts"], silent: false },
   };
 });

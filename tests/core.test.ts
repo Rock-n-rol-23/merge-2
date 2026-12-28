@@ -3,8 +3,45 @@ import { TASKS, balance as B, parseItem } from "../src/core/config";
 import { Game } from "../src/core/game";
 import { pickSave, sanitizeSave } from "../src/core/save";
 import { CellState, type GameEvent } from "../src/core/types";
-import { playToEnd } from "./bot";
-import { Clock, empty, game, put } from "./helpers";
+import { ACTION_SEC, playToEnd, type BotMetrics } from "./bot";
+import baseline from "./bot-baseline.json";
+import { Clock, empty, game, put, table } from "./helpers";
+
+const SEEDS = [1, 2, 3, 4, 5];
+/** База метрик бота, снятая до правок: с ней сравниваются инварианты «не хуже текущего». */
+const BASE = baseline.seeds as Record<string, BotMetrics | undefined>;
+/** «Один заказ» в действиях: самый трудоёмкий простой заказ — тапы, мерджи и сдача. */
+const ONE_ORDER = 2 ** B.orders.easy.levels[1]!;
+const f1 = (n: number) => n.toFixed(1), pct = (n: number) => `${Math.round(n * 100)} %`;
+/** Строки таблицы метрик (MECH-05): название и как показать значение одного прохождения. */
+const METRICS: [string, (m: BotMetrics) => string][] = [
+  ["Действий до 1-го ремонта (из них заказов)", (m) => `${m.actionsToFirstRepair} (${m.ordersToFirstRepair})`],
+  ["Действий до porch.door (из них заказов)", (m) => `${m.actionsToDoor} (${m.ordersToDoor})`],
+  ["Заказов сразу: старт / после 1-го / после 2-го ремонта", (m) => `${m.slotsStart} / ${m.slotsAfterFirst} / ${m.slotsAfterSecond}`],
+  ["Меньше всего заказов на панели", (m) => `${m.ordersMin}`],
+  ["Первый сундук: после скольких ремонтов (на какой минуте)", (m) => (m.firstChestSec < 0 ? "нет" : `${m.firstChestRepairs} (${f1(m.firstChestSec / 60)})`)],
+  ["Сессия, мин: медиана (от–до)", (m) => `${f1(m.sessionMedianMin)} (${f1(m.sessionShortestMin)}–${f1(m.sessionLongestMin)})`],
+  ["Сессий всего (оборвано перезарядкой генераторов)", (m) => `${m.sessions} (${m.sessionsEndedByRecharge})`],
+  ["Без генератора, доля времени сессий", (m) => pct(m.noGeneratorShare)],
+  ["Поле полно, раз", (m) => `${m.fullBoard}`],
+  ["Тупиков", (m) => `${m.deadlocks}`],
+  ["Продано нужного заказам, раз", (m) => `${m.soldWanted}`],
+  ["Финал, день", (m) => f1(m.finaleDay)],
+  ["Запас контента после финала, дней", (m) => `${m.contentReserveDays}`],
+  ["Нет энергии при готовом генераторе, раз в день", (m) => f1(m.energyShortPerDay)],
+  ["Из них заказ со звёздами близко", (m) => pct(m.nearGoalShare)],
+];
+function metricsReport(runs: Record<string, BotMetrics>): string {
+  const head = ["", ...SEEDS.map((s) => `сид ${s}`)];
+  const now = METRICS.map(([name, show]) => [name, ...SEEDS.map((s) => show(runs[s]!))]);
+  const out = [`Метрики бота: без покупок и рекламы, 4 сессии в день, одно действие — ${ACTION_SEC} с`, table([head, ...now])];
+  if (SEEDS.every((s) => BASE[s])) {
+    const was = METRICS.map(([name, show]) => [name, ...SEEDS.map((s) => show(BASE[s]!))]);
+    const diff = was.filter((r, k) => r.join() !== now[k]!.join());
+    out.push(diff.length ? "База до правок (tests/bot-baseline.json), строки с отличиями:\n" + table([head, ...diff]) : "С базой до правок (tests/bot-baseline.json) совпадает");
+  }
+  return out.join("\n");
+}
 
 describe("поле", () => {
   it("сливает одинаковые, переносит и меняет местами", () => {
@@ -303,16 +340,28 @@ describe("прохождение", () => {
     expect(steps).toEqual([1, 2, 3, 4]);
   });
   it("бот проходит все три главы без покупок и рекламы", () => {
-    const report: string[] = [];
-    for (const seed of [1, 2, 3, 4, 5]) {
+    const report: string[] = [], runs: Record<string, BotMetrics> = {};
+    for (const seed of SEEDS) {
       const clock = new Clock();
       const { g } = game(seed, clock);
       const r = playToEnd(g, clock);
+      runs[seed] = r.metrics;
       report.push(`seed ${seed}: дней ${r.days.toFixed(1)}, задач ${r.done}/${TASKS.length}, главы с дня ${Object.values(r.chapterStart).map((d) => d.toFixed(1)).join(" / ")}, ур. ${g.s.player.level}, заказов ${g.s.stats.orders}, тапов ${g.s.stats.taps}, монет ${g.s.wallet.coins}, крист. ${g.s.wallet.gems}, тупиков ${r.fullStuck}`);
       expect(r.done, report.at(-1)).toBe(TASKS.length);
       expect(g.nextTask()).toBeNull();
       expect(g.s.board.every((c) => c.s !== CellState.Locked)).toBe(true);
     }
-    console.log(report.join("\n"));
+    console.log(report.join("\n") + "\n\n" + metricsReport(runs));
+    // Чтобы снять базу заново: BOT_BASELINE=1 npm test, строку из вывода — в tests/bot-baseline.json, причину — в PR.
+    const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env;
+    if (env?.BOT_BASELINE) console.log("BOT_BASELINE " + JSON.stringify(runs, (_, v: unknown) => (typeof v === "number" ? Math.round(v * 1000) / 1000 : v)));
+    for (const seed of SEEDS) {
+      const m = runs[seed]!, was = BASE[seed], at = `seed ${seed}`;
+      expect(was, `${at}: в tests/bot-baseline.json нет базы`).toBeTruthy();
+      expect(m.deadlocks, `${at}: тупики`).toBe(0);
+      expect(m.actionsToFirstRepair, `${at}: действий до первого ремонта стало больше`).toBeLessThanOrEqual(was!.actionsToFirstRepair);
+      expect(m.ordersToDoor, `${at}: до porch.door больше чем на один заказ дольше`).toBeLessThanOrEqual(was!.ordersToDoor + 1);
+      expect(m.actionsToDoor, `${at}: до porch.door больше чем на один заказ дольше`).toBeLessThanOrEqual(was!.actionsToDoor + ONE_ORDER);
+    }
   }, 60000);
 });

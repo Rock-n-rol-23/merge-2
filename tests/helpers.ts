@@ -10,3 +10,8 @@ export function empty(seed = 7) {
   return r;
 }
 export const put = (g: Game, i: number, id: string, extra = {}) => { g.s.board[i]!.p = { uid: ++g.s.uidSeq, id, ...extra }; };
+/** Таблица для консоли: первая колонка слева, остальные выровнены вправо. */
+export function table(rows: (string | number)[][]): string {
+  const w = rows[0]!.map((_, k) => Math.max(...rows.map((r) => String(r[k] ?? "").length)));
+  return rows.map((r) => r.map((c, k) => (k ? String(c).padStart(w[k]!) : String(c).padEnd(w[k]!))).join("  ").trimEnd()).join("\n");
+}
