@@ -1,8 +1,8 @@
 // Сквозные прогоны в настоящем браузере, мышью и касаниями: npm run play [-- имя ...]
-// Имена: ftue guide restart rotate abuse fingers tabs touchwin greedy cloud money windows energy screens desk finale perf. Снимки — в art/tmp/shots (в git не идут).
+// Имена: ftue guide restart rotate abuse fingers tabs touchwin greedy edges cloud money windows energy screens desk finale perf. Снимки — в art/tmp/shots (в git не идут).
 import { chromium } from "playwright";
 import { createServer } from "vite";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 
 const want = process.argv.slice(2), shots = new URL("../../art/tmp/shots/", import.meta.url).pathname.replaceAll("%20", " ");
 mkdirSync(shots, { recursive: true });
@@ -67,6 +67,33 @@ const audit = (p, scope) => S(p, (sel) => {
   }
   return [...new Set(bad)];
 }, scope);
+/**
+ * Кадр посреди анимации. Страница получает window.__grab(): холст на фоне цвета поля, как картинка. Сценарий сам двигает часы
+ * анимаций и снимает кадр в том же шаге, поэтому он не зависит от скорости машины. save кладёт кадр рядом со снимками.
+ */
+const grabber = (p) => S(p, () => { window.__grab = () => { const a = window.__game, c = a.st.app.canvas, o = document.createElement("canvas"), x = o.getContext("2d"); o.width = c.width; o.height = c.height; a.st.app.render(); x.fillStyle = "#efdcbb"; x.fillRect(0, 0, o.width, o.height); x.drawImage(c, 0, 0); return o.toDataURL("image/jpeg", 0.85); }; });
+const save = (n, pic) => { if (pic) writeFileSync(`${shots}${n}.jpg`, Buffer.from(pic.split(",")[1], "base64")); };
+/** Рука и подсказка бездействия молчат: снимок и замер не зависят от того, где они в эту секунду. */
+const hush = (p) => S(p, () => { const a = window.__game; a.lastInput = performance.now() + 6e4; a.board.stopHand(); a.board.stopHint(); });
+/**
+ * Контраст по снимку поля: разброс яркости точек в закрытых клетках (edge), в открытых (center) и в клетках с замком (locks).
+ * Снимок делает браузер, расшифровывает и считает сама страница.
+ */
+async function contrast(p) {
+  const box = await S(p, () => { const a = window.__game, f = document.querySelector(".frame").getBoundingClientRect(), z = a.L.scale, b = a.L.board; return { x: f.left + b.x * z, y: f.top + b.y * z, width: b.w * z, height: b.h * z }; });
+  const png = (await p.screenshot({ clip: box, type: "png" })).toString("base64");
+  return S(p, async ({ png, width }) => {
+    const a = window.__game, img = await createImageBitmap(new Blob([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))], { type: "image/png" }));
+    const cv = new OffscreenCanvas(img.width, img.height), cx = cv.getContext("2d"); cx.drawImage(img, 0, 0);
+    const px = cx.getImageData(0, 0, img.width, img.height).data, { cell, pad } = a.L.board, k = (img.width / width) * a.L.scale, b = a.g.s.board;
+    const spread = (cells) => { let n = 0, s1 = 0, s2 = 0;
+      for (const i of cells) { const x0 = Math.ceil((pad + (i % 7) * cell) * k) + 2, x1 = Math.floor((pad + (i % 7 + 1) * cell) * k) - 2, y0 = Math.ceil((pad + Math.floor(i / 7) * cell) * k) + 2, y1 = Math.floor((pad + (Math.floor(i / 7) + 1) * cell) * k) - 2;
+        for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const o = (y * img.width + x) * 4, l = 0.2126 * px[o] + 0.7152 * px[o + 1] + 0.0722 * px[o + 2]; n++; s1 += l; s2 += l * l; } }
+      return n ? Math.sqrt(Math.max(0, s2 / n - (s1 / n) ** 2)) : 0; };
+    const all = [...b.keys()];
+    return { edge: spread(all.filter((i) => b[i].s !== 0)), center: spread(all.filter((i) => b[i].s === 0)), locks: a.board.locks.children.map((l) => spread([a.board.indexAt(l.x, l.y)])) };
+  }, { png, width: box.width });
+}
 
 const tests = {
   async ftue() {
@@ -213,6 +240,52 @@ const tests = {
       }
       ok(done, `${w}×${h}: обучение пройдено за ${acts} действий`); ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
     }));
+  },
+  /** DES-04: пока идёт обучение, края поля тише центра; потом контраст возвращается; первое открытие края подчёркнуто один раз. */
+  async edges() {
+    for (const [w, h] of [[375, 667], [360, 640]]) {
+      const p = await open({ w, h }), at = `${w}×${h}`; await hush(p); await p.waitForTimeout(250);
+      const closed = (await state(p)).board.filter((c) => c.s !== 0).length; ok(closed <= 53, `${at}: закрытых клеток на старте ${closed} из 63, стало не больше прежних 53`);
+      const v0 = await S(p, () => { const b = window.__game.board; return { a: b.veil.alpha, on: b.veil.visible, locks: b.locks.children.length, dim: Math.min(...b.locks.children.map((l) => l.alpha)) }; });
+      ok(v0.on && v0.a >= 0.15 && v0.a <= 0.25, `${at}: в обучении закрытое приглушено на 15–25 %: ${JSON.stringify(v0)}`); ok(v0.locks > 0 && v0.dim >= 0.9, `${at}: замки зон на месте и сами не бледнеют: ${JSON.stringify(v0)}`);
+      await shot(p, `start-${w}x${h}`); const dim = await contrast(p);
+      // Обучение кончилось: контраст возвращается плавно, за 300–400 мс. Часы анимаций двигаем сами, по 10 мс, чтобы не зависеть от скорости машины.
+      const fade = await S(p, async () => { const a = window.__game, v = a.board.veil, top = v.alpha; a.g.s.ftue = { step: 7, done: true }; a.refresh(); await new Promise((r) => setTimeout(r, 0)); let ms = 0, wait = 0, smooth = true, last = v.alpha;
+        for (let i = 0; i < 300 && v.visible; i++) { window.__tween.advance(10); if (v.alpha > last + 1e-9 || last - v.alpha > top * 0.12) smooth = false; last = v.alpha; if (v.alpha < top - 1e-9) ms += 10; else wait += 10; } return { ms, wait, smooth, on: v.visible, end: v.alpha }; });
+      ok(!fade.on && fade.end === 0 && fade.smooth && fade.ms >= 300 && fade.ms <= 400, `${at}: после обучения контраст возвращается плавно за 300–400 мс: ${JSON.stringify(fade)}`);
+      await hush(p); await p.waitForTimeout(200); const full = await contrast(p), ratio = dim.edge / full.edge; await shot(p, `start-open-${w}x${h}`);
+      ok(ratio >= 0.75 && ratio <= 0.85, `${at}: по снимку контраст краёв в обучении — ${(ratio * 100).toFixed(1)} % обычного (ждали 75–85 %)`);
+      ok(Math.abs(dim.center / full.center - 1) < 0.02, `${at}: центр поля не приглушён: ${(dim.center / full.center).toFixed(3)}`);
+      ok(dim.locks.length > 0 && dim.locks.every((x, i) => x / full.locks[i] > 0.7), `${at}: замки в обучении читаются: ${dim.locks.map((x, i) => (x / full.locks[i]).toFixed(2)).join(" ")}`);
+      console.log(`  ${at}: контраст краёв в обучении ${dim.edge.toFixed(1)}, после ${full.edge.toFixed(1)} — ${(ratio * 100).toFixed(1)} %; закрытых клеток ${closed} из 63`);
+      ok(p.errors.length === 0, `${at}: ошибки ${p.errors.join("; ")}`); await p.context().close();
+    }
+    // Первое открытие края: паутина и ящик рядом за одно слияние дают один свет на клетке, а не два; дальше — без него.
+    for (const calm of [false, true]) {
+      const p = await open(), at = calm ? "меньше движения" : "обычный режим"; await hush(p); await grabber(p);
+      if (calm) await S(p, () => { const a = window.__game; a.g.s.settings.reducedMotion = true; a.applySettings(); });
+      const pair = () => S(p, () => { const a = window.__game, g = a.g, b = g.s.board, near = (i) => [i % 7 ? i - 1 : -1, i % 7 < 6 ? i + 1 : -1, i - 7, i + 7].some((n) => b[n]?.s === 2);
+        const webs = [...b.keys()].filter((i) => b[i].s === 1 && b[i].p), i = webs.find(near) ?? webs[0], free = b.findIndex((c) => c.s === 0 && !c.p); b[free].p = { uid: ++g.s.uidSeq, id: b[i].p.id }; a.refresh(); return [free, i, near(i)]; });
+      const [from, to, crate] = await pair(); await p.waitForTimeout(120);
+      // Слияние и свет считаем по шагам: 450 мс, не шире двух с половиной клеток, без роста при «меньше движения».
+      const lit = await S(p, async ([from, to]) => { const a = window.__game, cell = a.L.board.cell; a.g.drop(from, to); const s = a.board.light; if (!s.visible) return null; let ms = 0, top = 0, wide = 0, grow = 0, w0 = 0, pic = "";
+        for (let i = 1; i <= 100; i++) { window.__tween.advance(10); if (i === 9) pic = window.__grab(); if (s.alpha > 1e-3) ms = i * 10; top = Math.max(top, s.alpha); wide = Math.max(wide, s.width / cell); w0 ||= s.width; grow = Math.max(grow, s.width / w0); } return { ms, top, wide, grow, n: a.board.reveals, open: a.g.s.board[to].s, hole: a.board.veilKey.split(":")[1][to], veil: a.board.veil.visible, pic }; }, [from, to]);
+      save(`edge-light${calm ? "-calm" : ""}`, lit?.pic); if (lit) delete lit.pic;
+      ok(lit && lit.n === 1 && lit.ms >= 300 && lit.ms <= 500 && lit.top > 0.3 && lit.top <= 0.85 && lit.wide <= 2.5, `${at}: первое открытие края — один короткий свет на клетке${crate ? ", хотя открылись и паутина, и ящик" : ""}: ${JSON.stringify(lit)}`);
+      ok(lit && (calm ? lit.grow < 1.001 : lit.grow > 1.15), `${at}: свет ${calm ? "не растёт" : "мягко расходится"}: ${lit?.grow.toFixed(2)}`);
+      ok(lit && lit.open === 0 && lit.hole === "-" && lit.veil, `${at}: открытая клетка сразу выходит из-под вуали, остальной край остаётся приглушённым: ${JSON.stringify(lit)}`);
+      // Настоящим перетаскиванием: вторая паутина открывается уже без света.
+      const [f2, t2] = await pair(); await p.waitForTimeout(120); await drag(p, f2, t2); await shot(p, `edge-open${calm ? "-calm" : ""}`); await p.waitForTimeout(300);
+      const after = await S(p, () => ({ n: window.__game.board.reveals, s: window.__game.g.s.stats })); ok(after.s.webs === 2 && after.n === 1, `${at}: следующая паутина открывается без света: снято ${after.s.webs}, света ${after.n}`);
+      if (!calm) {
+        // Обучение закончилось на экране усадьбы: вуаль ждёт, пока поле не вернётся на экран.
+        await S(p, () => window.__game.goManor()); await p.waitForFunction(() => window.__game.screen === "manor", null, { timeout: 6000 * K }); await p.waitForTimeout(450);
+        const kept = await S(p, async () => { const a = window.__game; a.g.s.ftue = { step: 7, done: true }; a.refresh(); await new Promise((r) => setTimeout(r, 0)); for (let i = 0; i < 120; i++) window.__tween.advance(10); return a.board.veil.alpha; });
+        ok(kept >= 0.15, `пока открыта усадьба, вуаль не уходит: ${kept}`); await S(p, () => window.__game.goBoard());
+        await p.waitForFunction(() => !window.__game.board.veil.visible, null, { timeout: 5000 * K }).then(() => ok(true), () => ok(false, "после возврата на поле вуаль не ушла"));
+      }
+      ok(p.errors.length === 0, `${at}: ошибки ${p.errors.join("; ")}`); await p.context().close();
+    }
   },
   async tabs() {
     const ctx = await browser.newContext({ viewport: { width: 375, height: 667 } }), a = await open({ ctx }); await grow(a, 3); const b = await open({ ctx });

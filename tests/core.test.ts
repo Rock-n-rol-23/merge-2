@@ -34,6 +34,20 @@ describe("поле", () => {
     expect(g.s.board[11]!.s).toBe(CellState.Open);
     expect(g.s.board[12]!.s).toBe(CellState.Open);
   });
+  it("первая снятая паутина и первый открытый ящик отмечены, следующие — нет", () => {
+    const { g } = empty();
+    const seen: string[] = [];
+    g.on((e) => { if (e.t === "cell") seen.push(`${e.how}:${e.first ? "первый" : "ещё"}`); });
+    put(g, 10, "tools.1"); put(g, 11, "tools.1"); g.s.board[11]!.s = CellState.Web;
+    g.s.board[12]!.s = CellState.Crate; g.s.board[4]!.s = CellState.Crate;
+    g.drop(10, 11);
+    expect(seen.sort()).toEqual(["crate:ещё", "crate:первый", "web:первый"]);
+    seen.length = 0;
+    put(g, 30, "tools.1"); put(g, 31, "tools.1"); g.s.board[31]!.s = CellState.Web; g.s.board[32]!.s = CellState.Crate;
+    g.drop(30, 31);
+    expect(seen.sort()).toEqual(["crate:ещё", "web:ещё"]);
+    expect([g.s.stats.webs, g.s.stats.crates]).toEqual([2, 3]);
+  });
   it("бросок на себя, за поле и из пустой клетки ничего не ломает", () => {
     const { g } = empty();
     put(g, 0, "tools.1");
@@ -314,6 +328,15 @@ describe("сохранение", () => {
     expect(s.wallet).toEqual({ energy: 100, coins: 0, gems: 0, stars: 0 });
     expect(s.manor.done).toEqual([]);
     expect(() => new Game(s, clock.now).tick()).not.toThrow();
+  });
+  it("сохранение без счётчиков паутины и ящиков: в обучении с нуля, после обучения первое открытие уже было", () => {
+    const { g, clock } = game(3);
+    const old = JSON.parse(JSON.stringify(g.s)); delete old.stats.webs; delete old.stats.crates;
+    expect(sanitizeSave(old, clock.t)!.stats).toMatchObject({ webs: 0, crates: 0 });
+    old.ftue = { step: 7, done: true };
+    expect(sanitizeSave(old, clock.t)!.stats).toMatchObject({ webs: 1, crates: 1 });
+    old.stats.webs = 0; old.stats.crates = 5;
+    expect(sanitizeSave(old, clock.t)!.stats).toMatchObject({ webs: 0, crates: 5 });
   });
   it("конфликт копий: больший прогресс, при равном — позднее", () => {
     const a = game(1).g.s, b = game(2).g.s;
