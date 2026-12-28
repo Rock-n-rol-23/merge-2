@@ -1,9 +1,8 @@
 // Сквозные прогоны в настоящем браузере, мышью и касаниями: npm run play [-- имя ...]
-// Имена: ftue guide restart rotate abuse fingers tabs touchwin greedy pace cloud money windows energy screens desk finale perf. Снимки — в art/tmp/shots (в git не идут).
+// Имена: ftue guide restart rotate abuse fingers tabs touchwin greedy pace cloud money windows energy screens desk finale talk warm restore perf. Снимки — в art/tmp/shots (в git не идут).
 import { chromium } from "playwright";
 import { createServer } from "vite";
-import { mkdirSync, rmSync } from "node:fs";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 
 const want = process.argv.slice(2), shots = new URL("../../art/tmp/shots/", import.meta.url).pathname.replaceAll("%20", " ");
 mkdirSync(shots, { recursive: true });
@@ -68,6 +67,81 @@ const audit = (p, scope) => S(p, (sel) => {
   }
   return [...new Set(bad)];
 }, scope);
+
+/**
+ * Диалог и панель задачи (DES-02). Меряем настоящие прямоугольники с экрана, поэтому раскладка может быть любой;
+ * размеры приводим к пикселям фрейма на случай, если он растянут через transform.
+ */
+const overlap = (p) => S(p, () => {
+  const fr = document.querySelector(".frame"), f = fr.getBoundingClientRect(), k = f.width / fr.offsetWidth || 1, R = (n) => n.getBoundingClientRect();
+  const alpha = (n) => { let a = 1; for (let x = n; x && x !== document.documentElement; x = x.parentElement) a *= parseFloat(getComputedStyle(x).opacity); return a; };
+  const seen = (n) => n.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && alpha(n) > 0.05 && R(n).width > 0;
+  const cross = (a, b) => Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+  const d = document.querySelector(".dialog"), face = d.querySelector(".face"), bubble = d.querySelector(".bubble"), end = d.querySelector(".end"), panel = document.querySelector(".mpanel"), scene = R(document.querySelector(".scenehit")), pr = R(panel);
+  const front = [["портрет", face], ["реплика", bubble], ["карточка главы", end]].filter(([, n]) => n), parts = [...panel.querySelectorAll(".task,.btn,.zones")].filter(seen), bad = [];
+  for (const n of parts) for (const [name, x] of front) { const sq = cross(R(n), R(x)) / k / k; if (sq > 0.5) bad.push(name + " закрывает ." + n.className.split(" ")[0] + " на " + Math.round(sq) + " px²"); }
+  const btn = panel.querySelector(".btn"), m = { bad, hidden: !parts.length, dead: panel.inert || getComputedStyle(panel).pointerEvents === "none", right: d.classList.contains("right"), night: d.classList.contains("night"), tbc: !!end,
+    text: (bubble ?? end).textContent, focus: document.activeElement === (bubble ?? end.querySelector("button")), side: pr.left >= scene.right - 1 || pr.right <= scene.left + 1,
+    corner: { x: f.left + 24 * k, y: f.top + 24 * k }, under: btn ? { x: R(btn).x + R(btn).width / 2, y: R(btn).y + R(btn).height / 2 } : null };
+  if (face) {
+    const a = R(face), b = R(bubble);
+    Object.assign(m, { gap: (f.bottom - b.bottom) / k, lap: (a.bottom - b.top) / k, rise: (scene.bottom - a.top) / scene.height, size: a.height / k, loaded: face.complete && face.naturalWidth > 0,
+      out: Math.max(f.left - a.left, a.right - f.right, f.left - b.left, b.right - f.right, f.top - a.top) / k,
+      onScene: a.left >= scene.left - 1 && a.right <= scene.right + 1 && b.left >= scene.left - 1 && b.right <= scene.right + 1 && a.top >= scene.top - 1 });
+  }
+  if (end) { const e = R(end); m.cut = Math.max(f.left - e.left, e.right - f.right, f.top - e.top, e.bottom - f.bottom) / k; }
+  return m;
+});
+/** Пролистать сцену до конца, проверяя каждую реплику. Касаемся в разных местах: угол экрана, место спрятанной кнопки, сама реплика. */
+async function talkThrough(p, tag, name) {
+  const got = { left: 0, right: 0, night: 0, tbc: 0, hidden: 0 };
+  for (let i = 0; i < 14 && await p.locator(".dialog").isVisible(); i++) {
+    await p.waitForTimeout(340); const m = await overlap(p), at = tag + ", реплика " + i; await shot(p, name + "-" + i);
+    got[m.tbc ? "tbc" : m.right ? "right" : "left"]++; if (m.night) got.night++; if (m.hidden) got.hidden++;
+    ok(!m.bad.length, at + ": " + m.bad.join("; ")); ok(m.focus, at + ": фокус на кнопке реплики"); if (m.hidden) ok(m.dead, at + ": спрятанная панель ловит нажатия");
+    if (m.tbc) { const bad = await audit(p, ".dialog"); ok(m.cut <= 0.5 && !bad.length, at + ": карточка главы обрезана на " + m.cut.toFixed(0) + " px " + bad.join(" | ")); }
+    else {
+      ok(m.loaded && m.size >= 120, at + ": портрет виден, " + m.size.toFixed(0) + " px"); ok(Math.abs(m.gap - 16) <= 1, at + ": реплика в " + m.gap.toFixed(1) + " px от низа, нужно 16");
+      ok(m.lap > -0.5 && m.lap <= 12.5, at + ": портрет заходит на реплику на " + m.lap.toFixed(1) + " px"); ok(m.out <= 0.5, at + ": диалог вышел за край фрейма на " + m.out.toFixed(1) + " px");
+      if (m.side && !m.night) ok(m.onScene, at + ": панель сбоку, а диалог не на картинке зоны"); else if (!m.side) ok(m.rise <= 0.355, at + ": портрет поднялся на " + (m.rise * 100).toFixed(0) + " % высоты картинки, можно 35");
+    }
+    const q = m.tbc ? null : i % 3 === 0 ? m.corner : i % 3 === 1 ? m.under : null;
+    if (q) await p.mouse.click(q.x, q.y); else await p.locator(m.tbc ? ".dialog .end button" : ".dialog .bubble").click();
+    await p.waitForTimeout(120); const next = await S(p, () => { const d = document.querySelector(".dialog"); return d.hidden ? null : (d.querySelector(".bubble") ?? d.querySelector(".end")).textContent; });
+    ok(next !== m.text, at + ": касание " + (q ? "мимо реплики " : "") + "не перелистнуло");
+  }
+  // После диалога карточка задачи и кнопка снова видны целиком.
+  await p.waitForTimeout(500);
+  const back = await S(p, () => { const fr = document.querySelector(".frame").getBoundingClientRect(), pn = document.querySelector(".mpanel"), ns = [pn.querySelector(".task"), pn.querySelector(".btn")];
+    return { talk: !document.querySelector(".dialog").hidden, op: parseFloat(getComputedStyle(pn).opacity), dead: pn.inert || getComputedStyle(pn).pointerEvents === "none",
+      whole: ns.every((n) => { if (!n || !n.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return false; const r = n.getBoundingClientRect(); return r.width > 0 && r.left >= fr.left - 1 && r.right <= fr.right + 1 && r.top >= fr.top - 1 && r.bottom <= fr.bottom + 1; }) }; });
+  const bad = await audit(p, ".mpanel"); ok(!back.talk && back.op > 0.99 && !back.dead && back.whole && !bad.length, tag + ": после диалога панель задачи не вернулась целой " + JSON.stringify(back) + " " + bad.join(" | "));
+  return got;
+}
+
+/** Картинка места без сжатия: ровно то, что видно в рамке сцены. */
+const sceneShot = async (p) => { const r = await S(p, () => { const b = document.querySelector(".scenehit").getBoundingClientRect(); return { x: b.x, y: b.y, width: b.width, height: b.height }; }); return (await p.screenshot({ type: "png", clip: r })).toString("base64"); };
+/**
+ * Серия снимков сцены (DES-01). changed[i] — доля пикселей, заметно изменившихся между снимками i и i+1: больше 12/255 хотя бы в одном канале.
+ * web[i] — доля пикселей в углах, где живёт паутина, которые на снимке i светлее, чем на последнем, больше чем на 22: так выглядит нить.
+ */
+const compare = (p, shots) => S(p, async (list) => {
+  const I = []; for (const s of list) { const bmp = await createImageBitmap(await (await fetch("data:image/png;base64," + s)).blob()), c = new OffscreenCanvas(bmp.width, bmp.height), x = c.getContext("2d"); x.drawImage(bmp, 0, 0); I.push(x.getImageData(0, 0, bmp.width, bmp.height)); }
+  const W = I[0].width, H = I[0].height, Z = I.at(-1).data, lum = (d, i) => 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2], changed = [], web = [];
+  if (I.some((q) => q.width !== W || q.height !== H)) return { changed: I.map(() => NaN), web: I.map(() => NaN) };
+  for (let n = 0; n < I.length; n++) {
+    const A = I[n].data, B = I[n + 1]?.data; let c = 0, wb = 0, area = 0;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4; if (B && (Math.abs(A[i] - B[i]) > 12 || Math.abs(A[i + 1] - B[i + 1]) > 12 || Math.abs(A[i + 2] - B[i + 2]) > 12)) c++;
+      const u = x / W, v = y / H; if ((u < 0.2 || u > 0.8) && (v < 0.2 || v > 0.8)) { area++; if (lum(A, i) - lum(Z, i) > 22) wb++; }
+    }
+    if (B) changed.push(c / W / H); web.push(wb / area);
+  }
+  return { changed, web };
+}, shots);
+const frames2 = (p) => S(p, () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+/** Места и их ремонты в порядке сюжета — из баланса, как в игре. */
+const ZONES = JSON.parse(readFileSync(new URL("../../src/config/balance.json", import.meta.url), "utf8")).chapters.flatMap((c) => c.zones.map((z) => ({ id: z.id, tasks: z.tasks.map(([t]) => z.id + "." + t) })));
 
 const tests = {
   async ftue() {
@@ -433,6 +507,79 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
     await S(p, () => window.__game.goBoard()); await p.waitForTimeout(400); ok((await state(p)).orders.length >= 3, "после финала заказы продолжаются");
     // Ночная сцена главы 1.
     await S(p, () => { const a = window.__game; a.g.s.story.seen = a.g.s.story.seen.filter((x) => x !== "ch1.end"); void a.goManor().then(() => a.playScenes()); }); await p.waitForSelector(".dialog.night", { timeout: 4000 * K }); await p.waitForTimeout(500); await shot(p, "night"); ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
+  },
+  async talk() {
+    // DES-02: портрет и реплика не закрывают карточку задачи, после диалога она на месте. Алиса слева, Марк справа, ночная сцена и карточка конца главы 1.
+    for (const [w, h, lang] of [[360, 640, "ru"], [375, 667, "ru"], [375, 812, "en"], [740, 360, "ru"], [1440, 900, "ru"]]) {
+      const tag = w + "×" + h + " " + lang, skip = async (p) => { await p.locator(".repair").click(); await p.waitForTimeout(1100); await p.locator(".scenehit").click({ force: true }); await p.waitForTimeout(350); await p.locator(".scenehit").click({ force: true }); await p.waitForSelector(".dialog:visible", { timeout: 8000 * K }); };
+      const p = await open({ w, h, lang }); await S(p, () => { const a = window.__game; a.g.s.wallet.stars = 1; a.g.s.stats.merges = 3; return a.goManor(); }); await p.waitForTimeout(400); await skip(p);
+      let got = await talkThrough(p, tag, "talk-" + w + "x" + h); ok(got.left && got.right, tag + ": первый ремонт — реплики слева и справа " + JSON.stringify(got));
+      ok((await state(p)).manor.done.length === 1 && (await S(p, () => window.__game.screen)) === "manor", tag + ": касания в диалоге ничего не нажали под ним");
+      await grow(p, 17); await S(p, () => { const a = window.__game, g = a.g; g.s.story.seen = g.s.story.seen.filter((x) => x !== "ch1.end"); g.s.wallet = { energy: 9, coins: 999, gems: 9, stars: 9 }; a.viewZone = a.zoneNow(); return a.manor.show(a.viewZone, g.s.manor.done).then(() => a.drawManor()); }); await p.waitForTimeout(400); await skip(p);
+      got = await talkThrough(p, tag + ", конец главы 1", "talk-end-" + w + "x" + h); ok(got.night && got.tbc === 1, tag + ": ночная сцена и карточка главы показаны " + JSON.stringify(got));
+      ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
+    }
+  },
+  async warm() {
+    // DES-01: после каждого из 54 ремонтов заметно меняется не меньше 18 % картинки места, после первого в месте — не меньше 25 %. Паутины к третьему ремонту нет.
+    // Сравниваются готовые картинки места до и после ремонта; что сцена ремонта приходит ровно к ним, проверяет сценарий restore.
+    // Снимки для приёмки глазами: крыльцо после каждого ремонта (warm-porch-0…6) и каждое место до и после первого (warm-<место>-0 и -1).
+    for (const [w, h] of [[375, 667], [360, 640]]) {
+      const p = await open({ w, h }); await grow(p, 0); await S(p, () => window.__game.goManor()); await p.waitForTimeout(500); const low = [], out = [];
+      for (const z of ZONES) {
+        const shots = []; for (let n = 0; n <= z.tasks.length; n++) { await S(p, ([zone, done]) => window.__game.manor.preload(zone).then(() => window.__game.manor.show(zone, done)), [z.id, z.tasks.slice(0, n)]); await frames2(p); if (soft) await p.waitForTimeout(400); shots.push(await sceneShot(p)); if (w === 375 && (z.id === "porch" || n < 2)) await shot(p, "warm-" + z.id + "-" + n); }
+        const d = await compare(p, shots); out.push(z.id + " " + d.changed.map((v) => (v * 100).toFixed(0)).join(" "));
+        d.changed.forEach((v, i) => { const need = i ? 0.18 : 0.25; if (!(v >= need)) low.push(z.tasks[i] + " " + (v * 100).toFixed(1) + " % из " + need * 100); });
+        ok(d.web[0] > 0.02 && d.web[3] < 0.004, w + "×" + h + " " + z.id + ": паутина до ремонтов занимает " + (d.web[0] * 100).toFixed(1) + " % углов, после третьего — " + (d.web[3] * 100).toFixed(2) + " %, должно быть меньше 0,4");
+      }
+      console.log("  " + w + "×" + h + ", изменилось после ремонтов 1–6, %: " + out.join("; "));
+      ok(!low.length, w + "×" + h + ": ремонт почти не виден — " + low.join(", ")); ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
+    }
+  },
+  async restore() {
+    // DES-01 на живой сцене: первый ремонт без пропуска, пауза на любование перед разговором, искры вместо конфетти.
+    // Пропуск, «меньше движения» (и из системы, и из настроек игры) и перезагрузка посреди сцены приходят к той же картинке.
+    const first = (p) => S(p, () => { const a = window.__game; a.g.s.wallet.stars = 1; a.g.s.stats.merges = 3; return a.goManor(); }).then(() => p.waitForTimeout(500));
+    // Хронометраж внутри страницы: сцена идёт, пока интерфейс притушен (.cinema); дальше ждём появления разговора.
+    const watch = (p) => S(p, () => { const a = window.__game, m = (window.__marks = { confetti: 0, sparks: 0 }), fr = document.querySelector(".frame"), d = document.querySelector(".dialog");
+      for (const k of ["confetti", "sparks"]) { const f = a.fx[k].bind(a.fx); a.fx[k] = (...x) => { m[k]++; return f(...x); }; }
+      new MutationObserver(() => { const t = performance.now(); if (fr.classList.contains("cinema")) m.start ??= t; else if (m.start) m.end ??= t; }).observe(fr, { attributes: true, attributeFilter: ["class"] });
+      new MutationObserver(() => { if (m.end && !d.hidden) m.talk ??= performance.now(); }).observe(d, { attributes: true, attributeFilter: ["hidden"] }); });
+    const marks = (p) => S(p, () => window.__marks), settled = async (p) => { await endTalk(p); await p.waitForTimeout(600); return sceneShot(p); };
+    let ref;
+    for (const [w, h] of [[375, 667], [360, 640]]) {
+      const p = await open({ w, h }), tag = w + "×" + h; await first(p); await watch(p); const before = await sceneShot(p); await shot(p, "restore-before-" + w);
+      await p.locator(".repair").click(); await p.waitForFunction(() => window.__marks.end, null, { timeout: 9000 * K });
+      let after = await sceneShot(p); const late = await S(p, () => !document.querySelector(".dialog").hidden); await shot(p, "restore-admire-" + w);
+      ok(!late || !!soft, tag + ": снимок после сцены не успел до разговора"); await p.waitForFunction(() => window.__marks.talk, null, { timeout: 6000 * K }); const m = await marks(p);
+      if (late) after = await settled(p); // без видеокарты снимок дольше паузы: берём ту же картинку после разговора
+      const d = await compare(p, [before, after]); ok(d.changed[0] >= 0.25, tag + ": после «Починить ступени» заметно изменилось " + (d.changed[0] * 100).toFixed(1) + " % сцены, нужно 25");
+      ok(m.talk - m.end >= 800 && m.talk - m.end <= 1200 + 200 * K, tag + ": разговор появился через " + Math.round(m.talk - m.end) + " мс после сцены, нужно 800–1200");
+      ok(m.sparks === 1 && m.confetti === 0, tag + ": обычный ремонт — искры без конфетти " + JSON.stringify(m)); console.log("  " + tag + ": сцена " + Math.round(m.end - m.start) + " мс, пауза " + Math.round(m.talk - m.end) + " мс, изменилось " + (d.changed[0] * 100).toFixed(1) + " % картинки");
+      if (!ref) ref = await settled(p); ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
+    }
+    const same = async (p, name) => { const d = await compare(p, [ref, await settled(p)]); ok(d.changed[0] < 0.003, name + ": итоговая картинка отличается от обычной сцены на " + (d.changed[0] * 100).toFixed(2) + " % пикселей"); };
+    // Пропуск касанием после 1 с, потом касание пропускает и паузу.
+    let p = await open(); await first(p); await watch(p); await p.locator(".repair").click(); await p.waitForTimeout(1150); const t0 = Date.now(); await p.locator(".scenehit").click({ force: true });
+    await p.waitForFunction(() => window.__marks.end, null, { timeout: 3000 * K }); ok(Date.now() - t0 < 700 * K, "пропуск: сцена кончилась через " + (Date.now() - t0) + " мс после касания");
+    await p.mouse.click(20, 20); await p.waitForFunction(() => window.__marks.talk, null, { timeout: 900 * K }).then(() => ok(true), () => ok(false, "касание не пропустило паузу на любование")); let m = await marks(p); ok(m.talk - m.end < 700 * K, "пауза пропущена за " + Math.round(m.talk - m.end) + " мс");
+    await same(p, "пропуск");
+    // Последний ремонт места: конфетти, а не искры.
+    await grow(p, 5); await S(p, () => { const a = window.__game; a.g.s.wallet.stars = 9; window.__marks.confetti = window.__marks.sparks = 0; return a.manor.show("porch", a.g.s.manor.done).then(() => a.drawManor()); }); await p.waitForTimeout(300);
+    await p.locator(".repair").click(); await p.waitForTimeout(1150); await p.locator(".scenehit").click({ force: true }); await p.waitForFunction(() => !window.__game.manor.playing, null, { timeout: 4000 * K }); m = await marks(p);
+    ok(m.confetti === 1 && m.sparks === 0, "место готово целиком — конфетти " + JSON.stringify(m)); await endTalk(p); ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
+    // «Меньше движения»: без наезда и полётов, проявление за 300–400 мс, пауза на месте. Сначала из системы, потом из настроек игры.
+    for (const sys of [true, false]) {
+      const ctx = await browser.newContext({ viewport: { width: 375, height: 667 }, deviceScaleFactor: 2, locale: "ru-RU", reducedMotion: sys ? "reduce" : "no-preference" }), name = sys ? "prefers-reduced-motion" : "настройка «Меньше движения»";
+      p = await open({ ctx }); if (!sys) await S(p, () => { const a = window.__game; a.g.s.settings.reducedMotion = true; a.applySettings(); }); ok(await S(p, () => window.__game.st.reduced), name + ": режим включён");
+      await first(p); await watch(p); await S(p, () => { const a = window.__game, m = window.__marks; m.zoom = 1; const tick = () => { m.zoom = Math.max(m.zoom, a.manor.world.scale.x); if (!m.end) requestAnimationFrame(tick); }; tick(); });
+      await p.locator(".repair").click(); await p.waitForFunction(() => window.__marks.talk, null, { timeout: 6000 * K }); m = await marks(p);
+      ok(m.end - m.start >= 300 && m.end - m.start <= 400 + 120 * K, name + ": проявление заняло " + Math.round(m.end - m.start) + " мс, нужно 300–400"); ok(m.zoom < 1.001 && !m.sparks && !m.confetti, name + ": без наезда и полётов " + JSON.stringify(m));
+      ok(m.talk - m.end >= 800 && m.talk - m.end <= 1200 + 200 * K, name + ": пауза на любование " + Math.round(m.talk - m.end) + " мс"); await same(p, name); ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await ctx.close();
+    }
+    // Перезагрузка посреди сцены: ремонт на месте, картинка та же.
+    p = await open(); await first(p); await p.locator(".repair").click(); await p.waitForTimeout(900); await p.reload(); await p.waitForFunction(() => window.__game?.hud); await p.waitForSelector(".dialog:visible", { timeout: 6000 * K });
+    await same(p, "перезагрузка посреди сцены"); ok((await state(p)).manor.done.length === 1, "ремонт пережил перезагрузку"); ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
   },
   async perf() {
     const p = await open(); await grow(p, 20); const cdp = await p.context().newCDPSession(p); await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });

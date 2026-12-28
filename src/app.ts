@@ -29,6 +29,8 @@ const CLOUD_START_MS = 3500;
 const SIDE_ASPECT = 1024 / 1531, SIDE_MANOR = 0.3, SIDE_LIGHT = 0.26;
 /** С какой клетки в точках экрана нужен крупный атлас: обычный рисует предмет в 144 точки. */
 const HD_CELL = 200;
+/** Пауза на любование после ремонта: видно только обновлённое место, окна и разговор ждут. Касание пропускает. */
+const ADMIRE_MS = 1000;
 const scenes = story.scenes as Record<string, { who: string; mood: string }[]>;
 const chapterEnd = story.chapterEnd as Record<string, string>;
 const CUR_ICON: Record<Currency, string> = { energy: "energy", coins: "coin", gems: "gem", stars: "star" };
@@ -49,6 +51,8 @@ export class App {
   private panel = el("div", { class: "mpanel" });
   private sceneHit = el("div", { class: "scenehit" });
   private dialog = el("div", { class: "dialog", hidden: true });
+  /** Прозрачный слой на время паузы после ремонта: касание в любом месте её пропускает и ничего под собой не нажимает. */
+  private hold = el("div", { class: "hold", hidden: true });
   private toastQueue: string[] = [];
   private toasts = el("div", { class: "toasts", role: "status", "aria-live": "polite" });
   private gift = el("button", { class: "gift", hidden: true });
@@ -119,7 +123,7 @@ export class App {
     this.gift.addEventListener("click", () => { this.audio.unlock(); g.placePending(); });
     this.sceneHit.addEventListener("click", () => this.manor.tap());
     this.frame.prepend(this.hud.root, this.orders.root, this.hit, this.bottom, this.head, this.sceneHit, this.panel);
-    this.frame.append(this.gift, this.toasts, this.dialog);
+    this.frame.append(this.gift, this.toasts, this.dialog, this.hold);
     this.win = new Windows(g, {
       ad: (p) => this.watch(p), adsAvailable: () => this.ads.available, canBuy: (id) => this.canBuy(id),
       buy: (id) => void this.buy(id), catalog: () => this.catalog, settings: () => this.applySettings(),
@@ -172,6 +176,7 @@ export class App {
     this.st.resize(L.frame.w, L.frame.h, L.scale);
     this.board.stopHand();
     this.board.layout(L.board); this.manor.layout(L.scene);
+    this.placeDialog(L);
     this.showScreen();
   };
   /** Боковые картины: высотой в окно, а главный предмет картины — посередине видимой полосы. */
@@ -181,12 +186,19 @@ export class App {
     const iw = innerHeight * SIDE_ASPECT, strip = L.frame.x, at = (k: number) => Math.round(Math.min(0, strip / 2 - iw * k));
     s.style.cssText = `--iw:${Math.round(iw)}px;--lx:${at(SIDE_MANOR)}px;--rx:${at(SIDE_LIGHT)}px`;
   }
+  /** Разговор встаёт относительно картинки зоны: над панелью задачи, а если панель сбоку — поверх самой картинки (правила в style.css). */
+  private placeDialog(L: Layout) {
+    const s = L.scene, st = this.frame.style;
+    this.frame.classList.toggle("sidepanel", L.panel.x >= s.x + s.w - 1 || L.panel.x + L.panel.w <= s.x + 1);
+    for (const k of ["x", "y", "w", "h"] as const) st.setProperty(`--scene-${k}`, `${s[k]}px`);
+  }
   private showScreen() {
     const m = this.screen === "manor";
     this.frame.dataset.screen = this.screen;
     this.st.board.visible = !m; this.manor.root.visible = m;
     for (const n of [this.orders.root, this.hit, this.bottom]) n.inert = m;
     for (const n of [this.head, this.panel, this.sceneHit]) n.inert = !m;
+    if (this.frame.classList.contains("talking")) this.panel.inert = true;
     this.st.touch();
   }
   private get reduced() { return this.st.reduced; }
@@ -514,12 +526,24 @@ export class App {
     if (!this.g.repair(id)) return;
     this.frame.classList.add("cinema");
     await this.manor.restore(id, { dust: () => this.audio.dust(), restore: () => this.audio.restore() });
+    // Дальше разговор: панель задачи уходит сразу, чтобы не мелькать секунду перед ним.
+    const talk = !!this.pendingScene();
+    if (talk) this.tuckPanel(true);
     this.frame.classList.remove("cinema");
     this.drawManor();
+    if (talk || this.ads.canInterstitial()) await this.admire();
     await this.playScenes();
     void this.manor.preload(this.zoneNow());
     if (this.zoneNow() !== this.viewZone && this.g.nextTask()) { this.viewZone = this.zoneNow(); await this.manor.show(this.viewZone, this.g.s.manor.done); this.drawManor(); }
     await this.ads.interstitial("repair");
+  }
+
+  /** Секунда тишины после ремонта: ни разговор, ни реклама не закрывают то, что только что починили. Касание или клавиша пропускают. */
+  private async admire() {
+    const skip = () => this.manor.tap();
+    this.hold.hidden = false; this.hold.onclick = skip; addEventListener("keydown", skip, true);
+    await this.manor.admire(ADMIRE_MS);
+    this.hold.hidden = true; this.hold.onclick = null; removeEventListener("keydown", skip, true);
   }
 
   // ───────── сюжет ─────────
@@ -537,6 +561,7 @@ export class App {
   private async playScenes() {
     for (let id = this.pendingScene(); id; id = this.pendingScene()) {
       this.inDialog = true; this.playState();
+      this.tuckPanel(true);
       await this.talk(id);
       const ch = /^ch(\d)\.end$/.exec(id)?.[1];
       if (ch) { await this.chapterCard(Number(ch)); track("chapter_end", { chapter: Number(ch) }); }
@@ -545,7 +570,10 @@ export class App {
       this.inDialog = false;
     }
     this.dialog.hidden = true; this.playState();
+    this.tuckPanel(false);
   }
+  /** На время разговора панель задачи уходит и не ловит нажатий: портрет и реплика ничего под собой не обрезают. */
+  private tuckPanel(on: boolean) { this.frame.classList.toggle("talking", on); this.panel.inert = on || this.screen !== "manor"; }
   private talk(id: string): Promise<void> {
     const lines = scenes[id]!, night = id === "ch1.end";
     return new Promise((res) => {
@@ -570,6 +598,7 @@ export class App {
       this.dialog.replaceChildren(el("div", { class: "end" }, el("small", {}, t("manor.chapter", { n })), el("h2", {}, t(`chapter.${n}.title`)), el("p", {}, t(`chapter.${n}.cliff`)),
         el("button", { class: "btn cta wide" }, this.g.nextTask() ? t("manor.continue") : t("manor.tbc"))));
       this.audio.restore();
+      (this.dialog.querySelector("button") as HTMLElement).focus({ preventScroll: true });
       this.dialog.onclick = (e) => { if (!(e.target as Element).closest("button")) return; this.dialog.onclick = null; this.audio.ui(); res(); };
     });
   }
