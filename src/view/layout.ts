@@ -73,7 +73,8 @@ export function computeLayout(W: number, H: number, ins: Insets = { top: 0, bott
 }
 
 function portrait(W: number, H: number, ins: Insets): Inner {
-  const fw = Math.min(W, Math.round(H * 0.6)), fh = H;
+  // Колонка не уже 360 px, если окно это позволяет: в низком почти квадратном окне шапке и карточкам нужна ширина телефона.
+  const fw = Math.min(W, Math.max(360, Math.round(H * 0.6))), fh = H;
   const top = ins.top, avail = fh - ins.top - ins.bottom;
   const pad = fw < 480 ? 5 : 8, side = fw < 480 ? 3 : 10;
   const hud = 48, minOrders = 84, minBottom = 58, gap = 2;

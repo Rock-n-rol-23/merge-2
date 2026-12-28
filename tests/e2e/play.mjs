@@ -96,7 +96,9 @@ const overlap = (p) => S(p, () => {
 async function talkThrough(p, tag, name) {
   const got = { left: 0, right: 0, night: 0, tbc: 0, hidden: 0 };
   for (let i = 0; i < 14 && await p.locator(".dialog").isVisible(); i++) {
-    await p.waitForTimeout(340); const m = await overlap(p), at = tag + ", реплика " + i; await shot(p, name + "-" + i);
+    // Меряем стоячую картинку: на занятой машине портрет за 340 мс может не успеть въехать (14 px снизу).
+    await p.waitForTimeout(340); await p.waitForFunction(() => document.querySelector(".dialog").getAnimations({ subtree: true }).every((a) => a.playState !== "running"), null, { timeout: 4000 * K }).catch(() => {});
+    const m = await overlap(p), at = tag + ", реплика " + i; await shot(p, name + "-" + i);
     got[m.tbc ? "tbc" : m.right ? "right" : "left"]++; if (m.night) got.night++; if (m.hidden) got.hidden++;
     ok(!m.bad.length, at + ": " + m.bad.join("; ")); ok(m.focus, at + ": фокус на кнопке реплики"); if (m.hidden) ok(m.dead, at + ": спрятанная панель ловит нажатия");
     if (m.tbc) { const bad = await audit(p, ".dialog"); ok(m.cut <= 0.5 && !bad.length, at + ": карточка главы обрезана на " + m.cut.toFixed(0) + " px " + bad.join(" | ")); }
@@ -450,7 +452,7 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
     }
   },
   async screens() {
-    for (const [w, h, lang] of [[360, 640, "ru"], [375, 667, "ru"], [375, 812, "en"], [768, 1024, "ru"], [1024, 768, "en"], [1280, 800, "ru"], [1440, 900, "ru"], [1920, 1080, "en"], [2000, 1250, "ru"], [844, 390, "ru"], [740, 360, "ru"], [667, 375, "en"], [640, 360, "ru"]]) {
+    for (const [w, h, lang] of [[360, 640, "ru"], [375, 667, "ru"], [375, 812, "en"], [768, 1024, "ru"], [1024, 768, "en"], [1280, 800, "ru"], [1440, 900, "ru"], [1920, 1080, "en"], [2000, 1250, "ru"], [844, 390, "ru"], [740, 360, "ru"], [667, 375, "en"], [640, 360, "ru"], [560, 560, "ru"], [600, 580, "en"], [760, 560, "ru"], [800, 600, "en"]]) {
       const p = await open({ w, h, lang }); await grow(p, 20);
       await S(p, () => { const a = window.__game, g = a.g; g.s.wallet = { energy: 100, coins: 12345, gems: 999, stars: 3 }; const free = g.s.board.map((c, i) => [c, i]).filter(([c]) => c.s === 0 && !c.p).map(([, i]) => i);
         ["tools.5", "tools.7", "tools.8", "garden.6", "garden.8", "kitchen.5", "kitchen.7", "sea.4", "sea.8", "textile.5", "light.6", "coins.4", "gems.4", "chest:gold"].forEach((id, k) => { if (free[k] !== undefined) g.s.board[free[k]].p = { uid: ++g.s.uidSeq, id }; });
@@ -496,6 +498,14 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       const it = await S(p, () => { const g = window.__game.g; return g.s.board.findIndex((c, i) => c.s === 0 && c.p && g.canStore(i)); });
       if (it >= 0) { const A = await pos(p, it), b = await rect(p, ".n-storage"), n0 = (await state(p)).storage.items.length; await p.mouse.move(A.x, A.y); await p.mouse.down(); await p.mouse.move(b.x + b.width / 2, b.y + b.height * 0.7, { steps: 8 }); await p.waitForTimeout(80); await p.mouse.up(); await p.waitForTimeout(500); ok((await state(p)).storage.items.length === n0 + 1, `${at}: предмет лёг в хранилище`); } else ok(false, `${at}: нет предмета, который можно убрать`);
       await S(p, () => window.__game.goManor()); await p.waitForTimeout(800); const bad = await audit(p, ".frame"); ok(!bad.length, `${at} усадьба: ${bad.slice(0, 5).join(" | ")}`); await shot(p, `desk-manor-${w}x${h}`);
+      // Картинка места не мутнее сцены: крупная (1254 px) берётся там, где сцена на экране больше тысячи точек, и только там.
+      const zpx = await S(p, () => window.__game.manor.texNew.source.pixelWidth), dots = L.scene.w * L.scale * 2; ok((zpx === 1254) === (dots > 1000), `${at}: картинка места ${zpx} px на сцену в ${dots.toFixed(0)} точек`);
+      if (zpx === 1254 && w === 2560) {
+        // Крупные картинки не копятся: после обхода всех мест в памяти не больше трёх, а место на экране цело.
+        const walk = await S(p, async (zs) => { const a = window.__game, m = a.manor; for (const z of [...zs, zs[0]]) { await m.show(z, a.g.s.manor.done); await new Promise((r) => setTimeout(r, 60)); }
+          return { zones: zs.length, kept: m.cache.size, px: m.texNew.source.pixelWidth, alive: !m.texNew.source.destroyed && !!m.texNew.source.resource, zone: m.zone }; }, ZONES.map((z) => z.id));
+        ok(walk.zones === 9 && walk.kept <= 6 && walk.px === 1254 && walk.alive && walk.zone === "porch", `${at}: обход мест ${JSON.stringify(walk)}`); await p.waitForTimeout(300); await shot(p, `desk-manor-walk-${w}x${h}`);
+      }
       ok(!p.errors.length, `${at}: ошибки ${p.errors.slice(0, 3).join(" | ")}`); await p.context().close();
     }
   },

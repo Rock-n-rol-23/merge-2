@@ -1,4 +1,4 @@
-import { Container, Graphics, Sprite, Texture } from "pixi.js";
+import { Assets, Container, Graphics, Sprite, Texture } from "pixi.js";
 import { TASKS } from "../core/config";
 import { webEraser } from "./cobweb";
 import { halo, type Fx } from "./fx";
@@ -6,6 +6,8 @@ import type { Rect } from "./layout";
 import { ASSET, loadTexture, type Stage } from "./stage";
 import { ease, lerp, tween, wait } from "./tween";
 
+/** Сторона обычной картинки места; крупная — 1254 px. */
+const ZONE_PX = 768;
 type Spot = { x: number; y: number; rx: number; ry: number };
 /** also — вторая половина пары: второй горшок, вторая лампа. glow — после ремонта тёплый свет снизу. */
 export type Region = Spot & { also?: Spot[]; glow?: "below" };
@@ -51,7 +53,10 @@ export class ManorView {
   /** Ремонт на экране: что открывается, насколько открылось и проявилось, как потеплело место и как близко камера. */
   private live: { obj: string; v: number; a: number; tone: number; piece: Piece | null; cam: number } | null = null;
 
-  constructor(private st: Stage, private fx: Fx, private regions: Regions) {
+  /** Место, которое сейчас открывается: его картинки нельзя выгружать, пока оно не встало на экран. */
+  private want = "";
+  /** hd — картинки мест 1254 px вместо 768: сцена на экране крупнее тысячи точек. */
+  constructor(private st: Stage, private fx: Fx, private regions: Regions, private hd = false) {
     this.root.addChild(this.world, this.clip, this.frame);
     this.world.mask = this.clip;
     st.manor.addChild(this.root);
@@ -67,17 +72,31 @@ export class ManorView {
     const l = this.live;
     if (l) { if (l.piece) { l.piece = this.patch(l.obj, l.v); l.piece.fade(l.a); } this.tone(l.tone); this.cam(l.cam); }
   }
+  /** Адрес картинки места в том размере, который выбран для этого экрана. */
+  url(name: string) { return ASSET(`zones/${this.hd ? "hd/" : ""}${name}.webp`); }
   private tex(name: string): Promise<Texture> {
     let p = this.cache.get(name);
-    if (!p) { p = loadTexture(ASSET(`zones/${name}.webp`)); this.cache.set(name, p); p.catch(() => this.cache.delete(name)); }
+    if (!p) { this.trim(name); p = loadTexture(this.url(name)); this.cache.set(name, p); p.catch(() => this.cache.delete(name)); }
     return p;
+  }
+  /** Крупные картинки тяжёлые (8 МБ памяти каждая): держим не больше трёх мест — то, что на экране, то, что открывается, и ещё одно. */
+  private trim(name: string) {
+    if (!this.hd) return;
+    const zone = (n: string) => n.slice(0, n.lastIndexOf("_")), keep = [this.zone, this.want, zone(name)];
+    for (const [n, t] of this.cache) {
+      if (this.cache.size < 6) break;
+      if (keep.includes(zone(n))) continue;
+      this.cache.delete(n);
+      void t.then(() => Assets.unload(this.url(n))).catch(() => {});
+    }
   }
   /** Слой без паутины считается один раз на место; в памяти лежат слои не больше чем трёх мест. */
   private eraser(zone: string, o: Texture, n: Texture): Promise<Texture | null> {
     let p = this.erasers.get(zone);
     if (!p) {
       for (const [z, old] of this.erasers) { if (this.erasers.size < 3) break; if (z !== this.zone) { this.erasers.delete(z); this.erased.delete(z); void old.then((t) => t?.destroy(true)); } }
-      p = webEraser(o.source.resource as CanvasImageSource, n.source.resource as CanvasImageSource, o.source.pixelWidth, o.source.pixelHeight)
+      // Нити ищутся на картинке 768 px, какой бы она ни пришла: толщина нити в правилах поиска задана в пикселях.
+      p = webEraser(o.source.resource as CanvasImageSource, n.source.resource as CanvasImageSource, Math.min(ZONE_PX, o.source.pixelWidth), Math.min(ZONE_PX, o.source.pixelHeight))
         .then((c) => { if (!c) return null; const t = Texture.from(c); t.source.scaleMode = "linear"; return t; })
         .then((t) => { if (this.erasers.get(zone) === p) this.erased.set(zone, t); return t; });
       this.erasers.set(zone, p);
@@ -88,7 +107,7 @@ export class ManorView {
   preload(zone: string) { return Promise.all([this.tex(`${zone}_old`), this.tex(`${zone}_new`)]).then(([o, n]) => this.eraser(zone, o, n)).then(() => {}, () => {}); }
 
   async show(zone: string, done: string[]) {
-    const id = ++this.seq;
+    const id = ++this.seq; this.want = zone;
     try {
       const [o, n] = await Promise.all([this.tex(`${zone}_old`), this.tex(`${zone}_new`)]);
       if (id !== this.seq) return;

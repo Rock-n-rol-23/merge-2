@@ -29,6 +29,8 @@ const CLOUD_START_MS = 3500;
 const SIDE_ASPECT = 1024 / 1531, SIDE_MANOR = 0.3, SIDE_LIGHT = 0.26;
 /** С какой клетки в точках экрана нужен крупный атлас: обычный рисует предмет в 144 точки. */
 const HD_CELL = 200;
+/** С какой стороны сцены усадьбы в точках экрана нужны крупные картинки мест: обычные — 768 px. */
+const HD_SCENE = 1000;
 /** Пауза на любование после ремонта: видно только обновлённое место, окна и разговор ждут. Касание пропускает. */
 const ADMIRE_MS = 1000;
 const scenes = story.scenes as Record<string, { who: string; mood: string }[]>;
@@ -57,6 +59,8 @@ export class App {
   private toasts = el("div", { class: "toasts", role: "status", "aria-live": "polite" });
   private gift = el("button", { class: "gift", hidden: true });
   private viewZone = "";
+  /** Картинки мест крупные (1254 px): так решено один раз при старте, по размеру экрана. */
+  private hdScene = false;
   private catalog: Product[] = [];
   private lastInput = performance.now();
   private queue: (() => void)[] = [];
@@ -77,7 +81,8 @@ export class App {
     const read = this.loadCloud().then((r) => (r.ok ? r : wait(800).then(() => this.loadCloud())));
     // Клетка на экране крупнее 200 точек — берём атлас предметов вдвое крупнее, иначе они мутные.
     // Атлас выбирается один раз, поэтому смотрим не на окно, а на экран: окно могут развернуть позже.
-    const first = computeLayout(Math.max(innerWidth, screen.availWidth || 0), Math.max(innerHeight, screen.availHeight || 0)), hd = first.board.cell * first.scale * Math.min(2, devicePixelRatio || 1) > HD_CELL;
+    const first = computeLayout(Math.max(innerWidth, screen.availWidth || 0), Math.max(innerHeight, screen.availHeight || 0)), dots = first.scale * Math.min(2, devicePixelRatio || 1), hd = first.board.cell * dots > HD_CELL;
+    this.hdScene = first.scene.w * dots > HD_SCENE;
     const [cloud] = await Promise.all([Promise.race([read, wait(CLOUD_START_MS).then((): CloudLoad => ({ ok: false }))]), this.st.init(this.frame, hd)]);
     this.cloudOk = cloud.ok;
     // Копия из истории вкладки одноразовая: при возврате «Назад» она была бы старее облака и затёрла бы его.
@@ -139,7 +144,7 @@ export class App {
       busy: () => this.screen !== "board" || this.win.isOpen || this.inDialog, pick: () => { this.audio.pick(); this.bottom.classList.remove("focus"); }, put: () => this.audio.put(), back: () => this.audio.back(),
     });
     this.board.newText = () => t("new.badge");
-    this.manor = new ManorView(this.st, this.fx, this.regions);
+    this.manor = new ManorView(this.st, this.fx, this.regions, this.hdScene);
     this.ads = new Ads(this.pf, g, () => this.board.dragging || this.inDialog || this.win.isOpen || this.manor.playing, () => this.playState());
   }
   private nav(key: string, ic: string, act: () => void) {
@@ -230,7 +235,7 @@ export class App {
       b.querySelector("span")!.textContent = this.flights ? b.querySelector("span")!.textContent : `${s.wallet.stars}${next ? "/" + next.stars : ""}`;
       // На большом экране кнопка усадьбы — картинка места, которая теплеет с каждым ремонтом.
       const zone = this.zoneNow(), zt = TASKS.filter((x) => x.zone === zone);
-      this.manorBtn.style.cssText = `--old:url("${ASSET(`zones/${zone}_old.webp`)}");--new:url("${ASSET(`zones/${zone}_new.webp`)}");--warm:${zt.filter((x) => s.manor.done.includes(x.id)).length / (zt.length || 1)}`;
+      this.manorBtn.style.cssText = `--old:url("${this.manor.url(`${zone}_old`)}");--new:url("${this.manor.url(`${zone}_new`)}");--warm:${zt.filter((x) => s.manor.done.includes(x.id)).length / (zt.length || 1)}`;
       this.storageBtn.dataset.n = s.storage.items.length ? `${s.storage.items.length}` : "";
       this.shopBtn.classList.toggle("dotted", s.ftue.done && !s.daily.boxClaimed);
       this.shopBtn.classList.toggle("off", !s.ftue.done);
