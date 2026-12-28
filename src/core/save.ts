@@ -73,6 +73,9 @@ export function sanitizeSave(raw: unknown, now: number): SaveData | null {
     const src = raw[k];
     if (isObj(src)) Object.assign(s[k], pickKnown(src, d[k] as unknown as Record<string, unknown>, k === "settings"));
   }
+  // Сохранение старше счётчиков паутины и ящиков: после обучения первое открытие края уже было, акцент не повторяем.
+  const old = isObj(raw.stats) ? raw.stats : {};
+  if (s.ftue.done) for (const k of ["webs", "crates"] as const) if (typeof old[k] !== "number") s.stats[k] = 1;
   s.purchases.processed = strings(s.purchases.processed);
   s.purchases.log = (s.purchases.log as unknown[]).filter((x): x is Purchase & Record<string, unknown> =>
     isObj(x) && typeof x.token === "string" && typeof x.productId === "string" && !!B.shop.products[x.productId])

@@ -136,6 +136,9 @@ export interface SaveData {
     firstSeenAt: number;
     sessions: number;
     merges: number;
+    /** Сколько паутин снято и ящиков открыто: первое открытие края поле подчёркивает. */
+    webs: number;
+    crates: number;
     taps: number;
     orders: number;
     playSec: number;
@@ -154,7 +157,7 @@ export type GameEvent =
   | { t: "move"; from: number; to: number }
   | { t: "swap"; a: number; b: number }
   | { t: "reject"; from: number; reason: "locked" | "same" | "max" | "web" | "bubble" | "generator" }
-  | { t: "cell"; index: number; how: "web" | "crate" | "zone" }
+  | { t: "cell"; index: number; how: "web" | "crate" | "zone"; first?: boolean }
   | { t: "remove"; index: number; how: "sell" | "collect" | "order" | "store" | "pop" | "open" }
   | { t: "place"; index: number; piece: Piece; how: "undo" | "storage" | "pending" | "chest" | "bubble" | "pop" }
   | { t: "bubble"; index: number; piece: Piece }

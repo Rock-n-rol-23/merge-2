@@ -2,6 +2,8 @@
 type Wave = OscillatorType;
 const PENTA = [0, 2, 4, 7, 9, 12, 14, 16]; // C D E G A C D E
 const hz = (semi: number, base = 523.25) => base * 2 ** (semi / 12);
+/** Звон прилёта награды — не чаще 8 раз в секунду. Отклик счётчика идёт в том же ритме. */
+export const DING_MS = 125;
 
 export class GameAudio {
   private ctx: AudioContext | null = null;
@@ -92,7 +94,7 @@ export class GameAudio {
   /** Прилёт награды: не чаще 8 раз в секунду. */
   ding(kind: "coins" | "gems" | "stars" | "energy") {
     const t = performance.now();
-    if (t - this.lastDing < 125) return;
+    if (t - this.lastDing < DING_MS) return;
     this.lastDing = t;
     const s = { coins: 16, gems: 21, stars: 19, energy: 12 }[kind];
     this.tone(hz(s), 0.22, 0.13); this.tone(hz(s + 12), 0.12, 0.05);

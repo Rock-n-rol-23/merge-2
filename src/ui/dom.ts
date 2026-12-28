@@ -23,6 +23,19 @@ export const center = (n: Element, host: HTMLElement) => {
   const a = n.getBoundingClientRect(), b = host.getBoundingClientRect(), k = b.width / host.offsetWidth || 1;
   return { x: (a.left + a.width / 2 - b.left) / k, y: (a.top + a.height / 2 - b.top) / k };
 };
+const pulsed = new WeakMap<Element, { at: number; a: Animation }>();
+/**
+ * Короткий отклик масштабом: 1 → to → 1 за ms. На один элемент — не чаще раза в gap мс; новый отклик снимает прежний,
+ * поэтому серия прилётов не складывается в дрожь. Ввод не занимает. false — отклика не было.
+ */
+export const pulse = (n: Element, reduced = false, to = 1.12, ms = 160, gap = 0): boolean => {
+  if (reduced) return false;
+  const now = performance.now(), last = pulsed.get(n);
+  if (last && now - last.at < gap) return false;
+  last?.a.cancel();
+  pulsed.set(n, { at: now, a: n.animate([{ transform: "scale(1)" }, { transform: `scale(${to})`, offset: 0.4 }, { transform: "scale(1)" }], { duration: ms, easing: "ease-out" }) });
+  return true;
+};
 export const bump = (n: Element, reduced = false) => {
   if (reduced) return;
   n.animate([{ transform: "scale(1)" }, { transform: "scale(1.2)" }, { transform: "scale(1)" }], { duration: 180, easing: "ease-out" });

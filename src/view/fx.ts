@@ -123,6 +123,7 @@ export class Fx {
       return;
     }
     const count = Math.max(1, Math.min(7, n));
+    let landed = 0; // полёты разной длины: последней считаем ту иконку, что долетела последней, а не вылетела последней
     for (let i = 0; i < count; i++) {
       const s = this.take(tex); s.position.set(from.x, from.y); s.alpha = 0;
       const sx = from.x + (Math.random() - 0.5) * 34, sy = from.y + (Math.random() - 0.5) * 26;
@@ -131,7 +132,7 @@ export class Fx {
         const u = 1 - t;
         s.position.set(u * u * sx + 2 * u * t * cx + t * t * to.x, u * u * sy + 2 * u * t * cy + t * t * to.y);
         s.width = s.height = size * (t < 0.2 ? 0.6 + t * 2.5 : 1.1 - 0.35 * t); s.alpha = Math.min(1, t * 8);
-      }, ease.inOut, i * 50).done.then(() => { this.give(s); onHit(i, i === count - 1); });
+      }, ease.inOut, i * 50).done.then(() => { this.give(s); onHit(i, ++landed === count); });
     }
   }
   /** Предмет летит в карточку заказа, хранилище или книгу. */

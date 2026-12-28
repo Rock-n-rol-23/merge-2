@@ -7,8 +7,8 @@ import { getLang, pieceName, setLang, t } from "./i18n";
 import type { CloudLoad, PlatformAdapter } from "./platform/adapter";
 import { Ads } from "./services/ads";
 import { track } from "./services/analytics";
-import { GameAudio } from "./services/audio";
-import { bump, center, el, icon, item, setAtlases } from "./ui/dom";
+import { DING_MS, GameAudio } from "./services/audio";
+import { bump, center, el, icon, item, pulse, setAtlases } from "./ui/dom";
 import { Hud, OrdersBar } from "./ui/hud";
 import { Windows, itemCard } from "./ui/windows";
 import { BoardView } from "./view/board";
@@ -233,7 +233,8 @@ export class App {
       const s = this.g.s;
       this.board.sync();
       this.hud.update(this.reduced); this.orders.update(this.reduced); this.drawCard();
-      this.manorBtn.classList.toggle("ready", this.g.canRepair());
+      // Пока звезда летит, кнопка усадьбы не загорается: «готово» она показывает, когда звезда долетела.
+      this.manorBtn.classList.toggle("ready", this.g.canRepair() && (!this.flights || this.manorBtn.classList.contains("ready")));
       let b = this.manorBtn.querySelector(".stars");
       if (!b) this.manorBtn.append((b = el("b", { class: "stars" }, icon("star"), el("span"))));
       const next = this.g.nextTask();
@@ -378,9 +379,10 @@ export class App {
     if (!star) this.hud.counters[e.cur as "coins"].expect(); else this.flights++;
     const n = this.reduced ? 1 : star ? e.delta : Math.min(7, Math.max(3, Math.round(Math.sqrt(e.delta) + 1)));
     this.fx.fly(this.st.ui.tex(CUR_ICON[e.cur]), from, center(target, this.frame), n, star ? 40 : 28, (_, last) => {
-      this.audio.ding(e.cur); 
+      this.audio.ding(e.cur);
+      // Каждая долетевшая иконка — короткий отклик счётчика или кнопки усадьбы, в ритме звона: не чаще раза в DING_MS.
+      if (star) pulse(target, this.reduced, 1.12, 160, DING_MS); else this.hud.counters[e.cur as "coins"].hit(this.reduced, DING_MS);
       if (star) { if (last) { this.flights--; this.refresh(); } } else if (last) { this.hud.counters[e.cur as "coins"].arrive(); this.hud.update(this.reduced); }
-      if (last) bump(target, this.reduced);
     });
   }
   private onOrder(from: Pt[], items: string[], id: number) {

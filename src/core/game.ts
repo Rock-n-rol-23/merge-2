@@ -363,13 +363,14 @@ export class Game {
     this.lastMergeAt = t;
     s.stats.merges++;
     this.emit({ t: "merge", from, to, piece, combo: this.combo, top, isNew });
-    if (wasWeb) this.emit({ t: "cell", index: to, how: "web" });
+    // first — самая первая снятая паутина и самый первый открытый ящик за игру: экран их подчёркивает.
+    if (wasWeb) this.emit({ t: "cell", index: to, how: "web", first: ++s.stats.webs === 1 });
     for (const n of neighbours(to)) {
       const c = s.board[n]!;
       if (c.s !== CellState.Crate) continue;
       c.s = CellState.Open;
       if (c.p) this.found(c.p.id);
-      this.emit({ t: "cell", index: n, how: "crate" });
+      this.emit({ t: "cell", index: n, how: "crate", first: ++s.stats.crates === 1 });
     }
     this.maybeBubble(to, piece);
     this.dailyProgress("merge");
@@ -1093,7 +1094,7 @@ export function createSave(now: number, seed: number): SaveData {
     calendar: { claimed: 0, lastDay: "" },
     ftue: { step: 0, done: false },
     purchases: { noAds: false, starter: false, starterOfferAt: 0, processed: [], log: [] },
-    stats: { firstSeenAt: now, sessions: 0, merges: 0, taps: 0, orders: 0, playSec: 0, interstitials: 0, energyEmpty: 0, chests: 0 },
+    stats: { firstSeenAt: now, sessions: 0, merges: 0, webs: 0, crates: 0, taps: 0, orders: 0, playSec: 0, interstitials: 0, energyEmpty: 0, chests: 0 },
     settings: { music: true, sfx: true },
   };
 }
