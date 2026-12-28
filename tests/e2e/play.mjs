@@ -1,5 +1,5 @@
 // Сквозные прогоны в настоящем браузере, мышью и касаниями: npm run play [-- имя ...]
-// Имена: ftue guide restart rotate abuse fingers tabs touchwin greedy edges cloud money windows energy screens desk finale perf. Снимки — в art/tmp/shots (в git не идут).
+// Имена: ftue guide restart rotate abuse fingers tabs touchwin greedy edges feel cloud money windows energy screens desk finale perf. Снимки — в art/tmp/shots (в git не идут).
 import { chromium } from "playwright";
 import { createServer } from "vite";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -73,6 +73,20 @@ const audit = (p, scope) => S(p, (sel) => {
  */
 const grabber = (p) => S(p, () => { window.__grab = () => { const a = window.__game, c = a.st.app.canvas, o = document.createElement("canvas"), x = o.getContext("2d"); o.width = c.width; o.height = c.height; a.st.app.render(); x.fillStyle = "#efdcbb"; x.fillRect(0, 0, o.width, o.height); x.drawImage(c, 0, 0); return o.toDataURL("image/jpeg", 0.85); }; });
 const save = (n, pic) => { if (pic) writeFileSync(`${shots}${n}.jpg`, Buffer.from(pic.split(",")[1], "base64")); };
+/**
+ * Приборы для проверки отклика. __anim — все отклики масштабом на элементах вёрстки (кто, когда, до какого размера, сколько мс);
+ * __dings — когда прозвенел прилёт награды; __touch — касания поля прямо в странице, чтобы между касанием и замером не прошло ни кадра.
+ */
+const probes = (p) => S(p, () => {
+  const a = window.__game, log = (window.__anim = []), was = Element.prototype.animate, hit = document.querySelector(".hit");
+  Element.prototype.animate = function (kf, o) { log.push({ el: this, t: performance.now(), ms: typeof o === "number" ? o : o?.duration, peak: Math.max(...[].concat(kf).map((k) => +(/scale\(([\d.]+)\)/.exec(k.transform ?? "")?.[1] ?? 1))) }); return was.call(this, kf, o); };
+  const dings = (window.__dings = []), ding = a.audio.ding.bind(a.audio); const calls = (window.__dingCalls = []); a.audio.ding = (k) => { const before = a.audio.lastDing; calls.push(performance.now()); ding(k); if (a.audio.lastDing !== before) dings.push(performance.now()); };
+  hit.setPointerCapture = () => {};
+  const at = (i) => { const q = a.board.global(i), f = document.querySelector(".frame").getBoundingClientRect(), z = a.L.scale; return { x: q.x * z + f.left, y: q.y * z + f.top + 6 * z }; };
+  // После каждого касания отсчёт бездействия снова отодвинут: подсказка и очередь окон не вмешаются в замер, сколько бы ни шёл снимок.
+  const ev = (type, pt) => { hit.dispatchEvent(new PointerEvent(type, { clientX: pt.x, clientY: pt.y, pointerId: 7, pointerType: "mouse", isPrimary: true, button: 0, buttons: type === "pointerup" ? 0 : 1, bubbles: true, cancelable: true })); a.lastInput = performance.now() + 6e4; };
+  window.__touch = { at, ev, view: (i) => [...a.board.views.values()].find((v) => v.index === i), drag: (i, j) => { const A = at(i), B = at(j); ev("pointerdown", A); ev("pointermove", { x: (A.x + B.x) / 2, y: (A.y + B.y) / 2 }); ev("pointermove", B); ev("pointerup", B); } };
+});
 /** Рука и подсказка бездействия молчат: снимок и замер не зависят от того, где они в эту секунду. */
 const hush = (p) => S(p, () => { const a = window.__game; a.lastInput = performance.now() + 6e4; a.board.stopHand(); a.board.stopHint(); });
 /**
@@ -284,6 +298,126 @@ const tests = {
         ok(kept >= 0.15, `пока открыта усадьба, вуаль не уходит: ${kept}`); await S(p, () => window.__game.goBoard());
         await p.waitForFunction(() => !window.__game.board.veil.visible, null, { timeout: 5000 * K }).then(() => ok(true), () => ok(false, "после возврата на поле вуаль не ушла"));
       }
+      ok(p.errors.length === 0, `${at}: ошибки ${p.errors.join("; ")}`); await p.context().close();
+    }
+  },
+  /** DES-05: отклик счётчика на прилёт, кнопки «Усадьба» на звезду, готовый заказ, нажатие, возврат, отказ, подсказка пары. Ввод ничем не занят. */
+  async feel() {
+    // Телефон в обоих режимах движения, затем самый узкий телефон, телефон на боку и компьютер: отклик не зависит от раскладки.
+    for (const [calm, w, h] of [[false, 375, 667], [true, 375, 667], [false, 360, 640], [false, 740, 360], [false, 1440, 900]]) {
+      const p = await open({ w, h }), at = `${w}×${h}${calm ? ", меньше движения" : ""}`, tag = (calm ? "-calm" : "") + (w === 375 ? "" : `-${w}x${h}`); await grow(p, 6); await grabber(p); await probes(p);
+      if (calm) await S(p, () => { const a = window.__game; a.g.s.settings.reducedMotion = true; a.applySettings(); });
+      // Тишина перед замером: ни руки, ни подсказки, ни окна уровня из очереди.
+      const quiet = async () => { await hush(p); await S(p, () => { const a = window.__game; a.queue.length = 0; if (a.win.isOpen) a.win.close(); }); };
+      const c = await S(p, () => { const a = window.__game, g = a.g, b = g.s.board, t = g.nextTask(), give = Math.min(2, t.stars);
+        // Паутину и ящики убираем, закрытые зоны остаются: нужно место для предметов и клетка, куда нельзя.
+        b.forEach((x) => { if (x.s === 1 || x.s === 2) x.s = 0; if (x.s === 0 && !x.p?.id.startsWith("gen")) x.p = null; });
+        const free = [...b.keys()].filter((i) => b[i].s === 0 && !b[i].p), put = (id) => { const i = free.shift(); b[i].p = { uid: ++g.s.uidSeq, id }; return i; };
+        const r = { a: put("tools.2"), b: put("tools.2"), c: put("sea.1"), d: put("sea.1"), e: put("garden.2"), f: put("kitchen.1"), g: put("kitchen.1"), h1: put("textile.1"), h2: put("textile.1"), sell: put("tools.6"), lock: b.findLastIndex((x) => x.s === 3), cell: a.L.board.cell };
+        g.s.wallet.stars = t.stars - give; g.s.wallet.coins = Math.max(g.s.wallet.coins, t.coins); g.s.player.xp = 0; // три очка опыта за заказ уровень не поднимут: окно уровня замеру не мешает
+        // Все места заказов заняты, иначе игра добавит свой заказ.
+        g.s.orders = [0, 1, 2, 3].map((k) => ({ id: 901 + k, slot: k, who: k ? "vera" : "mark", items: [k ? "light.6" : "tools.3"], diff: "easy", coins: 10, xp: 3, stars: k ? 0 : give }));
+        a.g.on((e) => { if (e.t === "merge") window.__merge = { flights: a.flights, n: g.s.stats.merges }; });
+        a.board.select(-1); a.refresh(); return r; });
+      await quiet(); await p.waitForTimeout(900);
+
+      // 1. Заказ на глазах становится выполнимым: свечение по контуру 500–700 мс, один пульс «Доставить» до 1,06, галочка на предмете.
+      const was = await S(p, () => { const a = window.__game; return { ready: a.orders.card(901).classList.contains("ready"), manor: a.manorBtn.classList.contains("ready"), lits: a.orders.lits }; });
+      ok(!was.ready && !was.manor, `${at}: до слияния заказ не готов и кнопка «Усадьба» спокойна: ${JSON.stringify(was)}`);
+      // Соединяем прямо в странице и читаем в том же кадре, где карточка засветилась: под медленной отрисовкой свечение иначе успевает погаснуть до замера.
+      const lit = await S(p, async ({ i, j }) => { window.__touch.drag(j, i); const a = window.__game, card = a.orders.card(901); let frames = 0;
+        while (!card.classList.contains("lit") && frames < 30) { frames++; await new Promise((r) => requestAnimationFrame(r)); }
+        const go = card.querySelector(".go"), glow = card.getAnimations().find((x) => x.animationName === "lit"), beat = go?.getAnimations().find((x) => !x.animationName);
+        const r = { frames, cls: card.classList.contains("lit"), ready: card.classList.contains("ready"), glow: glow?.effect.getTiming().duration ?? 0, lits: a.orders.lits, go: window.__anim.filter((x) => x.el === go).map((x) => [x.peak, x.ms]), check: !!window.__touch.view(i)?.extra.getChildByLabel("check"), tick: !!card.querySelector(".want.have .tick") };
+        if (glow) { glow.pause(); glow.currentTime = 210; } if (beat) { beat.pause(); beat.currentTime = 104; }
+        r.shadow = getComputedStyle(card).boxShadow;
+        // Свечению нужно место: ни один контейнер с обрезкой не подходит к карточке ближе 3 px. Свечение на паузе, поэтому замер повторяем, если раскладка в этот кадр ещё не устоялась.
+        const clipped = () => { for (let q = card.getBoundingClientRect(), n = card.parentElement; n; n = n.parentElement) { const b = n.getBoundingClientRect(); if (getComputedStyle(n).overflow !== "visible" && (q.left - 3 < b.left || q.top - 3 < b.top || q.right + 3 > b.right || q.bottom + 3 > b.bottom)) return `${n.className || n.tagName}: карточка ${[q.left, q.top, q.right, q.bottom].map(Math.round)}, контейнер ${[b.left, b.top, b.right, b.bottom].map(Math.round)}`; if (n.classList.contains("frame")) break; } return ""; };
+        r.clip = clipped(); for (let k = 0; r.clip && k < 20; k++) { await new Promise((f) => requestAnimationFrame(f)); r.clip = clipped(); }
+        document.querySelector(".toasts").style.display = "none"; return r; }, { i: c.b, j: c.a });
+      await shot(p, `feel-order-ready${tag}`); await S(p, () => { for (const x of document.getAnimations()) if (x.playState === "paused") x.play(); document.querySelector(".toasts").style.display = ""; });
+      ok(lit.ready && lit.cls && lit.lits === was.lits + 1 && lit.glow >= 500 && lit.glow <= 700 && /14px 4px/.test(lit.shadow) && !lit.clip, `${at}: готовый заказ светится по контуру 500–700 мс, свечение не обрезано: ${JSON.stringify(lit)}`);
+      ok(calm ? lit.go.length === 0 : lit.go.length === 1 && Math.abs(lit.go[0][0] - 1.06) < 1e-3 && lit.go[0][1] <= 300, `${at}: «Доставить» ${calm ? "не двигается" : "пульсирует один раз до 1,06"}: ${JSON.stringify(lit.go)}`);
+      ok(lit.check && lit.tick, `${at}: предмет заказа отмечен галочкой на поле и в карточке`);
+      await quiet(); await p.waitForFunction(() => !window.__game.orders.card(901).classList.contains("lit"), null, { timeout: 6000 * K }); await p.waitForTimeout(700);
+      const rest = await S(p, () => { const a = window.__game, card = a.orders.card(901), go = card.querySelector(".go"); return { cls: card.classList.contains("lit"), go: window.__anim.filter((x) => x.el === go).length, nudge: a.orders.root.classList.contains("nudge"), lits: a.orders.lits }; });
+      ok(!rest.cls && rest.go === (calm ? 0 : 1) && !rest.nudge && rest.lits === lit.lits, `${at}: дальше карточка спокойна до подсказки бездействия: ${JSON.stringify(rest)}`);
+
+      // 2. Звезда летит к кнопке «Усадьба»: «готово» кнопка показывает, когда звезда долетела; каждая звезда — отклик 1 → 1,12 → 1.
+      await S(p, () => { window.__anim.length = 0; window.__dings.length = 0; window.__merge = null; window.__hits = window.__game.hud.counters.coins.hits; });
+      // Заказ сдаём и следующую пару соединяем в одном такте страницы: ввод не занят, пока награды летят.
+      // Перед замером пропускаем отложенную перерисовку шапки: звёзды уже в кошельке, но ещё в полёте.
+      const fly = await S(p, async ({ i, j }) => { const a = window.__game; document.querySelector(".order.ready").click(); await null; await null; const r = { flights: a.flights, manor: a.manorBtn.classList.contains("ready"), can: a.g.canRepair() }; window.__touch.drag(i, j); return { ...r, merge: window.__merge }; }, { i: c.c, j: c.d });
+      ok(fly.can && fly.flights > 0 && !fly.manor, `${at}: пока звезда летит, кнопка «Усадьба» ещё не «готово»: ${JSON.stringify(fly)}`);
+      ok(fly.merge?.flights > 0, `${at}: слияние принято, пока награды ещё летят: ${JSON.stringify(fly.merge)}`);
+      await quiet(); await p.waitForFunction(() => { const a = window.__game; return a.flights === 0 && a.hud.counters.coins.hold === 0; }, null, { timeout: 6000 * K }); await p.waitForTimeout(120);
+      const star = await S(p, () => { const a = window.__game, of = (n) => window.__anim.filter((x) => x.el === n), m = of(a.manorBtn), k = of(a.hud.counters.coins.root), gaps = (l) => l.slice(1).map((x, i) => Math.round(x.t - l[i].t));
+        return { ready: a.manorBtn.classList.contains("ready"), text: a.manorBtn.querySelector(".stars span").textContent, stars: a.g.s.wallet.stars, manor: m.map((x) => [x.peak, x.ms]), mg: gaps(m), coins: k.map((x) => [x.peak, x.ms]), cg: gaps(k), hits: a.hud.counters.coins.hits - window.__hits }; });
+      await shot(p, `feel-manor-ready${tag}`);
+      ok(star.ready && star.text.startsWith(String(star.stars)), `${at}: звезда долетела — кнопка «Усадьба» готова и показывает ${star.text}`);
+      const spring = (l) => l.length > 0 && l.every(([peak, ms]) => Math.abs(peak - 1.12) < 1e-3 && ms >= 140 && ms <= 180);
+      ok(calm ? !star.manor.length && !star.coins.length : spring(star.manor) && spring(star.coins) && star.hits === star.coins.length, `${at}: ${calm ? "без отскоков" : "кнопка и счётчик отпружинили 1 → 1,12 → 1 за 140–180 мс"}: ${JSON.stringify(star)}`);
+      ok([...star.mg, ...star.cg].every((x) => x >= 80), `${at}: отклики не чаще раза в 80 мс: ${[...star.mg, ...star.cg]}`);
+
+      // 3. Один поток монет: отклик счётчика совпадает со звоном, число растёт после прилёта.
+      const settled = () => p.waitForFunction(() => { const a = window.__game, k = a.hud.counters.coins; return k.hold === 0 && k.shown === a.g.s.wallet.coins; }, null, { timeout: 6000 * K });
+      await settled(); await p.waitForTimeout(300); await S(p, (i) => { const a = window.__game; window.__anim.length = 0; window.__dings.length = 0; window.__dingCalls.length = 0; window.__shown = a.hud.counters.coins.shown; a.g.sell(i); }, c.sell);
+      const mid = await S(p, () => { const k = window.__game.hud.counters.coins; return k.hold > 0 && k.shown === window.__shown; }); await p.waitForTimeout(calm ? 120 : 380); await shot(p, `feel-coins${tag}`);
+      await settled(); await p.waitForTimeout(200);
+      const coin = await S(p, () => { const a = window.__game, k = window.__anim.filter((x) => x.el === a.hud.counters.coins.root), d = window.__dingCalls;
+        return { n: k.length, dings: window.__dings.length, off: k.map((x) => Math.round(Math.min(...d.map((t) => Math.abs(t - x.t))) * 10) / 10), gaps: k.slice(1).map((x, i) => Math.round(x.t - k[i].t)), grew: Math.round(a.hud.counters.coins.shown - window.__shown) }; });
+      ok(mid && coin.grew === 11, `${at}: число ждёт прилёта и потом вырастает на 11: ${JSON.stringify(coin)}`);
+      ok(calm ? coin.n === 0 && coin.dings === 1 : coin.n >= 1 && Math.abs(coin.n - coin.dings) <= 1 && coin.off.every((x) => x < 5) && coin.gaps.every((x) => x >= 80), `${at}: ${calm ? "монета проявилась у счётчика, отскока нет" : "отклик счётчика приходит вместе со звоном прилёта, не чаще раза в 80 мс"}: ${JSON.stringify(coin)}`);
+
+      // 4. Нажатие: сжатие и возврат за 80–100 мс; доигрывает, даже если палец убрали сразу. Часы анимаций двигаем сами, по 10 мс.
+      await quiet(); await p.waitForTimeout(450);
+      const press = await S(p, (i) => { const a = window.__game, T = window.__touch, v = T.view(i), seq = []; let pic = ""; T.ev("pointerdown", T.at(i));
+        for (let k = 1; k <= 14; k++) { window.__tween.advance(10); seq.push(v.body.scale.x); if (k === 4) pic = window.__grab(); } T.ev("pointerup", T.at(i));
+        return { min: Math.min(...seq), ms: (seq.findIndex((x, k) => k > 1 && Math.abs(x - 1) < 1e-9) + 1) * 10, sel: a.board.selected === i, pic }; }, c.e);
+      save(`feel-press${tag}`, press.pic); delete press.pic;
+      ok(press.sel && (calm ? press.min === 1 : press.min >= 0.93 && press.min <= 0.95 && press.ms >= 80 && press.ms <= 100), `${at}: нажатие — ${calm ? "выделение без сжатия" : "сжатие и возврат за 80–100 мс"}: ${JSON.stringify(press)}`);
+      await p.waitForTimeout(450);
+      const quick = await S(p, (i) => { const T = window.__touch, v = T.view(i), seq = []; T.ev("pointerdown", T.at(i)); window.__tween.advance(20); T.ev("pointerup", T.at(i)); for (let k = 1; k <= 10; k++) { window.__tween.advance(10); seq.push(v.body.scale.x); } return { min: Math.min(...seq), end: seq.at(-1) }; }, c.e);
+      ok(calm ? quick.min === 1 : quick.min < 0.96 && Math.abs(quick.end - 1) < 1e-9, `${at}: палец убрали через 20 мс — сжатие доиграло: ${JSON.stringify(quick)}`);
+
+      // 5. Отпустили мимо поля: предмет возвращается с мягким отскоком за 150–200 мс, размер опускается плавно, клетки не отмечаются.
+      await p.waitForTimeout(450);
+      const back = await S(p, (i) => { const a = window.__game, T = window.__touch, v = T.view(i), o = { x: v.x, y: v.y }, from = T.at(i), out = { x: from.x, y: document.querySelector(".hit").getBoundingClientRect().top - 30 }, seq = []; let pic = "";
+        T.ev("pointerdown", from); T.ev("pointermove", { x: from.x, y: (from.y + out.y) / 2 }); T.ev("pointermove", out); for (let k = 0; k < 10; k++) window.__tween.advance(10);
+        const lifted = v.body.scale.x, hand = v.parent === a.board.held, far = { x: v.x, y: v.y }; T.ev("pointerup", out);
+        for (let k = 1; k <= 26; k++) { window.__tween.advance(10); seq.push({ d: Math.hypot(v.x - o.x, v.y - o.y), past: ((v.x - o.x) * (o.x - far.x) + (v.y - o.y) * (o.y - far.y)) / Math.hypot(o.x - far.x, o.y - far.y), s: v.body.scale.x }); if (k === 12) pic = window.__grab(); }
+        return { lifted, hand, first: seq[0].s, smooth: seq.every((x, k) => !k || x.s <= seq[k - 1].s + 1e-9), over: Math.max(...seq.map((x) => x.past)), ms: (seq.findLastIndex((x) => x.d > 0.01) + 2) * 10, end: seq.at(-1).s, deny: a.board.deny.visible, id: a.g.s.board[i].p?.id, pic }; }, c.e);
+      save(`feel-back${tag}`, back.pic); delete back.pic; await p.waitForTimeout(60);
+      ok(back.id === "garden.2" && back.hand && back.ms >= 150 && back.ms <= 200 && !back.deny && back.end === 1, `${at}: предмет вернулся на место за 150–200 мс, клетки не отмечены: ${JSON.stringify(back)}`);
+      ok(calm ? back.over < 0.01 : back.over > 0.5 && back.over <= c.cell * 0.22 + 0.1 && back.lifted > 1.1 && back.first > 1.05 && back.smooth, `${at}: ${calm ? "без отскока" : "мягкий отскок, размер опускается плавно"}: ${JSON.stringify(back)}`);
+      ok(await S(p, (i) => { const a = window.__game; return window.__touch.view(i).parent === a.board.pieces; }, c.e), `${at}: после возврата предмет снова в общем слое`);
+
+      // 6. Недопустимая клетка: короткая отметка на ней, поле и соседи не двигаются, а игрок через 20 мс уже соединяет другую пару.
+      const no = await S(p, ({ i, lock, f, g }) => { const a = window.__game, T = window.__touch, b = a.board, v = T.view(i), root = b.root, st = a.st.board, pose = () => [root.x, root.y, root.rotation, root.scale.x, st.x, st.y, st.rotation, st.scale.x].join();
+        const base = pose(), others = [...b.views.values()].filter((x) => ![i, f, g].includes(x.index)).map((x) => [x, x.x, x.y]), seq = [], o = { x: v.x, y: v.y }; let still = true, merged = 0, pic = "", over = 0;
+        T.drag(i, lock); const far = { x: v.x, y: v.y }, dist = Math.hypot(o.x - far.x, o.y - far.y); const box = b.deny.getLocalBounds(), want = b.at(lock), miss = Math.hypot(box.x + box.width / 2 - want.x, box.y + box.height / 2 - want.y);
+        for (let k = 1; k <= 32; k++) { window.__tween.advance(10); seq.push(b.deny.visible ? b.deny.alpha : 0); over = Math.max(over, ((v.x - o.x) * (o.x - far.x) + (v.y - o.y) * (o.y - far.y)) / dist); if (pose() !== base || others.some(([x, px, py]) => x.x !== px || x.y !== py)) still = false; if (k === 5) pic = window.__grab();
+          if (k === 2) { const m = a.g.s.stats.merges; T.drag(f, g); merged = a.g.s.stats.merges - m; } }
+        return { first: seq[0], ms: (seq.findLastIndex((x) => x > 0) + 2) * 10, still, merged, miss, over, dist, home: Math.hypot(v.x - o.x, v.y - o.y), id: a.g.s.board[i].p?.id, cell: a.g.s.board[lock].s, pic }; }, { i: c.e, lock: c.lock, f: c.f, g: c.g });
+      save(`feel-deny${tag}`, no.pic); delete no.pic;
+      ok(no.id === "garden.2" && no.cell !== 0 && no.first > 0.9 && no.miss < 2 && no.ms >= 150 && no.ms <= 300, `${at}: отказ — отметка на клетке гаснет за 150–300 мс, предмет на месте: ${JSON.stringify(no)}`);
+      ok(no.still, `${at}: поле и соседние предметы при отказе не двигаются`);
+      // Издалека предмет возвращается с тем же небольшим отскоком: не дальше пятой части клетки, хотя путь в несколько клеток.
+      ok(no.dist > c.cell * 3 && no.home < 0.01 && (calm ? no.over < 0.01 : no.over > c.cell * 0.12 && no.over <= c.cell * 0.22 + 0.1), `${at}: возврат через ${(no.dist / c.cell).toFixed(1)} клетки — отскок ${no.over.toFixed(1)} px при клетке ${c.cell.toFixed(0)} px`); ok(no.merged === 1, `${at}: через 20 мс после отказа следующее слияние принято (ввод не занят): ${no.merged}`);
+      // То же настоящей мышью: отказ и сразу слияние.
+      const m0 = (await state(p)).stats.merges; await drag(p, c.e, c.lock); await drag(p, c.h1, c.h2); ok((await state(p)).stats.merges === m0 + 1 && (await state(p)).board[c.e].p?.id === "garden.2", `${at}: мышью — отказ, предмет на месте, следующее слияние сразу`);
+
+      // 7. Подсказка: пара качается в такт и тянется друг к другу на 3–5 px; при «меньше движения» — только прозрачность.
+      await quiet(); await p.waitForTimeout(500);
+      const hint = await S(p, () => { const a = window.__game, b = a.board, g = a.g, free = [...g.s.board.keys()].filter((i) => g.s.board[i].s === 0 && !g.s.board[i].p); for (const i of [free[0], free.at(-1)]) g.s.board[i].p = { uid: ++g.s.uidSeq, id: "light.1" }; b.sync();
+        b.stopHint(); b.showHint([free[0], free.at(-1)]); const [u, v] = b.hintPair, dx = v.x - u.x, dy = v.y - u.y, l = Math.hypot(dx, dy), seq = []; let pic = "";
+        for (let k = 1; k <= 90; k++) { window.__tween.advance(10); seq.push({ u: Math.hypot(u.body.x, u.body.y), v: Math.hypot(v.body.x, v.body.y), to: (u.body.x * dx + u.body.y * dy) / l, back: -(v.body.x * dx + v.body.y * dy) / l, ru: u.body.rotation, rv: v.body.rotation, s: u.body.scale.x, al: u.body.alpha, al2: v.body.alpha }); if (k === 45) pic = window.__grab(); }
+        b.stopHint(); const max = (f) => Math.max(...seq.map(f)), min = (f) => Math.min(...seq.map(f));
+        return { pull: [max((x) => x.u), max((x) => x.v)], toward: min((x) => Math.min(x.to, x.back)) > -1e-9 && max((x) => x.to) > 3 && max((x) => x.back) > 3, sync: seq.every((x) => Math.abs(x.u - x.v) < 1e-9 && x.ru === x.rv && x.al === x.al2), sway: max((x) => Math.abs(x.ru)), scale: max((x) => x.s), dim: min((x) => x.al), end: seq.at(-1).u, rest: [u.body.x, u.body.y, u.body.alpha, u.body.scale.x, u.body.rotation].join(), pic }; });
+      save(`feel-hint${tag}`, hint.pic); delete hint.pic;
+      ok(hint.sync && hint.end < 1e-6 && hint.rest === "0,0,1,1,0", `${at}: пара в подсказке движется в такт и возвращается на место: ${JSON.stringify(hint)}`);
+      ok(calm ? hint.pull.every((x) => x === 0) && hint.sway === 0 && hint.scale === 1 && hint.dim >= 0.5 && hint.dim <= 0.7 : hint.toward && hint.pull.every((x) => x > 2.999 && x < 5.001) && hint.sway > 0.02 && hint.dim === 1, `${at}: ${calm ? "только мягкая прозрачность" : "пара тянется друг к другу на 3–5 px"}: ${JSON.stringify(hint)}`);
+      console.log(`  ${at}: ${calm ? "нажатие без сжатия" : `нажатие до ${press.min.toFixed(2)} за ${press.ms} мс`}; возврат ${back.ms} мс, отскок ${back.over.toFixed(1)} px, издалека ${no.over.toFixed(1)} px (клетка ${c.cell.toFixed(0)} px); отказ ${no.ms} мс; подсказка ${hint.pull[0].toFixed(1)} px; свечение ${lit.glow} мс; откликов счётчика на 11 монет — ${coin.n}`);
       ok(p.errors.length === 0, `${at}: ошибки ${p.errors.join("; ")}`); await p.context().close();
     }
   },

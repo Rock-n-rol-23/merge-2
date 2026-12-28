@@ -3,7 +3,7 @@ import type { Game } from "../core/game";
 import type { Currency, Order } from "../core/types";
 import { fmtTime, pieceName, t } from "../i18n";
 import { ASSET } from "../view/stage";
-import { bump, el, icon, item } from "./dom";
+import { el, icon, item, pulse } from "./dom";
 
 export const MOOD: Record<string, string> = { alice: "resolve", mark: "calm", vera: "joy", gleb: "smug" };
 
@@ -18,6 +18,10 @@ class Counter {
     this.num.textContent = s;
     this.root.classList.toggle("long", s.length > 3);
   }
+  /** Сколько раз счётчик откликнулся на прилёт: для проверок. */
+  hits = 0;
+  /** Иконка награды долетела: счётчик коротко отпружинивает (1 → 1,12 → 1 за 160 мс), не чаще раза в gap мс. */
+  hit(reduced: boolean, gap: number) { if (pulse(this.root, reduced, 1.12, 160, gap)) this.hits++; }
   /** Награда в пути: число подождёт её прилёта. */
   expect() { this.hold++; }
   arrive() { this.hold = Math.max(0, this.hold - 1); }
@@ -69,7 +73,9 @@ export class Hud {
 
 export class OrdersBar {
   root = el("section", { class: "orders" });
-  private cards = new Map<number, { el: HTMLElement; o: Order; key: string }>();
+  private cards = new Map<number, { el: HTMLElement; o: Order; key: string; ready: boolean }>();
+  /** Сколько раз заказ на глазах стал выполнимым: для проверок. */
+  lits = 0;
   constructor(private g: Game, private deliver: (id: number, card: HTMLElement) => void) {}
   card(id: number) { return this.cards.get(id)?.el; }
   get ready() { return [...this.cards.values()].find((c) => c.el.classList.contains("ready"))?.el; }
@@ -88,13 +94,15 @@ export class OrdersBar {
       let c = this.cards.get(o.id);
       if (!c) {
         const n = el("button", { class: `order n${o.items.length} ${o.slot === 3 ? "bonus" : ""}`, onclick: () => this.deliver(o.id, n) });
-        c = { el: n, o, key: "" };
+        c = { el: n, o, key: "", ready: false };
+        n.addEventListener("animationend", (e) => { if (e.animationName === "lit") n.classList.remove("lit"); });
         this.cards.set(o.id, c);
         const next = list.filter((x) => x.slot > o.slot).map((x) => this.cards.get(x.id)?.el).find((x) => x?.parentNode === this.root);
         this.root.insertBefore(n, next ?? null);
         if (!reduced) n.animate([{ opacity: 0, transform: "translateX(-28px)" }, { opacity: 1, transform: "none" }], { duration: 260, easing: "cubic-bezier(.2,.9,.3,1.1)", delay: 90, fill: "backwards" });
       }
       if (c.key !== key) {
+        const fresh = !c.key;
         c.key = key;
         const reward = el("span", { class: "reward" }, icon("coin"), String(o.coins), o.stars > 0 && icon("star"), o.stars > 0 && String(o.stars));
         c.el.classList.toggle("ready", !!cells);
@@ -105,7 +113,14 @@ export class OrdersBar {
           cells ? el("span", { class: "go" }, el("span", { class: "word" }, t("order.deliver")), o.stars > 0 && icon("star"), o.stars > 0 && el("span", { class: "cnt" }, String(o.stars))) : reward,
                   );
         if (o.expiresAt) (cells ? c.el.querySelector(".go")! : reward).prepend(el("small", { class: "ttl" }));
-        if (cells && !reduced) bump(c.el);
+        // Заказ на глазах стал выполнимым: мягкое зелёное свечение по контуру и один пульс «Доставить».
+        // Дальше карточка спокойна до подсказки бездействия. Новая карточка и так въезжает, ей это не нужно.
+        if (cells && !c.ready && !fresh) {
+          this.lits++;
+          c.el.classList.remove("lit"); void c.el.offsetWidth; c.el.classList.add("lit");
+          pulse(c.el.querySelector(".go")!, reduced, 1.06, 260);
+        }
+        c.ready = !!cells;
       }
       if (o.expiresAt) { const n = c.el.querySelector(".ttl"); if (n) n.textContent = fmtTime(o.expiresAt - now); }
     }

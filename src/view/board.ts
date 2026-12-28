@@ -11,6 +11,19 @@ type Layout = { x: number; y: number; cell: number; pad: number; w: number; h: n
 const VEIL = 0.22, VEIL_OUT_MS = 350, VEIL_WAIT_MS = 420, SAND = 0xd3bb95;
 /** Первое открытие края: один тёплый свет под предметом, столько длится и настолько ярок. */
 const REVEAL_MS = 450, REVEAL_ALPHA = 0.8;
+/** Отклик предмета: сжатие при нажатии, возврат с мягким отскоком, отметка клетки, куда нельзя, и сближение пары в подсказке. */
+const PRESS_MS = 90, PRESS = 0.06, BACK_MS = 180, BACK_OVER = 0.22, DENY_MS = 260, DENY = 0xa8432e, HINT_PULL = 0.08;
+/**
+ * Возврат с отскоком: ease.back, ослабленный так, чтобы предмет перелетал своё место не дальше cap px, как бы далеко его ни унесли.
+ * У кривой 1 + (s + 1)(t − 1)³ + s(t − 1)² перелёт равен 4s³ / 27(s + 1)² пути; s = 1,4 — это ease.back.
+ */
+const backWithin = (dist: number, cap: number) => {
+  const over = (s: number) => (4 * s ** 3) / (27 * (s + 1) ** 2);
+  if (over(1.4) * dist <= cap) return ease.back;
+  let lo = 0, hi = 1.4;
+  for (let i = 0; i < 16; i++) { const s = (lo + hi) / 2; if (over(s) * dist < cap) lo = s; else hi = s; }
+  return (t: number) => 1 + (lo + 1) * (t - 1) ** 3 + lo * (t - 1) ** 2;
+};
 
 class PieceView extends Container {
   body = new Container();
@@ -67,6 +80,9 @@ export class BoardView {
   private calmTween?: Tween;
   private light: Sprite;
   private lightTween?: Tween;
+  /** Отметка «сюда нельзя» лежит над ящиками и вуалью, иначе на закрытой клетке её не видно. */
+  private deny = new Graphics();
+  private denyTween?: Tween;
   /** Сколько раз поле подчеркнуло первое открытие края. */
   reveals = 0;
   private views = new Map<number, PieceView>();
@@ -85,7 +101,7 @@ export class BoardView {
     this.halo = st.sprite(st.ring, 10); this.halo.tint = 0xf2b84b; this.halo.visible = false;
     this.hand = st.sprite(st.items.tex("hand"), 10); this.hand.visible = false; this.hand.anchor.set(0.22, 0.12);
     this.light = st.sprite(st.soft, 10); this.light.tint = 0xfff3d0; this.light.visible = false;
-    this.root.addChild(this.tiles, this.light, this.locks, this.marks, this.halo, this.pieces, this.over, this.veil, this.held);
+    this.root.addChild(this.tiles, this.light, this.locks, this.marks, this.halo, this.pieces, this.over, this.veil, this.deny, this.held);
     st.board.addChild(this.root);
     st.fx.addChild(this.hand);
     hit.addEventListener("pointerdown", this.down);
@@ -100,6 +116,7 @@ export class BoardView {
   layout(l: Layout) {
     this.abortDrag(); this.stopHint();
     this.lightTween?.cancel(); this.light.visible = false;
+    this.denyTween?.cancel(); this.deny.visible = false;
     this.L = l;
     this.root.position.set(l.x, l.y);
     for (const v of this.views.values()) { this.stop(v); v.destroy({ children: true }); }
@@ -378,7 +395,8 @@ export class BoardView {
     this.pieces.addChild(v);
     this.drag = { i, v, sx: p.x, sy: p.y, moved: false, lift: e.pointerType === "mouse" ? 6 : 40, target: -1, out: false, id: e.pointerId };
     this.select(i);
-    v.pulse = tween(90, (k) => v.body.scale.set(lerp(1, 1.05, k)), ease.out);
+    // Нажатие: лёгкое сжатие и возврат за 90 мс. Доигрывает само, даже если палец уже убрали.
+    v.pulse = this.st.reduced ? undefined : tween(PRESS_MS, (k) => v.body.scale.set(1 - PRESS * Math.sin(Math.PI * k)), ease.linear);
   };
   private move = (e: PointerEvent) => {
     const p = this.local(e), d = this.drag;
@@ -395,7 +413,7 @@ export class BoardView {
       this.hooks.pick();
       d.v.pulse?.finish();
       const v = d.v;
-      v.pulse = tween(90, (k) => { v.body.scale.set(lerp(1.05, 1.13, k)); v.shadow.alpha = lerp(1, 0.6, k); }, ease.out);
+      v.pulse = tween(90, (k) => { v.body.scale.set(lerp(1, 1.13, k)); v.shadow.alpha = lerp(1, 0.6, k); }, ease.out);
     }
     // Предмет идёт над пальцем; тень остаётся ниже и показывает высоту.
     let x = p.x, y = p.y - d.lift;
@@ -431,7 +449,6 @@ export class BoardView {
     this.drag = null;
     this.halo.visible = false;
     this.growTarget(d.target, false);
-    d.v.pulse?.cancel(); d.v.body.scale.set(1); d.v.shadow.alpha = 1; d.v.shadow.y = this.L.cell * 0.33;
     if (!d.moved) {
       const t = performance.now(), dbl = this.lastTap.i === d.i && t - this.lastTap.t < 380;
       this.lastTap = { i: dbl ? -1 : d.i, t };
@@ -439,18 +456,39 @@ export class BoardView {
       this.hooks.tap(d.i, dbl);
       return;
     }
+    const lifted = d.v.body.scale.x;
+    d.v.pulse?.cancel(); d.v.body.scale.set(1); d.v.shadow.alpha = 1; d.v.shadow.y = this.L.cell * 0.33;
     this.hooks.overOutside(-1, null, false);
     if (d.out && this.hooks.dropOutside(d.i)) return;
     const merge = d.target >= 0 && this.g.canMerge(d.i, d.target);
     const r = d.target < 0 || d.target === d.i ? "reject" : this.g.drop(d.i, d.target);
     if (r === "reject") {
-      this.land(d.v, this.glide(d.v, this.at(d.i), 180, this.st.reduced ? ease.out : ease.back));
+      // Предмет вернулся: мягкий отскок за 180 мс, не дальше пятой части клетки за своё место.
+      // Клетка, куда нельзя, коротко отмечается; поле и соседи не двигаются.
+      if (d.target >= 0 && d.target !== d.i) this.refuse(d.target);
+      const home = this.at(d.i);
+      this.land(d.v, this.glide(d.v, home, BACK_MS, this.st.reduced ? ease.out : backWithin(Math.hypot(d.v.x - home.x, d.v.y - home.y), this.L.cell * BACK_OVER)));
+      this.settle(d.v, lifted, BACK_MS);
       this.hooks.back();
     } else {
-      if (!merge) { this.hooks.put(); this.land(d.v, this.glide(d.v, this.at(d.target), 110)); }
+      if (!merge) { this.hooks.put(); this.land(d.v, this.glide(d.v, this.at(d.target), 110)); this.settle(d.v, lifted, 110); }
       this.select(d.target);
     }
   };
+  /** Предмет опускается из руки: размер возвращается вместе с полётом, а не скачком. */
+  private settle(v: PieceView, from: number, ms: number) {
+    if (this.st.reduced || from <= 1) return;
+    v.body.scale.set(from);
+    v.pulse = tween(ms, (k) => v.body.scale.set(lerp(from, 1, k)), ease.out);
+  }
+  /** Сюда нельзя: рамка на клетке гаснет за 260 мс. Только прозрачность, поэтому работает и при «меньше движения». */
+  private refuse(i: number) {
+    const { cell, pad } = this.L, g = this.deny.clear();
+    g.roundRect(pad + (i % COLS) * cell + 1.5, pad + Math.floor(i / COLS) * cell + 1.5, cell - 3, cell - 3, 7).fill({ color: DENY, alpha: 0.14 }).stroke({ width: 2.5, color: DENY, alpha: 0.85 });
+    this.denyTween?.cancel();
+    g.alpha = 1; g.visible = true;
+    this.denyTween = tween(DENY_MS, (k) => { g.alpha = 1 - k; g.visible = k < 1; }, ease.in);
+  }
   private cancel = (e: PointerEvent) => { if (this.drag?.id === e.pointerId) this.abortDrag(); };
   /** Поворот экрана, реклама, потеря фокуса: предмет возвращается на место. */
   abortDrag() {
@@ -467,17 +505,30 @@ export class BoardView {
     if (this.hintPair.length || this.drag) return;
     const vs = pair.map((i) => this.views.get(this.g.cell(i)?.p?.uid ?? -1)).filter((v): v is PieceView => !!v);
     this.hintPair = vs;
+    // Пара качается в такт и тянется друг к другу на 3–5 px (по размеру клетки): видно, что именно можно соединить. Тень остаётся на месте.
+    const reach = Math.min(5, Math.max(3, this.L.cell * HINT_PULL));
+    const pull = vs.map((v, i) => { const o = vs[1 - i]; if (!o) return { x: 0, y: 0 }; const dx = o.x - v.x, dy = o.y - v.y, l = Math.hypot(dx, dy) || 1; return { x: (dx / l) * reach, y: (dy / l) * reach }; });
     const beat = () => {
       if (this.hintPair !== vs) return;
       let last!: Tween;
-      for (const v of vs) if (!v.destroyed) last = v.pulse = tween(900, (k) => { if (!v.destroyed) { const s = Math.sin(Math.PI * k); v.body.scale.set(1 + 0.06 * s); v.body.rotation = this.st.reduced ? 0 : Math.sin(Math.PI * 4 * k) * 0.05 * s; } }, ease.linear);
+      vs.forEach((v, i) => {
+        if (v.destroyed) return;
+        last = v.pulse = tween(900, (k) => {
+          if (v.destroyed) return;
+          const s = Math.sin(Math.PI * k), calm = this.st.reduced;
+          // «Меньше движения»: пара остаётся на месте и мягко меняет прозрачность.
+          v.body.alpha = calm ? 1 - 0.45 * s : 1;
+          v.body.scale.set(calm ? 1 : 1 + 0.06 * s); v.body.rotation = calm ? 0 : Math.sin(Math.PI * 4 * k) * 0.05 * s;
+          v.body.position.set(calm ? 0 : pull[i]!.x * s, calm ? 0 : pull[i]!.y * s);
+        }, ease.linear);
+      });
       void last?.done.then(() => { if (this.hintPair === vs) setTimeout(beat, 500); });
     };
     beat();
   }
   stopHint() {
     const vs = this.hintPair; this.hintPair = [];
-    for (const v of vs) if (!v.destroyed) { v.pulse?.cancel(); v.body.scale.set(1); v.body.rotation = 0; }
+    for (const v of vs) if (!v.destroyed) { v.pulse?.cancel(); v.body.scale.set(1); v.body.rotation = 0; v.body.position.set(0, 0); v.body.alpha = 1; }
     this.st.touch();
   }
   /** Рука-указатель для первых шагов: ведёт от точки к точке или нажимает на месте. */

@@ -54,6 +54,9 @@ button{transition:transform .1s var(--out)}
 .reward,.go{height:28px;display:flex;align-items:center;justify-content:center;gap:2px;font-size:15px;font-weight:900}.reward .ic,.go .ic{width:22px;height:22px}
 .reward{background:#f1dfc0}.go{background:var(--green-d);color:#fff}
 .order.ready{box-shadow:inset 0 0 0 3px var(--green),0 2px 0 var(--green-d)}
+/* заказ на глазах стал выполнимым: мягкое зелёное свечение по контуру, один раз; это свет, а не движение, поэтому остаётся и при «меньше движения» */
+.order.lit{z-index:1;animation:lit .6s ease-out}@keyframes lit{35%{box-shadow:inset 0 0 0 3px var(--green),0 2px 0 var(--green-d),0 0 14px 4px #4caf6ab3}}
+.calm .order.lit{animation-duration:.6s!important}.go{transform-origin:50% 100%}
 .order.bonus{background:#fff0c9}.ttl{color:var(--coral-d);font-weight:900;margin-right:3px}
 .nudge .ready .go{animation:nudge 1.1s ease-in-out infinite}@keyframes nudge{50%{background:#46a565}}
 .go{font-size:14px;letter-spacing:-.02em}.go .ttl{position:absolute;left:2px;top:2px;margin:0;padding:1px 4px;border-radius:8px;background:var(--paper)}
