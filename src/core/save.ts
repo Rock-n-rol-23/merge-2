@@ -1,0 +1,100 @@
+import { TASKS, balance as B, isGenerator, isKnownPiece } from "./config";
+import { SAVE_VERSION, createSave } from "./game";
+import { CELLS, CellState, type Cell, type Order, type Piece, type SaveData } from "./types";
+
+const isObj = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
+const num = (x: unknown, def: number, min = 0, max = 1e9) =>
+  typeof x === "number" && Number.isFinite(x) ? Math.min(max, Math.max(min, x)) : def;
+const strings = (x: unknown): string[] => (Array.isArray(x) ? [...new Set(x.filter((v): v is string => typeof v === "string"))] : []);
+
+function piece(x: unknown): Piece | null {
+  if (!isObj(x) || !isKnownPiece(x.id)) return null;
+  const p: Piece = { uid: num(x.uid, 0), id: x.id };
+  if (isGenerator(p.id)) {
+    p.lvl = Math.round(num(x.lvl, 1, 1, B.generatorLevels.max));
+    p.charges = Math.round(num(x.charges, 0, 0, 200));
+    if (x.adUsed === true) p.adUsed = true;
+  }
+  for (const k of ["readyAt", "opensAt", "bubbleUntil"] as const) if (num(x[k], 0) || (x[k] as number) > 1e9) p[k] = Number(x[k]);
+  return p;
+}
+
+/**
+ * Сохранение приходит из localStorage или облака, поэтому ему не доверяем:
+ * чужие предметы, NaN и пропавшие поля чинятся, непригодное целиком — null.
+ */
+export function sanitizeSave(raw: unknown, now: number): SaveData | null {
+  if (!isObj(raw) || typeof raw.v !== "number" || raw.v > SAVE_VERSION) return null;
+  if (!Array.isArray(raw.board) || raw.board.length !== CELLS) return null;
+  const d = createSave(now, 1);
+  const s: SaveData = { ...d };
+  const T = Number.MAX_SAFE_INTEGER;
+  s.savedAt = num(raw.savedAt, 0, 0, T);
+  s.seed = num(raw.seed, 1, 0, 4294967295) >>> 0;
+  s.energyAt = num(raw.energyAt, now, 0, T);
+  s.lastSeenAt = num(raw.lastSeenAt, now, 0, T);
+  s.orderCycle = num(raw.orderCycle, 0);
+  const pl = isObj(raw.player) ? raw.player : {};
+  s.player = { level: Math.round(num(pl.level, 1, 1, B.levels.max)), xp: num(pl.xp, 0) };
+  const w = isObj(raw.wallet) ? raw.wallet : {};
+  s.wallet = {
+    energy: Math.floor(num(w.energy, B.energy.cap, 0, 100000)), coins: Math.floor(num(w.coins, 0)),
+    gems: Math.floor(num(w.gems, 0)), stars: Math.floor(num(w.stars, 0)),
+  };
+  s.board = raw.board.map((c): Cell => {
+    if (!isObj(c)) return { s: CellState.Open, p: null };
+    const st = ([0, 1, 2, 3] as const).find((v) => v === c.s) ?? CellState.Open;
+    const p = piece(c.p);
+    const cell: Cell = { s: st, p };
+    if (st === CellState.Locked) { cell.z = num(c.z, 1); cell.zs = c.zs === 1 ? 1 : 2; }
+    // Паутина без предмета не открылась бы никогда.
+    if (st === CellState.Web && !p) cell.s = CellState.Open;
+    return cell;
+  });
+  const st = isObj(raw.storage) ? raw.storage : {};
+  s.storage = {
+    slots: Math.round(num(st.slots, B.storage.start, B.storage.start, B.storage.max)),
+    items: (Array.isArray(st.items) ? st.items : []).map(piece).filter((p): p is Piece => !!p),
+  };
+  s.pending = (Array.isArray(raw.pending) ? raw.pending : []).map(piece).filter((p): p is Piece => !!p);
+  s.orders = (Array.isArray(raw.orders) ? raw.orders : []).filter((o): o is Order & Record<string, unknown> =>
+    isObj(o) && typeof o.id === "number" && typeof o.slot === "number" && Array.isArray(o.items) &&
+    o.items.length > 0 && o.items.every(isKnownPiece)).map((o) => ({
+    ...o, coins: num(o.coins, 5), xp: num(o.xp, 4), stars: num(o.stars, 0, 0, 10),
+  }));
+  // Ремонт идёт строго по порядку: берём непрерывное начало списка.
+  const done = strings(isObj(raw.manor) ? raw.manor.done : []);
+  s.manor = { done: [] };
+  for (const t of TASKS) { if (!done.includes(t.id)) break; s.manor.done.push(t.id); }
+  s.story = { seen: strings(isObj(raw.story) ? raw.story.seen : []) };
+  const col = isObj(raw.collection) ? raw.collection : {};
+  s.collection = { found: strings(col.found).filter(isKnownPiece), claimed: strings(col.claimed).filter(isKnownPiece) };
+  for (const k of ["daily", "calendar", "ftue", "purchases", "stats", "settings"] as const) {
+    const src = raw[k];
+    if (isObj(src)) Object.assign(s[k], pickKnown(src, d[k] as unknown as Record<string, unknown>, k === "settings"));
+  }
+  s.calendar.claimed = Math.round(num(s.calendar.claimed, 0, 0, B.calendar.length));
+  const maxUid = [...s.board.map((c) => c.p), ...s.storage.items, ...s.pending].reduce((m, p) => Math.max(m, p?.uid ?? 0), 0);
+  s.uidSeq = Math.max(maxUid, num(raw.uidSeq, 0));
+  s.orderSeq = Math.max(num(raw.orderSeq, 0), ...s.orders.map((o) => o.id), 0);
+  return s;
+}
+
+/** Копирует только известные поля с совпадающим типом. */
+function pickKnown(src: Record<string, unknown>, def: Record<string, unknown>, extra: boolean) {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(src)) {
+    if (k in def) {
+      if (typeof v === typeof def[k] && Array.isArray(v) === Array.isArray(def[k]) && !(typeof v === "number" && !Number.isFinite(v))) out[k] = v;
+    } else if (extra && ((k === "lang" && (v === "ru" || v === "en")) || (k === "reducedMotion" && typeof v === "boolean"))) out[k] = v;
+  }
+  return out;
+}
+
+/** Конфликт копий: позже сохранённая; при равном времени — с большим прогрессом. */
+export function pickSave(a: SaveData | null, b: SaveData | null): SaveData | null {
+  if (!a || !b) return a ?? b;
+  if (a.savedAt !== b.savedAt) return a.savedAt > b.savedAt ? a : b;
+  const score = (s: SaveData) => s.manor.done.length * 1000 + s.player.level;
+  return score(b) > score(a) ? b : a;
+}

@@ -1,0 +1,174 @@
+{
+  "version": 1,
+  "chains": {
+    "tools": { "generator": "toolbox", "levels": 8 },
+    "garden": { "generator": "shed", "levels": 8 },
+    "kitchen": { "generator": "stove", "levels": 7 },
+    "sea": { "generator": "beach", "levels": 8 },
+    "textile": { "generator": "wardrobe", "levels": 7 },
+    "light": { "generator": "pantry", "levels": 6 },
+    "coins": { "generator": null, "levels": 5, "collect": { "cur": "coins", "amounts": [2, 5, 12, 28, 65] } },
+    "gems": { "generator": null, "levels": 4, "collect": { "cur": "gems", "amounts": [1, 3, 7, 16] } }
+  },
+  "generators": {
+    "toolbox": {
+      "chain": "tools", "charges": 40, "rechargeSec": 480, "unlock": { "level": 1 },
+      "drops": [{ "item": "tools.1", "p": 0.75 }, { "item": "tools.2", "p": 0.22 }, { "item": "coins.1", "p": 0.03 }]
+    },
+    "shed": {
+      "chain": "garden", "charges": 35, "rechargeSec": 600, "unlock": { "level": 2 },
+      "drops": [{ "item": "garden.1", "p": 0.76 }, { "item": "garden.2", "p": 0.24 }]
+    },
+    "stove": {
+      "chain": "kitchen", "charges": 35, "rechargeSec": 600, "unlock": { "level": 3 },
+      "drops": [{ "item": "kitchen.1", "p": 0.75 }, { "item": "kitchen.2", "p": 0.22 }, { "item": "coins.1", "p": 0.03 }]
+    },
+    "beach": {
+      "chain": "sea", "charges": 30, "rechargeSec": 900, "unlock": { "level": 5 },
+      "drops": [{ "item": "sea.1", "p": 0.75 }, { "item": "sea.2", "p": 0.24 }, { "item": "gems.1", "p": 0.01 }]
+    },
+    "wardrobe": {
+      "chain": "textile", "charges": 30, "rechargeSec": 720, "unlock": { "chapter": 2 },
+      "drops": [{ "item": "textile.1", "p": 0.76 }, { "item": "textile.2", "p": 0.24 }]
+    },
+    "pantry": {
+      "chain": "light", "charges": 25, "rechargeSec": 900, "unlock": { "chapter": 3 },
+      "drops": [{ "item": "light.1", "p": 0.77 }, { "item": "light.2", "p": 0.22 }, { "item": "gems.1", "p": 0.01 }]
+    }
+  },
+  "generatorSpeedup": { "secPerGem": 180 },
+  "generatorLevels": { "max": 3, "extraCharges": 10, "shift": [0.1, 0.05], "gifts": { "6": "toolbox", "8": "shed", "10": "stove", "12": "beach", "14": "wardrobe", "16": "pantry", "18": "toolbox", "19": "toolbox" } },
+  "energy": {
+    "cap": 100, "hardCap": 200, "regenSec": 120,
+    "rewardedAmount": 25, "rewardedPerDay": 5,
+    "gemAmount": 100, "gemPrices": [10, 20, 40]
+  },
+  "start": { "energy": 100, "coins": 0, "gems": 10, "stars": 0 },
+  "levels": {
+    "xpBase": 40, "xpGrowth": 1.27, "max": 40,
+    "gems": [5, 10], "energy": 50
+  },
+  "orders": {
+    "slots": 3,
+    "mix": { "easy": 0.5, "medium": 0.35, "hard": 0.15 },
+    "easy": { "items": [1, 1], "levels": [2, 4], "coins": [5, 12], "xp": [4, 8], "stars": [0, 0] },
+    "medium": { "items": [2, 2], "levels": [4, 6], "coins": [15, 30], "xp": [12, 22], "stars": [0, 0] },
+    "hard": { "items": [2, 3], "levels": [6, 8], "coins": [35, 60], "xp": [28, 45], "stars": [1, 2] },
+    "storyStars": [1, 2],
+    "bonus": { "perDay": 3, "lifeSec": 1800, "minGapSec": 7200, "firstAfterSec": 600, "multiplier": 2 }
+  },
+  "bubble": { "chance": 0.065, "minLevel": 3, "lifeSec": 60, "gemPrices": [4, 4, 4, 6, 9, 12, 16, 20], "popItem": "coins.1" },
+  "sell": [1, 2, 3, 5, 8, 11, 15, 20],
+  "undoSec": 5,
+  "hintSec": 4,
+  "storage": {
+    "start": 5, "max": 20,
+    "coinPrices": [50, 80, 130, 210, 330, 520, 800],
+    "gemPrices": [20, 26, 34, 44, 57, 74, 95, 120]
+  },
+  "collection": { "gems": [1, 1, 1, 1, 2, 2, 3, 3] },
+  "chests": {
+    "wood": { "openSec": 0, "drops": 4, "table": [{ "item": "coins.1", "p": 0.4 }, { "item": "coins.2", "p": 0.35 }, { "item": "coins.3", "p": 0.15 }, { "item": "gems.1", "p": 0.1 }] },
+    "gold": { "openSec": 1800, "drops": 6, "table": [{ "item": "coins.2", "p": 0.4 }, { "item": "coins.3", "p": 0.3 }, { "item": "gems.1", "p": 0.22 }, { "item": "gems.2", "p": 0.08 }] }
+  },
+  "dailyBox": { "energy": 20, "coins": 25, "gems": 2 },
+  "calendar": [
+    { "coins": 30 },
+    { "energy": 40 },
+    { "gems": 5 },
+    { "chest": "wood" },
+    { "coins": 100 },
+    { "energy": 80 },
+    { "gems": 25, "chest": "gold" }
+  ],
+  "dailyTasks": {
+    "perDay": 4,
+    "pool": [
+      { "id": "merge", "goal": 40 },
+      { "id": "tap", "goal": 50 },
+      { "id": "order", "goal": 5 },
+      { "id": "sell", "goal": 5 },
+      { "id": "repair", "goal": 1 },
+      { "id": "collect", "goal": 3 }
+    ],
+    "reward": { "coins": 12 },
+    "milestones": [
+      { "at": 2, "reward": { "energy": 20 } },
+      { "at": 4, "reward": { "gems": 4, "stars": 1 } }
+    ]
+  },
+  "chapters": [
+    {
+      "id": 1,
+      "zones": [
+        { "id": "porch", "tasks": [["steps", 1], ["door", 1], ["railing", 1, 20], ["lantern", 1], ["bench", 1, 30], ["flowers", 2]] },
+        { "id": "kitchen", "tasks": [["floor", 1], ["stove", 2], ["cupboards", 1, 50], ["table", 1], ["window", 2], ["shelves", 2]] },
+        { "id": "garden", "tasks": [["path", 1], ["fence", 2], ["flowerbeds", 2, 60], ["fountain", 2], ["appletree", 2], ["greenhouse", 3]] }
+      ],
+      "reward": { "gems": 10, "energy": 50, "chest": "wood" }
+    },
+    {
+      "id": 2,
+      "zones": [
+        { "id": "living", "tasks": [["fireplace", 2], ["sofa", 2], ["carpet", 2, 90], ["bookcase", 2], ["drapes", 3], ["chandelier", 3]] },
+        { "id": "bedroom", "tasks": [["bed", 2], ["wardrobe", 3], ["vanity", 2], ["window", 3], ["rug", 2, 120], ["lamps", 3]] },
+        { "id": "library", "tasks": [["shelves", 3], ["ladder", 2, 120], ["desk", 3], ["armchair", 3], ["globe", 3], ["niche", 4]] }
+      ],
+      "reward": { "gems": 15, "energy": 50, "chest": "gold" }
+    },
+    {
+      "id": 3,
+      "zones": [
+        { "id": "terrace", "tasks": [["deck", 3], ["pergola", 3], ["table", 3], ["loungers", 3, 180], ["lights", 4], ["planters", 4]] },
+        { "id": "pier", "tasks": [["planks", 3], ["posts", 3, 180], ["boat", 4], ["lamppost", 4], ["bench", 3], ["nets", 4]] },
+        { "id": "lighthouse", "tasks": [["walls", 4], ["door", 4], ["stairs", 4], ["windows", 5], ["gallery", 5], ["lamp", 6]] }
+      ],
+      "reward": { "gems": 25, "energy": 100, "chest": "gold" }
+    }
+  ],
+  "taskXp": 10,
+  "board": {
+    "comment": "Стартовое поле 7×9. '.' открытая, 'w' паутина, 'c' ящик, цифра 1-4 — закрытая зона, открывается задачей из zoneUnlocks.",
+    "map": [
+      "4433344",
+      "4c333c4",
+      "2wc3cw2",
+      "2c...c2",
+      "1w...w1",
+      "1w...w1",
+      "1cw.wc1",
+      "22cwc22",
+      "2222222"
+    ],
+    "zoneUnlocks": { "1": "porch.flowers", "2": "kitchen.shelves", "3": "living.chandelier", "4": "library.niche" },
+    "zoneCrateShare": 0.55,
+    "start": [
+      { "at": [2, 4], "id": "tools.1" }, { "at": [3, 4], "id": "tools.1" },
+      { "at": [2, 5], "id": "tools.1" }, { "at": [4, 5], "id": "tools.1" },
+      { "at": [3, 3], "id": "gen:toolbox" }
+    ],
+    "webItems": ["tools.1", "tools.2", "tools.3"],
+    "crateItems": ["tools.1", "tools.2", "tools.3", "garden.1", "garden.2", "coins.1"]
+  },
+  "ftue": {
+    "orders": [
+      { "who": "mark", "items": ["tools.3"], "coins": 10, "xp": 8, "stars": 1 },
+      { "who": "vera", "items": ["tools.2"], "coins": 8, "xp": 6, "stars": 1 }
+    ]
+  },
+  "ads": { "interstitialMinSessionSec": 180, "interstitialCooldownSec": 210, "bubblesEnabled": true },
+  "shop": {
+    "refreshCoins": 40, "offers": 3, "offerLevels": [2, 5], "offerCoinsPerLevel": [0, 12, 26, 55, 0], "offerGems": [0, 0, 0, 0, 8],
+    "products": {
+      "starter": { "fallback": { "ru": "149 ₽", "en": "$1.99" }, "gives": { "energy": 200, "gems": 80, "chest": "gold", "noAds": true }, "offerHours": 48 },
+      "noads": { "fallback": { "ru": "249 ₽", "en": "$2.99" }, "gives": { "noAds": true } },
+      "gems1": { "fallback": { "ru": "79 ₽", "en": "$0.99" }, "gives": { "gems": 50 } },
+      "gems2": { "fallback": { "ru": "249 ₽", "en": "$2.99" }, "gives": { "gems": 160 } },
+      "gems3": { "fallback": { "ru": "399 ₽", "en": "$4.99" }, "gives": { "gems": 290 } },
+      "gems4": { "fallback": { "ru": "799 ₽", "en": "$9.99" }, "gives": { "gems": 640 } },
+      "gems5": { "fallback": { "ru": "1590 ₽", "en": "$19.99" }, "gives": { "gems": 1500 } },
+      "energy1": { "fallback": { "ru": "79 ₽", "en": "$0.99" }, "gives": { "energy": 100 } },
+      "energy2": { "fallback": { "ru": "249 ₽", "en": "$2.99" }, "gives": { "energy": 300 } }
+    }
+  }
+}

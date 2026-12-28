@@ -1,0 +1,187 @@
+// Общие типы игры. Логика в src/core не знает ни про DOM, ни про PixiJS:
+// её можно гонять в тестах и на сервере.
+
+export type Lang = "ru" | "en";
+
+export const COLS = 7;
+export const ROWS = 9;
+export const CELLS = COLS * ROWS;
+
+/** Состояние клетки поля. */
+export const CellState = {
+  Open: 0,
+  /** Паутина: предмет виден, не двигается, освобождается мерджем. */
+  Web: 1,
+  /** Ящик: предмет скрыт, открывается мерджем на соседней клетке. */
+  Crate: 2,
+  /** Закрытая зона: открывается сюжетом (номер зоны в поле z). */
+  Locked: 3,
+} as const;
+export type CellStateT = (typeof CellState)[keyof typeof CellState];
+
+/**
+ * Фишка на поле. id:
+ *  - предмет цепочки: "tools.3" (цепочка.уровень, уровень с 1);
+ *  - генератор: "gen:toolbox";
+ *  - сундук: "chest:wood" | "chest:gold".
+ */
+export interface Piece {
+  uid: number;
+  id: string;
+  /** Генератор: оставшиеся заряды. */
+  charges?: number;
+  /** Генератор: время (мс), когда закончится перезарядка; 0 или нет поля — готов. */
+  readyAt?: number;
+  /** Генератор: rewarded-ускорение уже использовано в этом цикле. */
+  adUsed?: boolean;
+  /** Генератор: уровень (по умолчанию 1), растёт при слиянии двух одинаковых. */
+  lvl?: number;
+  /** Сундук с таймером: время (мс), когда его можно открыть. */
+  opensAt?: number;
+  /** Пузырь: время (мс), когда лопнет. */
+  bubbleUntil?: number;
+}
+
+export interface Cell {
+  s: CellStateT;
+  /** Номер закрытой зоны (для s = Locked). */
+  z?: number;
+  /** Во что превратится клетка зоны после открытия: 1 паутина, 2 ящик, 0 открытая. */
+  zs?: CellStateT;
+  p?: Piece | null;
+}
+
+export type Difficulty = "easy" | "medium" | "hard";
+
+export interface Order {
+  id: number;
+  /** 0..2 — постоянные слоты, 3 — бонусный. Слот 0 — сюжетный: всегда даёт звёзды. */
+  slot: number;
+  who: CharacterId;
+  items: string[];
+  diff: Difficulty;
+  coins: number;
+  xp: number;
+  stars: number;
+  /** Бонусный заказ: время (мс), когда исчезнет. */
+  expiresAt?: number;
+}
+
+export type CharacterId = "alice" | "mark" | "vera" | "gleb";
+
+export interface Wallet {
+  energy: number;
+  coins: number;
+  gems: number;
+  stars: number;
+}
+export type Currency = keyof Wallet;
+
+export interface DailyTaskState {
+  id: string;
+  progress: number;
+  goal: number;
+  done: boolean;
+}
+
+export interface ShopOffer {
+  item: string;
+  cur: "coins" | "gems";
+  price: number;
+  sold: boolean;
+}
+
+export interface SaveData {
+  /** Версия схемы сохранения. */
+  v: number;
+  /** Время последнего изменения, мс. */
+  savedAt: number;
+  uidSeq: number;
+  orderSeq: number;
+  seed: number;
+  player: { level: number; xp: number };
+  wallet: Wallet;
+  /** Отметка времени, от которой считается восстановление энергии. */
+  energyAt: number;
+  /** Последнее увиденное время: защита от перевода часов назад. */
+  lastSeenAt: number;
+  board: Cell[];
+  storage: { slots: number; items: Piece[] };
+  /** Награды, которым не хватило места на поле. */
+  pending: Piece[];
+  orders: Order[];
+  orderCycle: number;
+  manor: { done: string[] };
+  story: { seen: string[] };
+  collection: { found: string[]; claimed: string[] };
+  daily: {
+    day: string;
+    boxClaimed: boolean;
+    boxDoubled: boolean;
+    rewardedEnergy: number;
+    gemEnergyBuys: number;
+    bonusOrders: number;
+    nextBonusAt: number;
+    tasks: DailyTaskState[];
+    milestones: number;
+    shopRefreshes: number;
+    offers: ShopOffer[];
+  };
+  calendar: { claimed: number; lastDay: string };
+  ftue: { step: number; done: boolean };
+  purchases: { noAds: boolean; starter: boolean; starterOfferAt: number; processed: string[] };
+  stats: {
+    firstSeenAt: number;
+    sessions: number;
+    merges: number;
+    taps: number;
+    orders: number;
+    playSec: number;
+    interstitials: number;
+    energyEmpty: number;
+  };
+  settings: { music: boolean; sfx: boolean; lang?: Lang; reducedMotion?: boolean };
+}
+
+/** События логики для слоя отображения и аналитики. */
+export type GameEvent =
+  | { t: "spawn"; from: number; to: number; piece: Piece }
+  | { t: "merge"; from: number; to: number; piece: Piece; combo: number; top: boolean; isNew: boolean }
+  | { t: "move"; from: number; to: number }
+  | { t: "swap"; a: number; b: number }
+  | { t: "reject"; from: number; reason: "locked" | "same" | "max" | "web" | "bubble" | "generator" }
+  | { t: "cell"; index: number; how: "web" | "crate" | "zone" }
+  | { t: "remove"; index: number; how: "sell" | "collect" | "order" | "store" | "pop" | "open" }
+  | { t: "place"; index: number; piece: Piece; how: "undo" | "storage" | "pending" | "chest" | "bubble" | "pop" }
+  | { t: "bubble"; index: number; piece: Piece }
+  | { t: "gen"; index: number; piece: Piece; state: "empty" | "ready" | "noEnergy" | "full" }
+  | { t: "wallet"; cur: Currency; delta: number; reason: string; at?: number }
+  | { t: "orders" }
+  | { t: "order"; order: Order; cells: number[] }
+  | { t: "level"; level: number; gems: number }
+  | { t: "xp" }
+  | { t: "task"; taskId: string; zoneId: string; chapter: number; zoneDone: boolean; chapterDone: boolean }
+  | { t: "unlock"; what: "generator" | "zone" | "shop"; id: string }
+  | { t: "storage" }
+  | { t: "pending" }
+  | { t: "collection"; id: string }
+  | { t: "daily" }
+  | { t: "toast"; key: string; vars?: Record<string, string | number> }
+  | { t: "undo"; available: boolean }
+  | { t: "ftue"; step: number }
+  | { t: "saved" };
+
+export interface Product {
+  id: string;
+  /** Цена строкой, как её отдаёт площадка: "149 ₽", "25 YAN", "$1.99". */
+  price: string;
+  title?: string;
+}
+export interface Purchase {
+  productId: string;
+  /** Токен покупки площадки: по нему покупка подтверждается и не выдаётся дважды. */
+  token: string;
+}
+export type PurchaseResult =
+  | { ok: true; purchase: Purchase }
+  | { ok: false; reason: "cancelled" | "unsupported" | "error" };

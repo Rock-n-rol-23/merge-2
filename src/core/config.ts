@@ -1,0 +1,103 @@
+import raw from "../config/balance.json";
+import type { CharacterId, Difficulty } from "./types";
+
+export interface Reward {
+  energy?: number;
+  coins?: number;
+  gems?: number;
+  stars?: number;
+  chest?: string;
+  noAds?: boolean;
+}
+export interface Drop { item: string; p: number }
+export interface ChainCfg {
+  generator: string | null;
+  levels: number;
+  collect?: { cur: "coins" | "gems"; amounts: number[] };
+}
+export interface GeneratorCfg {
+  chain: string;
+  charges: number;
+  rechargeSec: number;
+  unlock: { level?: number; chapter?: number };
+  drops: Drop[];
+}
+export interface OrderCfg {
+  items: number[]; levels: number[]; coins: number[]; xp: number[]; stars: number[];
+}
+export type TaskCfg = [id: string, stars: number, coins?: number];
+export interface ChapterCfg {
+  id: number;
+  zones: { id: string; tasks: TaskCfg[] }[];
+  reward: Reward;
+}
+export interface ProductCfg {
+  fallback: { ru: string; en: string };
+  gives: Reward;
+  offerHours?: number;
+}
+
+type Raw = typeof raw;
+export interface Balance extends Omit<Raw, "chains" | "generators" | "orders" | "chapters" | "calendar" | "ftue" | "shop" | "dailyTasks" | "chests" | "board" | "generatorLevels"> {
+  chains: Record<string, ChainCfg>;
+  generators: Record<string, GeneratorCfg>;
+  generatorLevels: { max: number; extraCharges: number; shift: number[]; gifts: Record<string, string> };
+  orders: {
+    slots: number;
+    mix: Record<Difficulty, number>;
+    storyStars: number[];
+    bonus: { perDay: number; lifeSec: number; minGapSec: number; firstAfterSec: number; multiplier: number };
+  } & Record<Difficulty, OrderCfg>;
+  chapters: ChapterCfg[];
+  calendar: Reward[];
+  chests: Record<string, { openSec: number; drops: number; table: Drop[] }>;
+  dailyTasks: {
+    perDay: number;
+    pool: { id: string; goal: number }[];
+    reward: Reward;
+    milestones: { at: number; reward: Reward }[];
+  };
+  board: {
+    map: string[];
+    zoneUnlocks: Record<string, string>;
+    zoneCrateShare: number;
+    start: { at: number[]; id: string }[];
+    webItems: string[];
+    crateItems: string[];
+  };
+  ftue: { orders: { who: CharacterId; items: string[]; coins: number; xp: number; stars: number }[] };
+  shop: {
+    refreshCoins: number; offers: number; offerLevels: number[];
+    offerCoinsPerLevel: number[]; offerGems: number[];
+    products: Record<string, ProductCfg>;
+  };
+}
+
+export const balance = raw as unknown as Balance;
+
+export interface FlatTask { id: string; zone: string; chapter: number; stars: number; coins: number }
+/** Все задачи ремонта в порядке сюжета. */
+export const TASKS: FlatTask[] = balance.chapters.flatMap((c) =>
+  c.zones.flatMap((z) =>
+    z.tasks.map(([id, stars, coins]) => ({ id: `${z.id}.${id}`, zone: z.id, chapter: c.id, stars, coins: coins ?? 0 })),
+  ),
+);
+
+export const isGenerator = (id: string) => id.startsWith("gen:");
+export const isChest = (id: string) => id.startsWith("chest:");
+export const isChainItem = (id: string) => !isGenerator(id) && !isChest(id);
+
+export function parseItem(id: string): { chain: string; level: number } {
+  const i = id.lastIndexOf(".");
+  return { chain: id.slice(0, i), level: Number(id.slice(i + 1)) };
+}
+export function isKnownPiece(id: unknown): id is string {
+  if (typeof id !== "string") return false;
+  if (isGenerator(id)) return id.slice(4) in balance.generators;
+  if (isChest(id)) return id.slice(6) in balance.chests;
+  const { chain, level } = parseItem(id);
+  const cfg = balance.chains[chain];
+  return !!cfg && Number.isInteger(level) && level >= 1 && level <= cfg.levels;
+}
+export const xpForLevel = (level: number) =>
+  Math.round(balance.levels.xpBase * Math.pow(balance.levels.xpGrowth, level - 1));

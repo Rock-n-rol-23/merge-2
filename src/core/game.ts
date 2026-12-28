@@ -1,0 +1,1015 @@
+import {
+  balance as B, TASKS, isChainItem, isChest, isGenerator, parseItem, xpForLevel,
+  type FlatTask, type Reward,
+} from "./config";
+import { Rng } from "./rng";
+import {
+  CELLS, COLS, CellState, ROWS,
+  type Cell, type Currency, type Difficulty, type GameEvent, type Order, type Piece,
+  type Purchase, type SaveData, type CharacterId,
+} from "./types";
+
+export const SAVE_VERSION = 1;
+const SEC = 1000;
+const WHO: CharacterId[] = ["mark", "vera", "alice", "vera", "mark"];
+
+export const dayKey = (ms: number) => {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+export const neighbours = (i: number): number[] => {
+  const x = i % COLS, y = Math.floor(i / COLS), out: number[] = [];
+  if (x > 0) out.push(i - 1);
+  if (x < COLS - 1) out.push(i + 1);
+  if (y > 0) out.push(i - COLS);
+  if (y < ROWS - 1) out.push(i + COLS);
+  return out;
+};
+
+type Undo = { index: number; piece: Piece; coins: number; until: number };
+
+export class Game {
+  s: SaveData;
+  private rng: Rng;
+  private listeners: ((e: GameEvent) => void)[] = [];
+  private undoState: Undo | null = null;
+  private combo = 0;
+  private lastMergeAt = 0;
+
+  constructor(save: SaveData | null, private clock: () => number, seed = 1) {
+    this.s = save ?? createSave(clock(), seed);
+    this.rng = new Rng(this.s.seed);
+    if (!save) this.setupBoard();
+    this.tick();
+  }
+
+  on(cb: (e: GameEvent) => void): () => void {
+    this.listeners.push(cb);
+    return () => { this.listeners = this.listeners.filter((x) => x !== cb); };
+  }
+  private emit(e: GameEvent) { for (const l of this.listeners) l(e); }
+
+  /** Время игры не идёт назад: см. guardClock(). */
+  get now(): number { return Math.max(this.clock(), this.s.lastSeenAt); }
+
+  // ───────── начало игры ─────────
+
+  private setupBoard() {
+    const zoneOf = (ch: string) => Number(ch);
+    this.s.board = B.board.map.join("").split("").map((ch): Cell => {
+      if (ch === ".") return { s: CellState.Open, p: null };
+      if (ch === "w") return { s: CellState.Web, p: this.make(this.rng.pick(B.board.webItems)) };
+      if (ch === "c") return { s: CellState.Crate, p: this.make(this.rng.pick(B.board.crateItems)) };
+      const crate = this.rng.next() < B.board.zoneCrateShare;
+      return {
+        s: CellState.Locked, z: zoneOf(ch), zs: crate ? CellState.Crate : CellState.Web,
+        p: this.make(this.rng.pick(B.board.crateItems)),
+      };
+    });
+    for (const { at, id } of B.board.start) {
+      const p = this.make(id);
+      if (isGenerator(id)) p.charges = this.genCap(p);
+      this.s.board[at[0]! + at[1]! * COLS] = { s: CellState.Open, p };
+    }
+    B.ftue.orders.forEach((o, slot) => {
+      this.s.orders.push({ ...o, items: [...o.items], id: ++this.s.orderSeq, slot, diff: "easy" });
+    });
+    this.commit();
+  }
+
+  private make(id: string): Piece { return { uid: ++this.s.uidSeq, id }; }
+
+  private commit() {
+    this.s.seed = this.rng.state;
+    this.s.savedAt = this.now;
+    this.emit({ t: "saved" });
+  }
+
+  // ───────── время ─────────
+
+  /** Часы перевели назад: сдвигаем таймеры, чтобы остаток ожидания сохранился. */
+  private guardClock() {
+    const t = this.clock();
+    const back = this.s.lastSeenAt - t;
+    if (back > 60 * SEC) {
+      const s = this.s;
+      s.energyAt -= back;
+      const shift = (p?: Piece | null) => {
+        if (!p) return;
+        if (p.readyAt) p.readyAt -= back;
+        if (p.opensAt) p.opensAt -= back;
+        if (p.bubbleUntil) p.bubbleUntil -= back;
+      };
+      s.board.forEach((c) => shift(c.p));
+      s.storage.items.forEach(shift);
+      s.pending.forEach(shift);
+      s.orders.forEach((o) => { if (o.expiresAt) o.expiresAt -= back; });
+      s.daily.nextBonusAt -= back;
+      s.lastSeenAt = t;
+    } else {
+      s_max(this.s, t);
+    }
+  }
+
+  /** Вызывается раз в секунду и перед каждым действием. */
+  tick() {
+    this.guardClock();
+    const s = this.s, t = this.now;
+    // энергия
+    if (s.wallet.energy >= B.energy.cap) s.energyAt = t;
+    else {
+      const gained = Math.floor((t - s.energyAt) / (B.energy.regenSec * SEC));
+      if (gained > 0) {
+        const add = Math.min(gained, B.energy.cap - s.wallet.energy);
+        s.wallet.energy += add;
+        s.energyAt = s.wallet.energy >= B.energy.cap ? t : s.energyAt + gained * B.energy.regenSec * SEC;
+        this.emit({ t: "wallet", cur: "energy", delta: add, reason: "regen" });
+      }
+    }
+    // генераторы и пузыри
+    s.board.forEach((c, i) => {
+      const p = c.p;
+      if (!p) return;
+      if (p.readyAt && p.readyAt <= t) this.refill(i, p);
+      if (p.bubbleUntil && p.bubbleUntil <= t) {
+        this.emit({ t: "remove", index: i, how: "pop" });
+        c.p = this.make(B.bubble.popItem);
+        this.found(c.p.id);
+        this.emit({ t: "place", index: i, piece: c.p, how: "pop" });
+      }
+    });
+    if (this.undoState && this.undoState.until <= t) this.clearUndo();
+    this.rollDay();
+    this.tickOrders();
+  }
+
+  energyNextIn(): number {
+    if (this.s.wallet.energy >= B.energy.cap) return 0;
+    return Math.max(0, this.s.energyAt + B.energy.regenSec * SEC - this.now);
+  }
+  energyFullIn(): number {
+    const miss = B.energy.cap - this.s.wallet.energy;
+    return miss <= 0 ? 0 : this.energyNextIn() + (miss - 1) * B.energy.regenSec * SEC;
+  }
+
+  private rollDay() {
+    const s = this.s, day = dayKey(this.now);
+    if (s.daily.day === day) return;
+    // День сменился только вперёд: строки YYYY-MM-DD сравниваются как даты.
+    if (s.daily.day && day < s.daily.day) return;
+    s.daily = {
+      day, boxClaimed: false, boxDoubled: false, rewardedEnergy: 0, gemEnergyBuys: 0, bonusOrders: 0,
+      nextBonusAt: Math.max(s.daily.nextBonusAt, this.now + B.orders.bonus.firstAfterSec * SEC),
+      tasks: [], milestones: 0, shopRefreshes: 0, offers: [],
+    };
+    const pool = [...B.dailyTasks.pool];
+    while (s.daily.tasks.length < B.dailyTasks.perDay && pool.length) {
+      const [d] = pool.splice(this.rng.int(0, pool.length - 1), 1);
+      if (d!.id === "repair" && !this.nextTask()) continue;
+      s.daily.tasks.push({ id: d!.id, goal: d!.goal, progress: 0, done: false });
+    }
+    this.rollOffers();
+    this.emit({ t: "daily" });
+    this.commit();
+  }
+
+  private dailyProgress(id: string, n = 1) {
+    const s = this.s;
+    const task = s.daily.tasks.find((x) => x.id === id);
+    if (!task || task.done) return;
+    task.progress = Math.min(task.goal, task.progress + n);
+    if (task.progress >= task.goal) {
+      task.done = true;
+      this.grant(B.dailyTasks.reward, "daily_task");
+      const doneCount = s.daily.tasks.filter((x) => x.done).length;
+      const ms = B.dailyTasks.milestones[s.daily.milestones];
+      if (ms && doneCount >= ms.at) {
+        s.daily.milestones++;
+        this.grant(ms.reward, "daily_milestone");
+      }
+      this.emit({ t: "toast", key: "toast.dailyDone" });
+    }
+    this.emit({ t: "daily" });
+  }
+
+  // ───────── кошелёк ─────────
+
+  private earn(cur: Currency, n: number, reason: string, at?: number) {
+    if (n <= 0) return;
+    const w = this.s.wallet;
+    const before = w[cur];
+    w[cur] = cur === "energy" ? Math.max(before, Math.min(B.energy.hardCap, before + n)) : before + n;
+    this.emit({ t: "wallet", cur, delta: w[cur] - before, reason, at });
+  }
+  private spend(cur: Currency, n: number, reason: string): boolean {
+    const w = this.s.wallet;
+    if (w[cur] < n) return false;
+    if (cur === "energy" && w.energy >= B.energy.cap) this.s.energyAt = this.now;
+    w[cur] -= n;
+    if (n > 0) this.emit({ t: "wallet", cur, delta: -n, reason });
+    return true;
+  }
+  private grant(r: Reward, reason: string) {
+    if (r.energy) this.earn("energy", r.energy, reason);
+    if (r.coins) this.earn("coins", r.coins, reason);
+    if (r.gems) this.earn("gems", r.gems, reason);
+    if (r.stars) this.earn("stars", r.stars, reason);
+    if (r.chest) this.give(this.make(`chest:${r.chest}`));
+    if (r.noAds) this.s.purchases.noAds = true;
+  }
+
+  private addXp(n: number) {
+    const p = this.s.player;
+    p.xp += n;
+    while (p.level < B.levels.max && p.xp >= xpForLevel(p.level)) {
+      p.xp -= xpForLevel(p.level);
+      p.level++;
+      const gems = this.rng.int(B.levels.gems[0]!, B.levels.gems[1]!);
+      this.earn("gems", gems, "level");
+      const e = this.s.wallet.energy;
+      this.earn("energy", Math.max(0, B.energy.cap - e) + B.levels.energy, "level");
+      this.emit({ t: "level", level: p.level, gems });
+      const gift = B.generatorLevels.gifts[String(p.level)];
+      if (gift && this.hasGenerator(gift)) this.give(this.newGenerator(gift));
+    }
+    this.checkUnlocks();
+    this.emit({ t: "xp" });
+  }
+
+  // ───────── поле ─────────
+
+  cell(i: number): Cell | undefined { return this.s.board[i]; }
+  /** Свободная открытая клетка, ближайшая к from. */
+  freeCell(from: number): number {
+    let best = -1, bd = Infinity;
+    const fx = from % COLS, fy = Math.floor(from / COLS);
+    this.s.board.forEach((c, i) => {
+      if (c.s !== CellState.Open || c.p) return;
+      const d = Math.hypot((i % COLS) - fx, Math.floor(i / COLS) - fy);
+      if (d < bd) { bd = d; best = i; }
+    });
+    return best;
+  }
+
+  /** Положить награду на поле; если места нет — в очередь подарков. */
+  private give(p: Piece) {
+    const i = this.freeCell(Math.floor(CELLS / 2));
+    this.found(p.id);
+    if (i < 0) { this.s.pending.push(p); this.emit({ t: "pending" }); return; }
+    this.s.board[i]!.p = p;
+    this.emit({ t: "place", index: i, piece: p, how: "pending" });
+  }
+  placePending(): boolean {
+    this.tick();
+    const i = this.freeCell(Math.floor(CELLS / 2));
+    if (!this.s.pending.length) return false;
+    if (i < 0) { this.emit({ t: "toast", key: "toast.boardFull" }); return false; }
+    const p = this.s.pending.shift()!;
+    this.s.board[i]!.p = p;
+    this.emit({ t: "place", index: i, piece: p, how: "pending" });
+    this.emit({ t: "pending" });
+    this.commit();
+    return true;
+  }
+
+  /** Можно ли слить a в b (b может быть под паутиной). */
+  canMerge(a: number, b: number): boolean {
+    const ca = this.s.board[a], cb = this.s.board[b];
+    if (a === b || !ca?.p || !cb?.p) return false;
+    if (ca.s !== CellState.Open || (cb.s !== CellState.Open && cb.s !== CellState.Web)) return false;
+    if (ca.p.bubbleUntil || cb.p.bubbleUntil || ca.p.id !== cb.p.id) return false;
+    if (isChest(ca.p.id)) return false;
+    if (isGenerator(ca.p.id)) {
+      const l = ca.p.lvl ?? 1;
+      return l === (cb.p.lvl ?? 1) && l < B.generatorLevels.max;
+    }
+    const { chain, level } = parseItem(ca.p.id);
+    return level < B.chains[chain]!.levels;
+  }
+
+  /** Перетаскивание from → to: мердж, перенос или обмен. */
+  drop(from: number, to: number): "merge" | "move" | "swap" | "reject" {
+    this.tick();
+    const a = this.s.board[from], b = this.s.board[to];
+    const reject = (reason: Extract<GameEvent, { t: "reject" }>["reason"]) => {
+      this.emit({ t: "reject", from, reason });
+      return "reject" as const;
+    };
+    if (!a?.p || a.s !== CellState.Open || !b || from === to) return reject("same");
+    if (a.p.bubbleUntil) return reject("bubble");
+    if (this.canMerge(from, to)) { this.merge(from, to); return "merge"; }
+    if (b.s === CellState.Web) return reject("web");
+    if (b.s !== CellState.Open) return reject("locked");
+    if (b.p?.bubbleUntil) return reject("bubble");
+    this.clearUndo();
+    if (!b.p) {
+      b.p = a.p; a.p = null;
+      this.emit({ t: "move", from, to });
+      this.commit();
+      return "move";
+    }
+    [a.p, b.p] = [b.p, a.p];
+    this.emit({ t: "swap", a: from, b: to });
+    this.commit();
+    return "swap";
+  }
+
+  private merge(from: number, to: number) {
+    const s = this.s, a = s.board[from]!, b = s.board[to]!, src = a.p!, dst = b.p!, t = this.now;
+    this.clearUndo();
+    const wasWeb = b.s === CellState.Web;
+    let piece: Piece, top: boolean, isNew = false;
+    if (isGenerator(src.id)) {
+      const lvl = (src.lvl ?? 1) + 1;
+      piece = { uid: ++s.uidSeq, id: src.id, lvl };
+      piece.charges = Math.min(this.genCap(piece), (src.charges ?? 0) + (dst.charges ?? 0) + B.generatorLevels.extraCharges);
+      top = lvl >= B.generatorLevels.max;
+    } else {
+      const { chain, level } = parseItem(src.id);
+      piece = this.make(`${chain}.${level + 1}`);
+      top = level + 1 >= B.chains[chain]!.levels;
+      isNew = this.found(piece.id);
+    }
+    a.p = null;
+    b.p = piece;
+    b.s = CellState.Open;
+    this.combo = t - this.lastMergeAt <= 1500 ? this.combo + 1 : 0;
+    this.lastMergeAt = t;
+    s.stats.merges++;
+    this.emit({ t: "merge", from, to, piece, combo: this.combo, top, isNew });
+    if (wasWeb) this.emit({ t: "cell", index: to, how: "web" });
+    for (const n of neighbours(to)) {
+      const c = s.board[n]!;
+      if (c.s !== CellState.Crate) continue;
+      c.s = CellState.Open;
+      if (c.p) this.found(c.p.id);
+      this.emit({ t: "cell", index: n, how: "crate" });
+    }
+    this.maybeBubble(to, piece);
+    this.dailyProgress("merge");
+    this.advanceFtue();
+    this.commit();
+  }
+
+  private maybeBubble(at: number, piece: Piece) {
+    if (!B.ads.bubblesEnabled || !this.s.ftue.done || isGenerator(piece.id)) return;
+    const { chain, level } = parseItem(piece.id);
+    if (level < B.bubble.minLevel || B.chains[chain]!.collect) return;
+    if (this.rng.next() >= B.bubble.chance) return;
+    const i = this.freeCell(at);
+    if (i < 0) return;
+    const p: Piece = { ...this.make(piece.id), bubbleUntil: this.now + B.bubble.lifeSec * SEC };
+    this.s.board[i]!.p = p;
+    this.emit({ t: "bubble", index: i, piece: p });
+  }
+  bubblePrice(i: number): number {
+    const p = this.s.board[i]?.p;
+    return p?.bubbleUntil ? B.bubble.gemPrices[parseItem(p.id).level - 1]! : 0;
+  }
+  /** Выкупить пузырь. how = "ad" вызывается только после досмотренного ролика. */
+  buyBubble(i: number, how: "gems" | "ad", uid?: number): boolean {
+    const p = this.s.board[i]?.p;
+    if (!p?.bubbleUntil || (uid !== undefined && p.uid !== uid)) return false;
+    if (how === "gems" && !this.spend("gems", this.bubblePrice(i), "bubble")) return false;
+    delete p.bubbleUntil;
+    this.emit({ t: "place", index: i, piece: p, how: "bubble" });
+    this.commit();
+    return true;
+  }
+
+  // ───────── генераторы ─────────
+
+  genCap(p: Piece): number {
+    return B.generators[p.id.slice(4)]!.charges + ((p.lvl ?? 1) - 1) * B.generatorLevels.extraCharges;
+  }
+  private newGenerator(id: string): Piece {
+    const p = this.make(`gen:${id}`);
+    p.charges = this.genCap(p);
+    return p;
+  }
+  private allPieces(): Piece[] {
+    return [...this.s.board.map((c) => c.p), ...this.s.pending].filter((p): p is Piece => !!p);
+  }
+  hasGenerator(id: string): boolean { return this.allPieces().some((p) => p.id === `gen:${id}`); }
+  private refill(i: number, p: Piece) {
+    p.charges = this.genCap(p);
+    delete p.readyAt;
+    delete p.adUsed;
+    this.emit({ t: "gen", index: i, piece: p, state: "ready" });
+  }
+
+  tapGenerator(i: number): boolean {
+    this.tick();
+    const p = this.s.board[i]?.p;
+    if (!p || !isGenerator(p.id) || this.s.board[i]!.s !== CellState.Open) return false;
+    if (p.readyAt || !p.charges) { this.emit({ t: "gen", index: i, piece: p, state: "empty" }); return false; }
+    const to = this.freeCell(i);
+    if (to < 0) { this.emit({ t: "gen", index: i, piece: p, state: "full" }); return false; }
+    if (this.s.wallet.energy < 1) {
+      this.s.stats.energyEmpty++;
+      if (!this.s.purchases.starter && !this.s.purchases.starterOfferAt) this.s.purchases.starterOfferAt = this.now;
+      this.emit({ t: "gen", index: i, piece: p, state: "noEnergy" });
+      this.commit();
+      return false;
+    }
+    this.clearUndo();
+    this.spend("energy", 1, "tap");
+    this.s.stats.taps++;
+    p.charges--;
+    const cfg = B.generators[p.id.slice(4)]!;
+    const item = this.make(this.s.stats.taps <= 2 ? cfg.drops[0]!.item : this.rng.weighted(this.dropTable(p)).item);
+    this.s.board[to]!.p = item;
+    this.found(item.id);
+    this.emit({ t: "spawn", from: i, to, piece: item });
+    if (p.charges <= 0) {
+      p.readyAt = this.now + cfg.rechargeSec * SEC;
+      this.emit({ t: "gen", index: i, piece: p, state: "empty" });
+    }
+    this.dailyProgress("tap");
+    this.advanceFtue();
+    this.commit();
+    return true;
+  }
+  /** Уровень генератора сдвигает шансы от 1-го уровня ко 2-му и 3-му. */
+  dropTable(p: Piece) {
+    const { drops, chain } = B.generators[p.id.slice(4)]!;
+    const up = (p.lvl ?? 1) - 1;
+    if (!up) return drops;
+    const [to2, to3] = B.generatorLevels.shift as [number, number];
+    return [
+      ...drops.map((d) => ({
+        item: d.item,
+        p: d.item === `${chain}.1` ? d.p - up * (to2 + to3) : d.item === `${chain}.2` ? d.p + up * to2 : d.p,
+      })),
+      { item: `${chain}.3`, p: up * to3 },
+    ];
+  }
+  speedupPrice(i: number): number {
+    const p = this.s.board[i]?.p;
+    return p?.readyAt ? Math.max(1, Math.ceil((p.readyAt - this.now) / SEC / B.generatorSpeedup.secPerGem)) : 0;
+  }
+  speedup(i: number, how: "gems" | "ad"): boolean {
+    this.tick();
+    const p = this.s.board[i]?.p;
+    if (!p?.readyAt) return false;
+    if (how === "ad" && p.adUsed) return false;
+    if (how === "gems" && !this.spend("gems", this.speedupPrice(i), "generator")) return false;
+    this.refill(i, p);
+    // Ролик даётся один раз за цикл: следующий пустой запас ускоряется только кристаллами
+    // или ожиданием, после полной перезарядки по времени отметка снимается в refill().
+    if (how === "ad") p.adUsed = true;
+    this.commit();
+    return true;
+  }
+
+  private checkUnlocks() {
+    const chapter = this.chapter();
+    for (const [id, g] of Object.entries(B.generators)) {
+      const open = (!g.unlock.level || this.s.player.level >= g.unlock.level) &&
+        (!g.unlock.chapter || chapter >= g.unlock.chapter);
+      if (!open || this.hasGenerator(id)) continue;
+      this.give(this.newGenerator(id));
+      this.emit({ t: "unlock", what: "generator", id });
+    }
+  }
+
+  // ───────── продажа, сбор, сундуки, хранилище ─────────
+
+  sellPrice(id: string): number {
+    if (!isChainItem(id)) return 0;
+    const { chain, level } = parseItem(id);
+    return B.chains[chain]!.collect ? 0 : B.sell[level - 1]!;
+  }
+  sell(i: number): boolean {
+    this.tick();
+    const c = this.s.board[i];
+    if (!c?.p || c.s !== CellState.Open || c.p.bubbleUntil) return false;
+    const coins = this.sellPrice(c.p.id);
+    if (!coins) return false;
+    this.undoState = { index: i, piece: c.p, coins, until: this.now + B.undoSec * SEC };
+    c.p = null;
+    this.emit({ t: "remove", index: i, how: "sell" });
+    this.earn("coins", coins, "sell", i);
+    this.dailyProgress("sell");
+    this.emit({ t: "undo", available: true });
+    this.commit();
+    return true;
+  }
+  get undoLeft(): number { return this.undoState ? Math.max(0, this.undoState.until - this.now) : 0; }
+  undo(): boolean {
+    this.tick();
+    const u = this.undoState;
+    if (!u || this.s.wallet.coins < u.coins) return false;
+    const i = this.s.board[u.index]!.p ? this.freeCell(u.index) : u.index;
+    if (i < 0) return false;
+    this.spend("coins", u.coins, "undo");
+    this.s.board[i]!.p = u.piece;
+    this.emit({ t: "place", index: i, piece: u.piece, how: "undo" });
+    this.clearUndo();
+    this.commit();
+    return true;
+  }
+  private clearUndo() {
+    if (!this.undoState) return;
+    this.undoState = null;
+    this.emit({ t: "undo", available: false });
+  }
+
+  /** Монеты и кристаллы на поле превращаются в валюту. */
+  collect(i: number): boolean {
+    this.tick();
+    const c = this.s.board[i];
+    if (!c?.p || c.s !== CellState.Open || !isChainItem(c.p.id)) return false;
+    const { chain, level } = parseItem(c.p.id);
+    const cfg = B.chains[chain]!.collect;
+    if (!cfg) return false;
+    this.clearUndo();
+    c.p = null;
+    this.emit({ t: "remove", index: i, how: "collect" });
+    this.earn(cfg.cur, cfg.amounts[level - 1]!, "collect", i);
+    this.dailyProgress("collect");
+    this.commit();
+    return true;
+  }
+
+  /** Сундук: первый вызов запускает таймер (если он есть), после таймера — открывает. */
+  openChest(i: number): "opened" | "started" | "waiting" | "busy" | "none" {
+    this.tick();
+    const c = this.s.board[i];
+    if (!c?.p || c.s !== CellState.Open || !isChest(c.p.id)) return "none";
+    const cfg = B.chests[c.p.id.slice(6)]!;
+    if (cfg.openSec > 0) {
+      if (!c.p.opensAt) {
+        if (this.s.board.some((x) => x.p?.opensAt && x.p.opensAt > this.now)) return "busy";
+        c.p.opensAt = this.now + cfg.openSec * SEC;
+        this.emit({ t: "gen", index: i, piece: c.p, state: "empty" });
+        this.commit();
+        return "started";
+      }
+      if (c.p.opensAt > this.now) return "waiting";
+    }
+    this.clearUndo();
+    c.p = null;
+    this.emit({ t: "remove", index: i, how: "open" });
+    for (let k = 0; k < cfg.drops; k++) {
+      const p = this.make(this.rng.weighted(cfg.table).item);
+      const to = this.freeCell(i);
+      this.found(p.id);
+      if (to < 0) this.s.pending.push(p);
+      else {
+        this.s.board[to]!.p = p;
+        this.emit({ t: "place", index: to, piece: p, how: "chest" });
+      }
+    }
+    this.emit({ t: "pending" });
+    this.commit();
+    return "opened";
+  }
+  chestSkipPrice(i: number): number {
+    const p = this.s.board[i]?.p;
+    return p?.opensAt && p.opensAt > this.now
+      ? Math.max(1, Math.ceil((p.opensAt - this.now) / SEC / B.generatorSpeedup.secPerGem)) : 0;
+  }
+  skipChest(i: number): boolean {
+    const price = this.chestSkipPrice(i);
+    if (!price || !this.spend("gems", price, "chest")) return false;
+    this.s.board[i]!.p!.opensAt = this.now;
+    this.openChest(i);
+    return true;
+  }
+
+  store(i: number): boolean {
+    this.tick();
+    const c = this.s.board[i];
+    if (!c?.p || c.s !== CellState.Open || c.p.bubbleUntil || isGenerator(c.p.id)) return false;
+    if (c.p.opensAt && c.p.opensAt > this.now) return false;
+    if (this.s.storage.items.length >= this.s.storage.slots) {
+      this.emit({ t: "toast", key: "toast.storageFull" });
+      return false;
+    }
+    this.clearUndo();
+    this.s.storage.items.push(c.p);
+    c.p = null;
+    this.emit({ t: "remove", index: i, how: "store" });
+    this.emit({ t: "storage" });
+    this.commit();
+    return true;
+  }
+  takeOut(k: number): boolean {
+    this.tick();
+    const p = this.s.storage.items[k];
+    if (!p) return false;
+    const i = this.freeCell(CELLS - 4);
+    if (i < 0) { this.emit({ t: "toast", key: "toast.boardFull" }); return false; }
+    this.s.storage.items.splice(k, 1);
+    this.s.board[i]!.p = p;
+    this.emit({ t: "place", index: i, piece: p, how: "storage" });
+    this.emit({ t: "storage" });
+    this.commit();
+    return true;
+  }
+  slotPrice(): { cur: "coins" | "gems"; n: number } | null {
+    const S = B.storage, k = this.s.storage.slots - S.start;
+    if (this.s.storage.slots >= S.max) return null;
+    return k < S.coinPrices.length
+      ? { cur: "coins", n: S.coinPrices[k]! }
+      : { cur: "gems", n: S.gemPrices[k - S.coinPrices.length]! };
+  }
+  buySlot(): boolean {
+    const price = this.slotPrice();
+    if (!price || !this.spend(price.cur, price.n, "storage")) return false;
+    this.s.storage.slots++;
+    this.emit({ t: "storage" });
+    this.commit();
+    return true;
+  }
+
+  // ───────── заказы ─────────
+
+  openChains(): string[] {
+    const open = Object.entries(B.generators).filter(([id]) => this.hasGenerator(id)).map(([, g]) => g.chain);
+    return open.length ? open : [B.generators.toolbox!.chain];
+  }
+  private tickOrders() {
+    const s = this.s, t = this.now;
+    const before = s.orders.length;
+    s.orders = s.orders.filter((o) => !o.expiresAt || o.expiresAt > t);
+    let changed = s.orders.length !== before;
+    // Третий слот открывается после первого ремонта: в FTUE не отвлекаем.
+    const slots = s.manor.done.length ? B.orders.slots : 0;
+    for (let slot = 0; slot < slots; slot++) {
+      if (s.orders.some((o) => o.slot === slot)) continue;
+      s.orders.push(this.makeOrder(slot));
+      changed = true;
+    }
+    const bonus = B.orders.bonus;
+    if (s.ftue.done && s.daily.bonusOrders < bonus.perDay && t >= s.daily.nextBonusAt &&
+      !s.orders.some((o) => o.slot === B.orders.slots)) {
+      const o = this.makeOrder(B.orders.slots);
+      s.orders.push({ ...o, coins: o.coins * bonus.multiplier, xp: o.xp * bonus.multiplier, expiresAt: t + bonus.lifeSec * SEC });
+      s.daily.bonusOrders++;
+      s.daily.nextBonusAt = t + bonus.minGapSec * SEC;
+      changed = true;
+    }
+    if (changed) {
+      s.orders.sort((a, b) => a.slot - b.slot);
+      this.emit({ t: "orders" });
+      this.commit();
+    }
+  }
+
+  private pickDiff(slot: number): Difficulty {
+    const cap = this.levelCap();
+    const hasHard = this.s.orders.some((o) => o.diff === "hard");
+    const m = B.orders.mix;
+    const options: { d: Difficulty; p: number }[] = [{ d: "easy", p: m.easy }];
+    if (cap > B.orders.medium.levels[0]!) options.push({ d: "medium", p: m.medium });
+    if (cap > B.orders.hard.levels[0]! && !hasHard && slot < B.orders.slots) options.push({ d: "hard", p: m.hard });
+    return this.rng.weighted(options).d;
+  }
+  /** Потолок уровня предметов в заказах растёт с уровнем игрока. */
+  levelCap(): number { return Math.min(8, 4 + Math.floor((this.s.player.level - 1) / 2)); }
+
+  private makeOrder(slot: number): Order {
+    const s = this.s;
+    let diff = this.pickDiff(slot);
+    const cfg = B.orders[diff];
+    const used = new Set(s.orders.flatMap((o) => o.items));
+    const cap = this.levelCap();
+    const items: string[] = [];
+    let cost = 0;
+    const chains = this.openChains();
+    const want = this.rng.int(cfg.items[0]!, cfg.items[1]!);
+    for (let tries = 0; items.length < want && tries < 40; tries++) {
+      const chain = this.rng.pick(chains);
+      const len = B.chains[chain]!.levels;
+      const lo = Math.min(cfg.levels[0]!, len), hi = Math.min(cfg.levels[1]!, cap, len);
+      const target = Math.round(this.averageLevel(chain)) + this.rng.int(1, 2);
+      const level = Math.max(lo, Math.min(hi, target));
+      const id = `${chain}.${level}`;
+      const c = 2 ** (level - 1);
+      if (used.has(id) || items.includes(id) || cost + c > 160) {
+        // Занято соседним заказом: пробуем другой уровень той же сложности.
+        const alt = `${chain}.${this.rng.int(lo, Math.max(lo, hi))}`;
+        const ac = 2 ** (parseItem(alt).level - 1);
+        if (used.has(alt) || items.includes(alt) || cost + ac > 160) continue;
+        items.push(alt); cost += ac;
+        continue;
+      }
+      items.push(id); cost += c;
+    }
+    if (!items.length) {
+      // Все подходящие предметы уже просят: берём любой свободный уровень 2..cap.
+      diff = "easy";
+      const free = chains.flatMap((ch) => Array.from({ length: Math.min(cap, B.chains[ch]!.levels) - 1 }, (_, k) => `${ch}.${k + 2}`))
+        .filter((id) => !used.has(id));
+      items.push(free.length ? this.rng.pick(free) : `${chains[0]}.2`);
+      cost = 2 ** (parseItem(items[0]!).level - 1);
+    }
+    // Награда внутри диапазона сложности растёт с трудоёмкостью заказа.
+    const range = B.orders[diff];
+    const maxCost = diff === "easy" ? 8 : diff === "medium" ? 64 : 160;
+    const k = Math.min(1, cost / maxCost);
+    const lerp = (r: number[]) => Math.round(r[0]! + (r[1]! - r[0]!) * k);
+    const story = slot === 0 && !!this.nextTask();
+    const stars = Math.max(
+      diff === "hard" ? lerp(range.stars) : 0,
+      story ? (diff === "easy" ? B.orders.storyStars[0]! : B.orders.storyStars[1]!) : 0,
+    );
+    return {
+      id: ++s.orderSeq, slot, who: WHO[s.orderSeq % WHO.length]!, items, diff,
+      coins: lerp(range.coins), xp: lerp(range.xp), stars,
+    };
+  }
+  private averageLevel(chain: string): number {
+    const lv = this.s.board
+      .filter((c) => c.s === CellState.Open && c.p && !c.p.bubbleUntil && isChainItem(c.p.id))
+      .map((c) => parseItem(c.p!.id)).filter((x) => x.chain === chain).map((x) => x.level);
+    return lv.length ? lv.reduce((a, b) => a + b, 0) / lv.length : 1;
+  }
+
+  /** Клетки, из которых можно собрать заказ; null — чего-то не хватает. */
+  orderCells(o: Order): number[] | null {
+    const used: number[] = [];
+    for (const id of o.items) {
+      const i = this.s.board.findIndex((c, k) =>
+        c.s === CellState.Open && c.p?.id === id && !c.p.bubbleUntil && !used.includes(k));
+      if (i < 0) return null;
+      used.push(i);
+    }
+    return used;
+  }
+  /** Предметы, которые просит хотя бы один заказ (для галочек на поле). */
+  wanted(): Set<string> { return new Set(this.s.orders.flatMap((o) => o.items)); }
+
+  deliver(orderId: number): boolean {
+    this.tick();
+    const s = this.s, o = s.orders.find((x) => x.id === orderId);
+    if (!o) return false;
+    const cells = this.orderCells(o);
+    if (!cells) return false;
+    this.clearUndo();
+    for (const i of cells) {
+      s.board[i]!.p = null;
+      this.emit({ t: "remove", index: i, how: "order" });
+    }
+    s.orders = s.orders.filter((x) => x.id !== orderId);
+    s.stats.orders++;
+    this.emit({ t: "order", order: o, cells });
+    this.earn("coins", o.coins, "order");
+    this.earn("stars", o.stars, "order");
+    this.addXp(o.xp);
+    this.dailyProgress("order");
+    this.advanceFtue();
+    this.tickOrders();
+    this.emit({ t: "orders" });
+    this.commit();
+    return true;
+  }
+
+  // ───────── усадьба ─────────
+
+  nextTask(): FlatTask | null { return TASKS[this.s.manor.done.length] ?? null; }
+  /** Текущая глава; после финала остаётся 3. */
+  chapter(): number { return this.nextTask()?.chapter ?? B.chapters.length; }
+  canRepair(): boolean {
+    const t = this.nextTask();
+    return !!t && this.s.wallet.stars >= t.stars && this.s.wallet.coins >= t.coins;
+  }
+  repair(taskId: string): boolean {
+    this.tick();
+    const task = this.nextTask(), s = this.s;
+    // Проверка id защищает от двойного нажатия: второе попало бы в следующую задачу.
+    if (!task || task.id !== taskId || !this.canRepair()) return false;
+    this.clearUndo();
+    this.spend("stars", task.stars, "repair");
+    this.spend("coins", task.coins, "repair");
+    s.manor.done.push(task.id);
+    const next = this.nextTask();
+    const zoneDone = next?.zone !== task.zone;
+    const chapterDone = next?.chapter !== task.chapter;
+    this.emit({ t: "task", taskId: task.id, zoneId: task.zone, chapter: task.chapter, zoneDone, chapterDone });
+    for (const [z, trigger] of Object.entries(B.board.zoneUnlocks)) if (trigger === task.id) this.openZone(Number(z));
+    this.addXp(B.taskXp);
+    if (chapterDone) this.grant(B.chapters.find((c) => c.id === task.chapter)!.reward, "chapter");
+    this.checkUnlocks();
+    this.dailyProgress("repair");
+    this.advanceFtue();
+    this.tickOrders();
+    this.commit();
+    return true;
+  }
+  private openZone(z: number) {
+    this.s.board.forEach((c, i) => {
+      if (c.s !== CellState.Locked || c.z !== z) return;
+      c.s = c.zs ?? CellState.Crate;
+      delete c.z; delete c.zs;
+      this.emit({ t: "cell", index: i, how: "zone" });
+    });
+    this.emit({ t: "unlock", what: "zone", id: String(z) });
+  }
+
+  sceneSeen(id: string) {
+    if (this.s.story.seen.includes(id)) return;
+    this.s.story.seen.push(id);
+    this.commit();
+  }
+
+  // ───────── FTUE ─────────
+
+  /** 0–2 мерджи, 3 генератор, 4 заказ, 5 первый ремонт, 6 второй ремонт (тайна), 7 конец. */
+  private advanceFtue() {
+    const s = this.s;
+    if (s.ftue.done) return;
+    const step = s.stats.merges < 3 ? s.stats.merges
+      : s.stats.taps < 1 ? 3
+      : s.stats.orders < 1 ? 4
+      : s.manor.done.length < 1 ? 5
+      : s.manor.done.length < 2 ? 6 : 7;
+    if (step <= s.ftue.step) return;
+    s.ftue.step = step;
+    if (step >= 7) {
+      s.ftue.done = true;
+      this.emit({ t: "unlock", what: "shop", id: "shop" });
+    }
+    this.emit({ t: "ftue", step });
+  }
+
+  // ───────── коллекция ─────────
+
+  private found(id: string): boolean {
+    if (!isChainItem(id) || this.s.collection.found.includes(id)) return false;
+    this.s.collection.found.push(id);
+    this.emit({ t: "collection", id });
+    return true;
+  }
+  claimCollection(id: string): boolean {
+    const c = this.s.collection;
+    if (!c.found.includes(id) || c.claimed.includes(id)) return false;
+    c.claimed.push(id);
+    this.earn("gems", B.collection.gems[parseItem(id).level - 1]!, "collection");
+    this.emit({ t: "collection", id });
+    this.commit();
+    return true;
+  }
+
+  // ───────── энергия, ежедневное, магазин ─────────
+
+  energyGemPrice(): number {
+    const p = B.energy.gemPrices;
+    return p[Math.min(this.s.daily.gemEnergyBuys, p.length - 1)]!;
+  }
+  buyEnergy(): boolean {
+    this.tick();
+    if (this.s.wallet.energy >= B.energy.hardCap) return false;
+    if (!this.spend("gems", this.energyGemPrice(), "energy")) return false;
+    this.s.daily.gemEnergyBuys++;
+    this.earn("energy", B.energy.gemAmount, "gems");
+    this.commit();
+    return true;
+  }
+  rewardedEnergyLeft(): number { return Math.max(0, B.energy.rewardedPerDay - this.s.daily.rewardedEnergy); }
+  rewardedEnergy(): boolean {
+    this.tick();
+    if (!this.rewardedEnergyLeft()) return false;
+    this.s.daily.rewardedEnergy++;
+    this.earn("energy", B.energy.rewardedAmount, "rewarded");
+    this.commit();
+    return true;
+  }
+  claimBox(): boolean {
+    this.tick();
+    if (this.s.daily.boxClaimed) return false;
+    this.s.daily.boxClaimed = true;
+    this.grant(B.dailyBox, "daily_box");
+    this.emit({ t: "daily" });
+    this.commit();
+    return true;
+  }
+  doubleBox(): boolean {
+    const d = this.s.daily;
+    if (!d.boxClaimed || d.boxDoubled) return false;
+    d.boxDoubled = true;
+    this.grant(B.dailyBox, "daily_box_x2");
+    this.emit({ t: "daily" });
+    this.commit();
+    return true;
+  }
+  calendarReady(): boolean {
+    const c = this.s.calendar;
+    return c.claimed < B.calendar.length && c.lastDay < dayKey(this.now);
+  }
+  claimCalendar(): Reward | null {
+    this.tick();
+    if (!this.calendarReady()) return null;
+    const r = B.calendar[this.s.calendar.claimed]!;
+    this.s.calendar.claimed++;
+    this.s.calendar.lastDay = dayKey(this.now);
+    this.grant(r, "calendar");
+    this.emit({ t: "daily" });
+    this.commit();
+    return r;
+  }
+
+  private rollOffers() {
+    const S = B.shop, chains = this.openChains();
+    const offers = this.s.daily.offers = [] as SaveData["daily"]["offers"];
+    for (let tries = 0; offers.length < S.offers && tries < 60; tries++) {
+      const chain = this.rng.pick(chains);
+      const level = Math.min(this.rng.int(S.offerLevels[0]!, S.offerLevels[1]!), this.levelCap() + 1, B.chains[chain]!.levels);
+      const item = `${chain}.${level}`;
+      if (offers.some((o) => o.item === item)) continue;
+      const gems = S.offerGems[level - 1]!;
+      offers.push(gems ? { item, cur: "gems", price: gems, sold: false }
+        : { item, cur: "coins", price: S.offerCoinsPerLevel[level - 1]!, sold: false });
+    }
+  }
+  buyOffer(k: number): boolean {
+    this.tick();
+    const o = this.s.daily.offers[k];
+    if (!o || o.sold || !this.spend(o.cur, o.price, "shop")) return false;
+    o.sold = true;
+    this.give(this.make(o.item));
+    this.emit({ t: "daily" });
+    this.commit();
+    return true;
+  }
+  /** Первое обновление за день — за ролик, дальше за монеты. */
+  refreshOffers(how: "ad" | "coins"): boolean {
+    this.tick();
+    if (how === "ad" ? this.s.daily.shopRefreshes > 0 : !this.spend("coins", B.shop.refreshCoins, "shop_refresh")) return false;
+    this.s.daily.shopRefreshes++;
+    this.rollOffers();
+    this.emit({ t: "daily" });
+    this.commit();
+    return true;
+  }
+
+  starterLeft(): number {
+    const p = this.s.purchases;
+    if (p.starter || !p.starterOfferAt) return 0;
+    return Math.max(0, p.starterOfferAt + B.shop.products.starter!.offerHours! * 3600 * SEC - this.now);
+  }
+  /** Выдать покупку. Один токен выдаётся один раз, даже если площадка вернёт его снова. */
+  applyPurchase(p: Purchase): boolean {
+    const cfg = B.shop.products[p.productId];
+    const seen = this.s.purchases.processed;
+    if (!cfg || seen.includes(p.token)) return false;
+    seen.push(p.token);
+    if (seen.length > 200) seen.splice(0, seen.length - 200);
+    this.grant(cfg.gives, "iap");
+    // Любая покупка отключает interstitial (п. 6.2 ТЗ).
+    this.s.purchases.noAds = true;
+    if (p.productId === "starter") this.s.purchases.starter = true;
+    this.emit({ t: "daily" });
+    this.commit();
+    return true;
+  }
+
+  // ───────── подсказка ─────────
+
+  /** Пара для мерджа; паутина в приоритете, она открывает поле. */
+  hint(): [number, number] | null {
+    const seen = new Map<string, number[]>();
+    this.s.board.forEach((c, i) => {
+      if (!c.p || c.p.bubbleUntil || (c.s !== CellState.Open && c.s !== CellState.Web)) return;
+      const key = c.p.id + ":" + (c.p.lvl ?? 1);
+      seen.set(key, [...(seen.get(key) ?? []), i]);
+    });
+    let best: [number, number] | null = null, score = -1;
+    for (const list of seen.values()) {
+      for (const a of list) for (const b of list) {
+        if (!this.canMerge(a, b)) continue;
+        const web = this.s.board[b]!.s === CellState.Web ? 10 : 0;
+        const crates = neighbours(b).filter((n) => this.s.board[n]!.s === CellState.Crate).length;
+        const v = web + crates;
+        if (v > score) { score = v; best = [a, b]; }
+      }
+    }
+    return best;
+  }
+}
+
+function s_max(s: SaveData, t: number) { if (t > s.lastSeenAt) s.lastSeenAt = t; }
+
+export function createSave(now: number, seed: number): SaveData {
+  return {
+    v: SAVE_VERSION, savedAt: now, uidSeq: 0, orderSeq: 0, seed: seed >>> 0,
+    player: { level: 1, xp: 0 },
+    wallet: { ...B.start },
+    energyAt: now, lastSeenAt: now,
+    board: [], storage: { slots: B.storage.start, items: [] }, pending: [],
+    orders: [], orderCycle: 0,
+    manor: { done: [] }, story: { seen: [] },
+    collection: { found: [], claimed: [] },
+    daily: {
+      day: "", boxClaimed: false, boxDoubled: false, rewardedEnergy: 0, gemEnergyBuys: 0, bonusOrders: 0,
+      nextBonusAt: 0, tasks: [], milestones: 0, shopRefreshes: 0, offers: [],
+    },
+    calendar: { claimed: 0, lastDay: "" },
+    ftue: { step: 0, done: false },
+    purchases: { noAds: false, starter: false, starterOfferAt: 0, processed: [] },
+    stats: { firstSeenAt: now, sessions: 0, merges: 0, taps: 0, orders: 0, playSec: 0, interstitials: 0, energyEmpty: 0 },
+    settings: { music: true, sfx: true },
+  };
+}

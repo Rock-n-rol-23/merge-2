@@ -1,0 +1,323 @@
+{
+  "scenes": {
+    "porch.steps": [
+      {
+        "who": "alice",
+        "mood": "surprise"
+      },
+      {
+        "who": "mark",
+        "mood": "calm"
+      },
+      {
+        "who": "alice",
+        "mood": "resolve"
+      }
+    ],
+    "porch.door": [
+      {
+        "who": "alice",
+        "mood": "surprise"
+      },
+      {
+        "who": "alice",
+        "mood": "worry"
+      },
+      {
+        "who": "mark",
+        "mood": "worry"
+      }
+    ],
+    "porch.flowers": [
+      {
+        "who": "vera",
+        "mood": "joy"
+      },
+      {
+        "who": "alice",
+        "mood": "surprise"
+      },
+      {
+        "who": "vera",
+        "mood": "sly"
+      }
+    ],
+    "kitchen.stove": [
+      {
+        "who": "vera",
+        "mood": "sly"
+      },
+      {
+        "who": "alice",
+        "mood": "surprise"
+      },
+      {
+        "who": "vera",
+        "mood": "surprise"
+      }
+    ],
+    "kitchen.shelves": [
+      {
+        "who": "alice",
+        "mood": "surprise"
+      },
+      {
+        "who": "mark",
+        "mood": "worry"
+      },
+      {
+        "who": "alice",
+        "mood": "resolve"
+      }
+    ],
+    "garden.fence": [
+      {
+        "who": "vera",
+        "mood": "joy"
+      },
+      {
+        "who": "alice",
+        "mood": "surprise"
+      },
+      {
+        "who": "vera",
+        "mood": "sly"
+      }
+    ],
+    "garden.fountain": [
+      {
+        "who": "alice",
+        "mood": "resolve"
+      },
+      {
+        "who": "mark",
+        "mood": "shy"
+      }
+    ],
+    "garden.greenhouse": [
+      {
+        "who": "alice",
+        "mood": "surprise"
+      },
+      {
+        "who": "mark",
+        "mood": "shy"
+      },
+      {
+        "who": "alice",
+        "mood": "worry"
+      }
+    ],
+    "ch1.end": [
+      {
+        "who": "alice",
+        "mood": "surprise"
+      },
+      {
+        "who": "alice",
+        "mood": "worry"
+      },
+      {
+        "who": "alice",
+        "mood": "resolve"
+      }
+    ],
+    "living.sofa": [
+      {
+        "who": "alice",
+        "mood": "worry"
+      },
+      {
+        "who": "mark",
+        "mood": "shy"
+      },
+      {
+        "who": "alice",
+        "mood": "resolve"
+      }
+    ],
+    "living.chandelier": [
+      {
+        "who": "gleb",
+        "mood": "smug"
+      },
+      {
+        "who": "alice",
+        "mood": "surprise"
+      },
+      {
+        "who": "gleb",
+        "mood": "smug"
+      }
+    ],
+    "bedroom.vanity": [
+      {
+        "who": "alice",
+        "mood": "surprise"
+      },
+      {
+        "who": "vera",
+        "mood": "surprise"
+      },
+      {
+        "who": "alice",
+        "mood": "resolve"
+      }
+    ],
+    "bedroom.lamps": [
+      {
+        "who": "alice",
+        "mood": "surprise"
+      },
+      {
+        "who": "mark",
+        "mood": "calm"
+      },
+      {
+        "who": "alice",
+        "mood": "resolve"
+      }
+    ],
+    "library.desk": [
+      {
+        "who": "gleb",
+        "mood": "annoyed"
+      },
+      {
+        "who": "alice",
+        "mood": "resolve"
+      },
+      {
+        "who": "gleb",
+        "mood": "confused"
+      }
+    ],
+    "library.niche": [
+      {
+        "who": "alice",
+        "mood": "surprise"
+      },
+      {
+        "who": "alice",
+        "mood": "worry"
+      },
+      {
+        "who": "mark",
+        "mood": "worry"
+      }
+    ],
+    "ch2.end": [
+      {
+        "who": "gleb",
+        "mood": "smug"
+      },
+      {
+        "who": "alice",
+        "mood": "worry"
+      },
+      {
+        "who": "gleb",
+        "mood": "smug"
+      }
+    ],
+    "terrace.table": [
+      {
+        "who": "vera",
+        "mood": "sly"
+      },
+      {
+        "who": "alice",
+        "mood": "surprise"
+      },
+      {
+        "who": "vera",
+        "mood": "surprise"
+      }
+    ],
+    "terrace.planters": [
+      {
+        "who": "gleb",
+        "mood": "annoyed"
+      },
+      {
+        "who": "alice",
+        "mood": "resolve"
+      },
+      {
+        "who": "gleb",
+        "mood": "confused"
+      }
+    ],
+    "pier.boat": [
+      {
+        "who": "alice",
+        "mood": "surprise"
+      },
+      {
+        "who": "mark",
+        "mood": "worry"
+      },
+      {
+        "who": "alice",
+        "mood": "worry"
+      }
+    ],
+    "pier.nets": [
+      {
+        "who": "mark",
+        "mood": "shy"
+      },
+      {
+        "who": "alice",
+        "mood": "surprise"
+      },
+      {
+        "who": "mark",
+        "mood": "calm"
+      }
+    ],
+    "lighthouse.stairs": [
+      {
+        "who": "alice",
+        "mood": "worry"
+      },
+      {
+        "who": "mark",
+        "mood": "calm"
+      }
+    ],
+    "lighthouse.lamp": [
+      {
+        "who": "alice",
+        "mood": "surprise"
+      },
+      {
+        "who": "mark",
+        "mood": "calm"
+      },
+      {
+        "who": "alice",
+        "mood": "resolve"
+      }
+    ],
+    "ch3.end": [
+      {
+        "who": "alice",
+        "mood": "surprise"
+      },
+      {
+        "who": "alice",
+        "mood": "worry"
+      },
+      {
+        "who": "mark",
+        "mood": "worry"
+      }
+    ]
+  },
+  "chapterEnd": {
+    "1": "ch1.end",
+    "2": "ch2.end",
+    "3": "ch3.end"
+  }
+}

@@ -1,0 +1,268 @@
+import { describe, expect, it } from "vitest";
+import { TASKS, balance as B, parseItem } from "../src/core/config";
+import { Game } from "../src/core/game";
+import { pickSave, sanitizeSave } from "../src/core/save";
+import { CellState, type GameEvent } from "../src/core/types";
+import { playToEnd } from "./bot";
+import { Clock, empty, game, put } from "./helpers";
+
+describe("поле", () => {
+  it("сливает одинаковые, переносит и меняет местами", () => {
+    const { g } = empty();
+    put(g, 0, "tools.1"); put(g, 1, "tools.1"); put(g, 5, "garden.2");
+    expect(g.drop(0, 1)).toBe("merge");
+    expect(g.s.board[1]!.p!.id).toBe("tools.2");
+    expect(g.s.board[0]!.p).toBeNull();
+    expect(g.drop(1, 9)).toBe("move");
+    expect(g.drop(9, 5)).toBe("swap");
+    expect(g.s.board[5]!.p!.id).toBe("tools.2");
+    expect(g.s.board[9]!.p!.id).toBe("garden.2");
+  });
+  it("верх цепочки не сливается, а меняется местами", () => {
+    const { g } = empty();
+    put(g, 0, "tools.8"); put(g, 1, "tools.8");
+    expect(g.canMerge(0, 1)).toBe(false);
+    expect(g.drop(0, 1)).toBe("swap");
+  });
+  it("паутина: не двигается, освобождается мерджем; ящик рядом открывается", () => {
+    const { g } = empty();
+    put(g, 10, "tools.1"); put(g, 11, "tools.1"); g.s.board[11]!.s = CellState.Web;
+    put(g, 12, "garden.1"); g.s.board[12]!.s = CellState.Crate;
+    expect(g.drop(11, 20)).toBe("reject");
+    expect(g.drop(10, 12)).toBe("reject");
+    expect(g.drop(10, 11)).toBe("merge");
+    expect(g.s.board[11]!.s).toBe(CellState.Open);
+    expect(g.s.board[12]!.s).toBe(CellState.Open);
+  });
+  it("бросок на себя, за поле и из пустой клетки ничего не ломает", () => {
+    const { g } = empty();
+    put(g, 0, "tools.1");
+    for (const [a, b] of [[0, 0], [0, 99], [0, -1], [3, 4], [-1, 0]] as const) expect(g.drop(a, b)).toBe("reject");
+    expect(g.s.board[0]!.p!.id).toBe("tools.1");
+  });
+});
+
+describe("продажа и отмена", () => {
+  it("отмена возвращает предмет и монеты, но только 5 секунд и один раз", () => {
+    const { g, clock } = empty();
+    put(g, 3, "tools.4");
+    expect(g.sell(3)).toBe(true);
+    expect(g.s.wallet.coins).toBe(B.sell[3]);
+    expect(g.undo()).toBe(true);
+    expect(g.undo()).toBe(false);
+    expect(g.s.wallet.coins).toBe(0);
+    expect(g.s.board[3]!.p!.id).toBe("tools.4");
+    g.sell(3); clock.add(6);
+    expect(g.undo()).toBe(false);
+  });
+  it("генератор не продаётся и не кладётся в хранилище", () => {
+    const { g } = empty();
+    put(g, 3, "gen:toolbox", { charges: 5 });
+    expect(g.sell(3)).toBe(false);
+    expect(g.store(3)).toBe(false);
+  });
+});
+
+describe("генератор и энергия", () => {
+  it("тап тратит 1 энергию и 1 заряд, пустой уходит на перезарядку", () => {
+    const { g, clock } = empty();
+    put(g, 30, "gen:toolbox", { charges: 2 });
+    expect(g.tapGenerator(30)).toBe(true);
+    expect(g.s.wallet.energy).toBe(99);
+    expect(g.tapGenerator(30)).toBe(true);
+    expect(g.tapGenerator(30)).toBe(false);
+    expect(g.s.wallet.energy).toBe(98);
+    clock.add(481); g.tick();
+    expect(g.s.board[30]!.p!.charges).toBe(40);
+  });
+  it("на полном поле и без энергии ничего не списывает", () => {
+    const { g } = empty();
+    for (let i = 0; i < 63; i++) put(g, i, "sea.1");
+    put(g, 30, "gen:toolbox", { charges: 2 });
+    expect(g.tapGenerator(30)).toBe(false);
+    expect(g.s.wallet.energy).toBe(100);
+    g.s.board[0]!.p = null; g.s.wallet.energy = 0;
+    expect(g.tapGenerator(30)).toBe(false);
+    expect(g.s.board[30]!.p!.charges).toBe(2);
+  });
+  it("энергия с нуля полна за 200 минут и не растёт выше капа по времени", () => {
+    const { g, clock } = empty();
+    g.s.wallet.energy = 0; g.s.energyAt = clock.t;
+    clock.add(119); g.tick(); expect(g.s.wallet.energy).toBe(0);
+    clock.add(1); g.tick(); expect(g.s.wallet.energy).toBe(1);
+    clock.add(198 * 60); g.tick(); expect(g.s.wallet.energy).toBe(100);
+    clock.add(86400); g.tick(); expect(g.s.wallet.energy).toBe(100);
+  });
+  it("перевод часов назад не даёт и не отнимает энергию", () => {
+    const { g, clock } = empty();
+    g.s.wallet.energy = 10; g.s.energyAt = clock.t;
+    clock.add(60); g.tick();
+    const left = g.energyNextIn();
+    clock.add(-5 * 3600); g.tick();
+    expect(g.s.wallet.energy).toBe(10);
+    expect(Math.abs(g.energyNextIn() - left)).toBeLessThan(2000);
+  });
+  it("ролик ускоряет перезарядку один раз за цикл", () => {
+    const { g } = empty();
+    put(g, 30, "gen:toolbox", { charges: 1 });
+    g.tapGenerator(30);
+    expect(g.speedup(30, "ad")).toBe(true);
+    g.s.board[30]!.p!.charges = 1; g.tapGenerator(30);
+    expect(g.speedup(30, "ad")).toBe(false);
+  });
+  it("два генератора сливаются в уровень 2, сумма шансов остаётся 1", () => {
+    const { g } = empty();
+    put(g, 1, "gen:toolbox", { charges: 5 }); put(g, 2, "gen:toolbox", { charges: 5 });
+    expect(g.drop(1, 2)).toBe("merge");
+    const p = g.s.board[2]!.p!;
+    expect(p.lvl).toBe(2);
+    expect(g.dropTable({ ...p, lvl: 3 }).reduce((a, d) => a + d.p, 0)).toBeCloseTo(1);
+  });
+  it("энергия за ролик: не больше 5 раз в день", () => {
+    const { g, clock } = empty();
+    g.s.wallet.energy = 0;
+    for (let i = 0; i < 5; i++) expect(g.rewardedEnergy()).toBe(true);
+    expect(g.rewardedEnergy()).toBe(false);
+    clock.add(86400); g.tick();
+    expect(g.rewardedEnergy()).toBe(true);
+  });
+});
+
+describe("заказы и ремонт", () => {
+  it("двойная сдача и двойной ремонт не проходят", () => {
+    const { g } = empty();
+    put(g, 0, "tools.3");
+    const o = g.s.orders[0]!;
+    expect(g.deliver(o.id)).toBe(true);
+    expect(g.deliver(o.id)).toBe(false);
+    expect(g.s.wallet.stars).toBe(1);
+    expect(g.repair("porch.steps")).toBe(true);
+    g.s.wallet.stars = 5;
+    expect(g.repair("porch.steps")).toBe(false);
+    expect(g.s.manor.done).toEqual(["porch.steps"]);
+  });
+  it("заказы не повторяют предметы, просят только открытые цепочки, сложный один", () => {
+    for (let seed = 1; seed < 60; seed++) {
+      const { g } = game(seed);
+      g.s.player.level = 1 + (seed % 14);
+      g.s.manor.done.push("porch.steps"); g.s.ftue.done = true; g.s.orders = [];
+      g.tick();
+      const ids = g.s.orders.flatMap((o) => o.items);
+      expect(new Set(ids).size).toBe(ids.length);
+      const open = g.openChains();
+      ids.forEach((id) => { expect(open).toContain(parseItem(id).chain); expect(parseItem(id).level).toBeLessThanOrEqual(B.chains[parseItem(id).chain]!.levels); });
+      expect(g.s.orders.filter((o) => o.diff === "hard").length).toBeLessThanOrEqual(1);
+      expect(g.s.orders[0]!.stars).toBeGreaterThan(0);
+    }
+  });
+  it("бонусный заказ исчезает через 30 минут", () => {
+    const { g, clock } = game();
+    g.s.manor.done.push("porch.steps"); g.s.ftue.done = true;
+    clock.add(700); g.tick();
+    expect(g.s.orders.some((o) => o.slot === 3)).toBe(true);
+    clock.add(1801); g.tick();
+    expect(g.s.orders.some((o) => o.slot === 3)).toBe(false);
+  });
+});
+
+describe("пузырь, хранилище, сундук, покупки", () => {
+  it("пузырь лопается через 60 секунд и оставляет монетку", () => {
+    const { g, clock } = empty();
+    put(g, 4, "tools.4", { bubbleUntil: clock.t + 60000 });
+    expect(g.drop(4, 5)).toBe("reject");
+    clock.add(61); g.tick();
+    expect(g.s.board[4]!.p!.id).toBe("coins.1");
+    expect(g.buyBubble(4, "ad")).toBe(false);
+  });
+  it("хранилище: лимит, покупка ячеек до 20", () => {
+    const { g } = empty();
+    for (let i = 0; i < 6; i++) put(g, i, "tools.1");
+    for (let i = 0; i < 5; i++) expect(g.store(i)).toBe(true);
+    expect(g.store(5)).toBe(false);
+    expect(g.takeOut(9)).toBe(false);
+    g.s.wallet.coins = g.s.wallet.gems = 1e5;
+    let n = 0; while (g.buySlot()) n++;
+    expect(n).toBe(15);
+    expect(g.s.storage.slots).toBe(20);
+  });
+  it("одновременно открывается один сундук с таймером", () => {
+    const { g, clock } = empty();
+    put(g, 0, "chest:gold"); put(g, 1, "chest:gold");
+    expect(g.openChest(0)).toBe("started");
+    expect(g.openChest(1)).toBe("busy");
+    expect(g.openChest(0)).toBe("waiting");
+    clock.add(1801);
+    expect(g.openChest(0)).toBe("opened");
+  });
+  it("одна покупка выдаётся один раз и отключает interstitial", () => {
+    const { g } = empty();
+    const p = { productId: "gems1", token: "t1" };
+    expect(g.applyPurchase(p)).toBe(true);
+    expect(g.applyPurchase(p)).toBe(false);
+    expect(g.s.wallet.gems).toBe(60);
+    expect(g.s.purchases.noAds).toBe(true);
+    expect(g.applyPurchase({ productId: "nope", token: "t2" })).toBe(false);
+  });
+  it("календарь: один раз в день, семь наград", () => {
+    const { g, clock } = empty();
+    expect(g.claimCalendar()).toBeTruthy();
+    expect(g.claimCalendar()).toBeNull();
+    for (let i = 0; i < 9; i++) { clock.add(86400); g.claimCalendar(); }
+    expect(g.s.calendar.claimed).toBe(7);
+  });
+});
+
+describe("сохранение", () => {
+  it("переживает JSON и продолжает с того же места", () => {
+    const { g, clock } = game(3);
+    g.drop(30, 31);
+    const s = sanitizeSave(JSON.parse(JSON.stringify(g.s)), clock.t)!;
+    expect(s.board).toEqual(JSON.parse(JSON.stringify(g.s.board)).map((c: object) => ({ p: null, ...c })).map((c: { p: { id: string; lvl?: number } | null }) =>
+      c.p?.id.startsWith("gen:") ? { ...c, p: { lvl: 1, ...c.p } } : c));
+    expect(s.wallet).toEqual(g.s.wallet);
+    expect(new Game(s, clock.now).s.manor).toEqual(g.s.manor);
+  });
+  it("мусор не роняет игру", () => {
+    const { g, clock } = game(3);
+    for (const bad of [null, 1, "x", [], {}, { v: 1 }, { v: 99, board: [] }, { v: 1, board: [1, 2] }]) expect(sanitizeSave(bad, clock.t)).toBeNull();
+    const broken = JSON.parse(JSON.stringify(g.s));
+    broken.board[0] = { s: 9, p: { id: "tools.99" } }; broken.board[1] = null; broken.wallet = { coins: "много", gems: -5 };
+    broken.orders = [{ id: 1 }, null]; broken.daily = "?"; broken.manor = { done: ["lighthouse.lamp"] };
+    const s = sanitizeSave(broken, clock.t)!;
+    expect(s.wallet).toEqual({ energy: 100, coins: 0, gems: 0, stars: 0 });
+    expect(s.manor.done).toEqual([]);
+    expect(() => new Game(s, clock.now).tick()).not.toThrow();
+  });
+  it("конфликт копий: позднее, при равенстве — больший прогресс", () => {
+    const a = game(1).g.s, b = game(2).g.s;
+    a.savedAt = 5; b.savedAt = 6; expect(pickSave(a, b)).toBe(b);
+    b.savedAt = 5; b.player.level = 4; expect(pickSave(a, b)).toBe(b);
+    expect(pickSave(null, a)).toBe(a);
+  });
+});
+
+describe("прохождение", () => {
+  it("FTUE: три мерджа, генератор, заказ, ремонт, тайна", () => {
+    const { g } = game(11);
+    const steps: number[] = [];
+    g.on((e: GameEvent) => { if (e.t === "ftue") steps.push(e.step); });
+    for (let i = 0; i < 3; i++) { const h = g.hint()!; expect(h).toBeTruthy(); g.drop(...h); }
+    expect(g.s.ftue.step).toBe(3);
+    g.tapGenerator(g.s.board.findIndex((c) => c.p?.id === "gen:toolbox"));
+    expect(g.s.ftue.step).toBe(4);
+    expect(steps).toEqual([1, 2, 3, 4]);
+  });
+  it("бот проходит все три главы без покупок и рекламы", () => {
+    const report: string[] = [];
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const clock = new Clock();
+      const { g } = game(seed, clock);
+      const r = playToEnd(g, clock);
+      report.push(`seed ${seed}: дней ${r.days.toFixed(1)}, задач ${r.done}/${TASKS.length}, главы с дня ${Object.values(r.chapterStart).map((d) => d.toFixed(1)).join(" / ")}, ур. ${g.s.player.level}, заказов ${g.s.stats.orders}, тапов ${g.s.stats.taps}, монет ${g.s.wallet.coins}, крист. ${g.s.wallet.gems}, тупиков ${r.fullStuck}`);
+      expect(r.done, report.at(-1)).toBe(TASKS.length);
+      expect(g.nextTask()).toBeNull();
+      expect(g.s.board.every((c) => c.s !== CellState.Locked)).toBe(true);
+    }
+    console.log(report.join("\n"));
+  }, 60000);
+});

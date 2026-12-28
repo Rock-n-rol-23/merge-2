@@ -1,0 +1,48 @@
+import type { Lang, Product, Purchase, PurchaseResult, SaveData } from "../core/types";
+
+export type PlatformId = "yandex" | "crazygames" | "poki" | "standalone";
+
+/**
+ * Слой площадок. Игровая логика и интерфейс не вызывают SDK напрямую —
+ * только через этот интерфейс. Реализация выбирается параметром сборки
+ * (vite --mode yandex | crazygames | poki), см. src/platform/index.ts.
+ *
+ * Общие правила для всех реализаций:
+ *  - ни один метод не бросает исключение наружу: сбой SDK превращается в
+ *    "error" / null / пустой список и пишется в console.warn;
+ *  - init() не должен висеть вечно: таймаут 5 с, после него работа без SDK
+ *    (сохранения в localStorage, без рекламы и покупок);
+ *  - showRewarded() возвращает "rewarded" только после полного просмотра;
+ *  - на время рекламы адаптер сам вызывает onPause/onResume-подписчиков.
+ */
+export interface PlatformAdapter {
+  readonly id: PlatformId;
+  init(): Promise<void>;
+  /** Игра загружена и показала первый экран. Yandex: LoadingAPI.ready(); Poki: gameLoadingFinished(). */
+  ready(): void;
+  /** Игрок начал играть (поле активно). Повторные вызовы подряд безопасны. */
+  gameplayStart(): void;
+  /** Пауза геймплея: меню, окно, диалог, реклама. */
+  gameplayStop(): void;
+  getLanguage(): Lang;
+  /** Есть ли на площадке rewarded-реклама (false на CrazyGames Basic Launch без рекламы). */
+  hasRewarded(): boolean;
+  showRewarded(placement: string): Promise<"rewarded" | "closed" | "error">;
+  showInterstitial(placement: string): Promise<"shown" | "skipped" | "error">;
+  supportsPurchases(): boolean;
+  getCatalog(): Promise<Product[]>;
+  purchase(productId: string): Promise<PurchaseResult>;
+  /** Необработанные покупки: игра выдаёт их при запуске и подтверждает через consume(). */
+  getPendingPurchases(): Promise<Purchase[]>;
+  /** Подтвердить выдачу покупки (Yandex: payments.consumePurchase). */
+  consume(purchase: Purchase): Promise<void>;
+  /** Облако площадки; если его нет — null (локальную копию читает сама игра). */
+  loadSave(): Promise<SaveData | null>;
+  saveSave(data: SaveData): Promise<void>;
+  onPause(cb: () => void): void;
+  onResume(cb: () => void): void;
+  /** Серверное время площадки в мс; если недоступно — Date.now(). */
+  serverTime(): Promise<number>;
+  /** Площадка просит выключить звук (CrazyGames: settings.muteAudio). */
+  isMuted(): boolean;
+}
