@@ -45,6 +45,8 @@ ITEM_SHEETS = {
 UI_SHEETS = {
     "ui_icons": (5, 4, ["energy", "coin", "gem", "star", "manor", "storage", "shop", "settings", "book", "calendar",
                         "check", "video", "hammer", "clock", "music", "sound", "tasks", "plus", "close", "back"]),
+    # Режим после финала: огонёк маяка, кубок и флажок гонки заказов, розетка за собранную цепочку.
+    "ui_icons2": (2, 2, ["lights", "cup", "flag", "rosette"]),
 }
 # Redrawn single items: these replace the frames of the same name, atlas order does not change.
 FIX_SHEETS = {"fixes": (2, 1, ["garden.5", "kitchen.3"])}
