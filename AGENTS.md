@@ -37,6 +37,7 @@ npm run play                      # сквозные сценарии в бра�
 fingers touchwin greedy tabs cloud money windows energy screens desk finale perf`).
 Снимки экранов ложатся в `art/tmp/shots/`. То же самое GitHub запускает на каждый PR; видеокарты там
 нет, поэтому скорость кадров проверяется только на компьютере.
+Ещё три сценария про генераторы, хранилище и продажу: `timers`, `room`, `undo`.
 
 ## Правила, которые нельзя нарушать
 

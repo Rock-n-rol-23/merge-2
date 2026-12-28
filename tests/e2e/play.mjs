@@ -1,5 +1,5 @@
 // Сквозные прогоны в настоящем браузере, мышью и касаниями: npm run play [-- имя ...]
-// Имена: ftue guide restart rotate abuse fingers tabs touchwin greedy cloud money windows energy screens desk timers room finale perf. Снимки — в art/tmp/shots (в git не идут).
+// Имена: ftue guide restart rotate abuse fingers tabs touchwin greedy cloud money windows energy screens desk timers room undo finale perf. Снимки — в art/tmp/shots (в git не идут).
 import { chromium } from "playwright";
 import { createServer } from "vite";
 import { mkdirSync, rmSync } from "node:fs";
@@ -528,6 +528,86 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       // «До следующего действия»: слияние снимает отмену сразу.
       await S(p, (C) => { const a = window.__game; a.g.s.board[C].p = null; a.refresh(); }, C); await place(C, "sea.2"); await place(D, "sea.2"); await sellJunk(); v = await card(); ok(!!undo(v), `${at}: после продажи есть «Вернуть»`);
       await drag(p, C, D); await p.waitForTimeout(300); v = await card(); s = await state(p); ok(s.board[D].p?.id === "sea.3" && !v.left && !undo(v), `${at}: после слияния «Вернуть» исчезло: ${JSON.stringify(v.btns)}`);
+      ok(p.errors.length === 0, `${at}: ошибки ${p.errors.slice(0, 3).join("; ")}`); await p.context().close();
+    }
+  },
+  async undo() {
+    // «Вернуть» стоит на месте всё время отмены: карточка не сужается под пальцем, на месте кнопки не появляется магазин.
+    for (const [w, h, lang] of [[360, 640, "ru"], [375, 812, "ru"], [360, 640, "en"], [640, 360, "ru"]]) {
+      const p = await open({ w, h, lang }), at = `${w}×${h} ${lang}`, SELL = lang === "ru" ? "Продать" : "Sell", tall = h > w; await grow(p, 6);
+      /** Чистое поле: Марк ждёт tools.4. На поле она, четыре лишних предмета и ящик. */
+      const [A, B, C, D, E] = await S(p, () => { const a = window.__game, g = a.g; g.s.wallet = { energy: 50, coins: 0, gems: 20, stars: 0 };
+        g.s.board.forEach((c) => { if (c.p && c.p.id !== "gen:toolbox") c.p = null; if (c.s === 1 || c.s === 2) c.s = 0; });
+        g.s.orders = [{ id: 901, slot: 0, who: "mark", items: ["tools.4"], diff: "easy", coins: 7, xp: 3, stars: 1 }];
+        const free = g.s.board.map((c, i) => (c.s === 0 && !c.p ? i : -1)).filter((i) => i >= 0).slice(0, 5);
+        ["tools.4", "sea.3", "sea.5", "sea.6", "garden.2"].forEach((id, k) => { g.s.board[free[k]].p = { uid: ++g.s.uidSeq, id }; }); a.board.select(-1); a.refresh(); return free; });
+      await p.waitForTimeout(200);
+      const press = async (sel, text) => { await p.locator(sel, text ? { hasText: text } : undefined).first().click(); await p.waitForTimeout(60); };
+      /** Где стоит «Вернуть», видны ли хранилище с магазином, широка ли карточка. */
+      const look = () => S(p, () => { const r = (q) => { const b = document.querySelector(q)?.getBoundingClientRect(); return b?.width ? { l: Math.round(b.left), r: Math.round(b.right), x: b.left + b.width / 2, y: b.top + b.height / 2 } : null; }, a = window.__game;
+        return { undo: r(".card .mini.undo"), nav: !!r(".n-storage") && !!r(".n-shop"), wide: document.querySelector(".bottom").classList.contains("focus"), left: a.g.undoLeft, open: a.win.isOpen, coins: a.g.s.wallet.coins }; });
+      /** Все места, где кнопка побывала за ms миллисекунд. */
+      const watch = async (ms) => { const seen = new Set(), t0 = Date.now(); while (Date.now() - t0 < ms) { const v = await look(); seen.add(v.undo ? `${v.undo.l}–${v.undo.r}` : "нет"); await p.waitForTimeout(40); } return [...seen]; };
+      /** Нажатие в точку через ms после того, как «Вернуть» исчезло. Отсчёт и замер идут внутри страницы: занятая машина их не растянет. Отдаёт, во что попало, где в этот миг «Продать» и виден ли магазин. */
+      const lateTap = (q, ms) => S(p, ([q, ms, SELL]) => { window.__late = new Promise((done) => { const wait = () => { if (document.querySelector(".card .mini.undo")) return void requestAnimationFrame(wait); setTimeout(() => {
+        const n = document.elementFromPoint(q.x, q.y), b = n?.closest("button") ?? n, r = [...document.querySelectorAll(".card .mini")].find((x) => x.textContent.startsWith(SELL))?.getBoundingClientRect();
+        const out = { hit: String(b?.className ?? ""), sell: r?.width ? `${Math.round(r.left)}–${Math.round(r.right)}` : "нет", nav: !!document.querySelector(".n-shop")?.getBoundingClientRect().width }; b?.click(); done(out); }, ms); }; wait(); }); }, [q, ms, SELL]);
+      const sellAt = () => S(p, (SELL) => { const r = [...document.querySelectorAll(".card .mini")].find((x) => x.textContent.startsWith(SELL))?.getBoundingClientRect(); return r?.width ? { l: Math.round(r.left), r: Math.round(r.right), x: r.left + r.width / 2, y: r.top + r.height / 2 } : null; }, SELL);
+      /** Проверка не прошла и открылось окно или пропал предмет: закрываем и ставим предмет заново, чтобы остальные проверки тоже отработали. */
+      const mend = async (i, id) => { if ((await look()).open) { await p.keyboard.press("Escape"); await p.waitForTimeout(350); } await S(p, ([i, id]) => { const a = window.__game; if (a.g.s.board[i].p?.id !== id) { a.g.s.board[i].p = { uid: ++a.g.s.uidSeq, id }; a.refresh(); } }, [i, id]); };
+      /** Время отмены выходит: на одном экране ждём по настоящим часам, на остальных переводим часы игры. */
+      const expire = async () => { if (w === 360 && lang === "ru") await p.waitForFunction(() => !document.querySelector(".card .mini.undo"), null, { timeout: 9000 * K }); else await S(p, () => { const a = window.__game; a.offset += 6000; a.g.tick(); a.refresh(); }); return S(p, () => window.__late); };
+      // 1. Продажа нужного заказу, с подтверждением: кнопка встаёт один раз; нажатие туда, где игрок её увидел, возвращает предмет.
+      await tap(p, A); await p.waitForTimeout(150); await press(".card .mini", SELL); await p.waitForTimeout(750); // защита от двойного касания проходит сама
+      await press(".card .mini.sure"); let u = (await look()).undo, seen = await watch(1300); await shot(p, `undo-sure-${w}-${lang}`);
+      ok(!!u && seen.length === 1, `${at}: после подтверждённой продажи «Вернуть» стоит на месте: ${seen.join(" → ")}`);
+      await p.mouse.click(u.x, u.y); await p.waitForTimeout(250); let s = await state(p), v = await look();
+      ok(s.board[A].p?.id === "tools.4" && v.coins === 0 && !v.open, `${at}: нажатие туда, где «Вернуть» появилось, возвращает предмет: на клетке ${s.board[A].p?.id ?? "пусто"}, окно ${v.open ? "открылось" : "закрыто"}`);
+      // 2. Вторая продажа подряд: то же самое.
+      await mend(A, "tools.4"); await p.waitForTimeout(800); await tap(p, B); await p.waitForTimeout(120); await press(".card .mini", SELL); await tap(p, C); await p.waitForTimeout(120); await press(".card .mini", SELL);
+      u = (await look()).undo; seen = await watch(1300); ok(!!u && seen.length === 1, `${at}: после второй продажи подряд «Вернуть» стоит на месте: ${seen.join(" → ")}`);
+      await p.mouse.click(u.x, u.y); await p.waitForTimeout(250); s = await state(p); v = await look();
+      ok(s.board[C].p?.id === "sea.5" && !s.board[B].p && !v.open, `${at}: после второй продажи нажатие на то же место возвращает второй предмет: на клетке ${s.board[C].p?.id ?? "пусто"}, окно ${v.open ? "открылось" : "закрыто"}`);
+      // 3. Три продажи подряд с паузами: хранилище и магазин уходят один раз и не мелькают, карточка не меняет ширину туда-сюда.
+      await mend(C, "sea.5"); await p.waitForTimeout(900); ok(!(await look()).wide, `${at}: отмена использована — карточка снова обычной ширины`);
+      await S(p, () => { window.__flips = []; const b = document.querySelector(".bottom"); new MutationObserver(() => { const f = b.classList.contains("focus"); if ((window.__flips.at(-1) ?? false) !== f) window.__flips.push(f); }).observe(b, { attributes: true, attributeFilter: ["class"] }); });
+      /** Две кнопки стоят на одном месте: нажатие в середину одной попадает в другую. */
+      const same = (a, b) => !!a && !!b && a.x > b.l && a.x < b.r && b.x > a.l && b.x < a.r, span = (a) => a ? `${a.l}–${a.r}` : "нет";
+      const stood = [];
+      for (const i of [C, D, E]) { await tap(p, i); await p.waitForTimeout(120); const arrow = (await look()).undo; await press(".card .mini", SELL); await p.waitForTimeout(800); stood.push(arrow, (await look()).undo); }
+      const flips = await S(p, () => window.__flips); u = stood[5]; await shot(p, `undo-row-${w}-${lang}`);
+      ok(flips.length <= 1 && !flips.includes(false), `${at}: три продажи подряд — карточка расширилась не больше одного раза и не сужалась: ${JSON.stringify(flips)}`);
+      ok(span(stood[3]) === span(stood[5]) && same(stood[2], stood[3]) && same(stood[4], stood[5]) && same(stood[4], stood[3]), `${at}: «Вернуть» после второй и третьей продажи на одном месте, стрелка возврата там же: ${stood.map(span).join(", ")}`);
+      // 4. Время вышло, пока выбран другой предмет: место «Вернуть» 0,7 с пустует, «Продать» рядом не переезжает. Нажатие через 0,12 с ничего не продаёт и не открывает магазин.
+      await S(p, (B) => { const a = window.__game; a.g.s.board[B].p = { uid: ++a.g.s.uidSeq, id: "sea.2" }; a.refresh(); }, B); await p.waitForTimeout(100); await tap(p, B); await p.waitForTimeout(150);
+      v = await look(); ok(same(v.undo, u) && v.left > 0, `${at}: выбран другой предмет — стрелка возврата там же, где стояло «Вернуть»: ${span(v.undo)} и ${span(u)}`);
+      const had = v.coins, stay = await sellAt(); await lateTap(v.undo, 120); let hit = await expire(); await shot(p, `undo-late-${w}-${lang}`); await p.waitForTimeout(150); s = await state(p); v = await look();
+      ok(s.board[B].p?.id === "sea.2" && v.coins === had && !v.open && !/\bnav\b|\bmini\b/.test(hit.hit), `${at}: время вышло, нажатие через 0,12 с на место «Вернуть» попадает в пустое место: «${hit.hit}», окно ${v.open ? "открылось" : "закрыто"}, монет ${v.coins}`);
+      ok(!!stay && hit.sell === `${stay.l}–${stay.r}`, `${at}: «Продать» в этот миг стоит где стояла, а не на месте «Вернуть»: ${hit.sell} и ${stay?.l}–${stay?.r}`);
+      ok(!tall || !hit.nav, `${at}: и магазин ещё не встал на место кнопки`);
+      await mend(B, "sea.2"); await p.waitForTimeout(900); v = await look(); ok(!v.wide && v.nav && await p.locator(".card .mini", { hasText: SELL }).isVisible(), `${at}: через секунду карточка обычной ширины, хранилище и магазин на месте`);
+      // 5. То же после продажи с подтверждением, когда ничего не выбрано: кнопка стояла на месте магазина.
+      await tap(p, A); await p.waitForTimeout(150); await press(".card .mini", SELL); await p.waitForTimeout(750); await press(".card .mini.sure"); u = (await look()).undo; ok(!!u && (await look()).coins === had + 5, `${at}: нужный заказу продан с подтверждением`);
+      await p.waitForTimeout(800); await lateTap(u, 120); hit = await expire(); await p.waitForTimeout(150); v = await look(); s = await state(p); // 0,8 с: защита самого нажатия «Продать» уже прошла
+      ok(!s.board[A].p && v.coins === had + 5 && !v.open && !/\bnav\b/.test(hit.hit) && (!tall || !hit.nav), `${at}: время вышло, нажатие через 0,12 с туда, где стояло «Вернуть», не открывает магазин: попало в «${hit.hit}»`);
+      await mend(B, "sea.2"); await p.waitForTimeout(900); v = await look(); ok(!v.wide && v.nav && !v.undo, `${at}: через секунду хранилище и магазин вернулись`);
+      // 6. Соседняя кнопка в эти 0,7 с работает: она не сдвигалась, глушить её незачем. Продаём, выбираем другой предмет, ждём — и сразу жмём его «Продать».
+      await tap(p, B); await p.waitForTimeout(120); await press(".card .mini", SELL); await mend(C, "sea.5"); await p.waitForTimeout(100); await tap(p, C); await p.waitForTimeout(150);
+      const mine = await sellAt(), was = (await look()).coins; await lateTap(mine, 120); hit = await expire(); await p.waitForTimeout(150); s = await state(p); v = await look();
+      ok(/\bmini\b/.test(hit.hit) && !s.board[C].p && v.coins === was + 8 && !!v.undo, `${at}: время прошлой отмены вышло — «Продать» выбранного предмета срабатывает с первого нажатия: попало в «${hit.hit}», монет ${v.coins} при ${was}`);
+      await p.waitForTimeout(800); ok(same((await look()).undo, v.undo), `${at}: и новое «Вернуть» стоит на месте`);
+      // 7. Предмет потянули и отпустили на месте: карточка сразу такая же, как до касания, а не меняется сама со следующей секундой.
+      await mend(D, "sea.6"); await mend(E, "garden.2"); await p.waitForTimeout(100); await tap(p, E); await p.waitForTimeout(120); await press(".card .mini", SELL); await tap(p, D); await p.waitForTimeout(150);
+      const before = (await look()).undo, q = await pos(p, D); await p.mouse.move(q.x, q.y); await p.mouse.down(); await p.mouse.move(q.x + 24, q.y - 24, { steps: 3 }); await p.waitForTimeout(120); await p.mouse.move(q.x, q.y, { steps: 3 }); await p.mouse.up(); await p.waitForTimeout(120);
+      seen = await watch(1200); s = await state(p); v = await look();
+      ok(s.board[D].p?.id === "sea.6" && v.left > 0 && seen.length === 1 && seen[0] === span(before), `${at}: предмет потянули и вернули — стрелка возврата сразу на прежнем месте и сама не переезжает: ${seen.join(" → ")} при ${span(before)}, отмене осталось ${v.left} мс`);
+      // 8. Вопрос о продаже ушёл сам (заказ сдан или сменился): 0,7 с карточка не сужается и не слушает нажатия — на месте «Оставить» не оказывается ни «Убрать», ни хранилище.
+      await S(p, () => { const a = window.__game; a.offset += 6000; a.g.tick(); a.refresh(); }); await mend(A, "tools.4"); await p.waitForTimeout(800); await tap(p, A); await p.waitForTimeout(150); await press(".card .mini", SELL); await p.waitForTimeout(750);
+      const keep = await S(p, () => { const r = document.querySelector(".card .mini.keep")?.getBoundingClientRect(); return r?.width ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null; }), kept = (await state(p)).storage.items.length; ok(!!keep, `${at}: игра переспросила про продажу нужного заказу`);
+      const gone = await S(p, (q) => new Promise((done) => { const a = window.__game; a.g.s.orders = []; a.refresh(); setTimeout(() => { const n = document.elementFromPoint(q.x, q.y), b = n?.closest("button") ?? n; b?.click(); done(String(b?.className ?? "")); }, 120); }), keep ?? { x: 0, y: 0 });
+      await p.waitForTimeout(200); s = await state(p); v = await look();
+      ok(s.board[A].p?.id === "tools.4" && s.storage.items.length === kept && !v.open && !/\bnav\b/.test(gone), `${at}: заказ ушёл, нажатие через 0,12 с на место «Оставить» ничего не убирает, не продаёт и не открывает: попало в «${gone}», на клетке ${s.board[A].p?.id ?? "пусто"}, в хранилище ${s.storage.items.length}, окно ${v.open ? "открылось" : "закрыто"}`);
+      const bad = await audit(p, ".bottom"); ok(!bad.length, `${at}, нижняя панель: ${bad.slice(0, 5).join(" | ")}`);
       ok(p.errors.length === 0, `${at}: ошибки ${p.errors.slice(0, 3).join("; ")}`); await p.context().close();
     }
   },

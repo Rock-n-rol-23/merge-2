@@ -401,7 +401,7 @@ describe("пузырь, хранилище, сундук, покупки", () =>
     expect(g.slotPrice()).toEqual({ cur: "gems", n: S.gemPrices[0] }); expect(g.buySlot()).toBe(false); // монеты кристаллы не заменяют
     g.s.storage.slots = S.max; expect(g.slotPrice()).toBeNull();
   });
-  it("по боту: первая ячейка за монеты покупается в первый день, нужное заказам не продаётся, тупиков нет", () => {
+  it("по боту: первая ячейка за монеты покупается в первый день, тупиков нет", () => {
     const report: string[] = [];
     for (const seed of [1, 2, 3]) {
       const clock = new Clock(), { g } = game(seed, clock);
@@ -421,10 +421,50 @@ describe("пузырь, хранилище, сундук, покупки", () =>
       const r = playToEnd(g, clock);
       report.push(`seed ${seed}: монет после сессий первого дня ${coins.join(" / ")}; ячеек за монеты в первый день ${slots} (первая — в сессии ${first}); продаж ${sells}, из них нужного заказам ${needed}, переспросов ${asks}; пузырей ${shown}, выкуплено ${kept}, лопнуло ${popped}; ремонтов ${r.done}/${TASKS.length}`);
       expect(slots, report.at(-1)).toBeGreaterThanOrEqual(1);
+      // Этот бот не продаёт вовсе (продаж 0): поле у него не заполняется даже с занятым хранилищем. Поэтому ноль
+      // проданного нужного здесь ничего не говорит о правиле — его проверяет бот-продавец в следующем тесте.
       expect(needed, report.at(-1)).toBe(0);
       expect(r.done, report.at(-1)).toBe(TASKS.length);
     }
-    console.log("хранилище, продажа и пузыри\n" + report.join("\n"));
+    console.log("хранилище, продажа и пузыри (этот бот не продаёт; пузыри он не выкупает, их доля — из аналитики)\n" + report.join("\n"));
+  }, 60000);
+  it("по боту-продавцу: задание «продать 5» он закрывает самым дорогим — нужное заказам уходит только без подтверждения", () => {
+    // Повод продавать даёт сама игра: ежедневное задание «продать 5 предметов». Продавец перед сессией продаёт самое
+    // дорогое на поле и на заказы не смотрит. sure = false — как нажимает игрок: на вопрос он не отвечает «Продать».
+    // sure = true — то же самое без правила: так игра вела себя, пока не переспрашивала.
+    const play = (seed: number, sure: boolean) => {
+      const clock = new Clock(), { g } = game(seed, clock), start = clock.t;
+      let asks = 0, sells = 0, needed = 0;
+      g.on((e: GameEvent) => { if (e.t === "ask") asks++; if (e.t === "remove" && e.how === "sell") { sells++; if (e.needed) needed++; } });
+      while (g.nextTask() && clock.t - start <= 60 * 86400e3) {
+        g.tick();
+        const task = g.s.daily.tasks.find((x) => x.id === "sell");
+        if (task && !task.done) {
+          const dear = g.s.board.map((c, i) => ({ i, coins: c.s === CellState.Open && c.p ? g.sellPrice(c.p.id) : 0 })).filter((x) => x.coins).sort((a, b) => b.coins - a.coins);
+          for (const { i } of dear) { if (task.done) break; g.sell(i, sure); }
+        }
+        playToEnd(g, clock, { maxDays: 0, sessionsPerDay: 4 }); // одна сессия и пауза до следующей
+      }
+      return { asks, sells, needed, done: g.s.manor.done.length, days: (clock.t - start) / 86400e3 };
+    };
+    const goal = B.dailyTasks.pool.find((x) => x.id === "sell")!.goal, report: string[] = [], seeds = [1, 2, 3, 4, 5, 6];
+    const sum = { sells: 0, asks: 0, blind: 0 };
+    for (const seed of seeds) {
+      const asked = play(seed, false), blind = play(seed, true);
+      const line = (r: typeof asked) => `продаж ${r.sells}, из них нужного заказам ${r.needed}, переспросов ${r.asks}, ремонтов ${r.done}/${TASKS.length} за ${r.days.toFixed(1)} дн.`;
+      report.push(`seed ${seed}: с подтверждением — ${line(asked)}; без него — ${line(blind)}`);
+      expect(asked.needed, report.at(-1)).toBe(0); // без ответа «Продать» нужное не уходит
+      expect(asked.done, report.at(-1)).toBe(TASKS.length); // вопрос не создаёт тупик
+      expect(blind.asks, report.at(-1)).toBe(0);
+      sum.sells += asked.sells; sum.asks += asked.asks; sum.blind += blind.needed;
+    }
+    // Замер не пустой: бот действительно продаёт, натыкается на нужное заказу, и без правила оно уходило бы.
+    // Суммы по всем прогонам, а не по каждому: в отдельной игре задание «продать» может выпасть редко.
+    expect(sum.sells, report.join("\n")).toBeGreaterThanOrEqual(goal * seeds.length);
+    expect(sum.asks, report.join("\n")).toBeGreaterThan(0);
+    expect(sum.blind, report.join("\n")).toBeGreaterThan(0);
+    report.push(`всего: с подтверждением продаж ${sum.sells}, нужного заказам 0, переспросов ${sum.asks}; без подтверждения нужного заказам продано ${sum.blind}`);
+    console.log("продажа по боту-продавцу\n" + report.join("\n"));
   }, 60000);
   it("одновременно открывается один сундук с таймером", () => {
     const { g, clock } = empty();

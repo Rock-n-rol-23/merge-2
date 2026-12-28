@@ -231,16 +231,19 @@ export class Windows {
   }
 }
 
-/** Карточка выбранного предмета в нижней панели. ask — игра переспросила про продажу предмета, который ждёт заказ. */
-export function itemCard(g: Game, i: number, act: { do(name: string): void; ads: boolean; ask?: boolean }): (Node | null)[] {
-  const c = g.cell(i), p = c?.p, undo = g.undoLeft > 0;
+/**
+ * Карточка выбранного предмета в нижней панели. ask — игра переспросила про продажу предмета, который ждёт заказ.
+ * gap — время отмены только что вышло: место «Вернуть» ненадолго остаётся пустым, соседние кнопки не переезжают под палец.
+ */
+export function itemCard(g: Game, i: number, act: { do(name: string): void; ads: boolean; ask?: boolean; gap?: boolean }): (Node | null)[] {
+  const c = g.cell(i), p = c?.p, undo = g.undoLeft > 0, slot = undo || !!act.gap;
   const b = (name: string, label: string, ic?: string, n?: number, cls = "") => el("button", { class: `mini ${cls}`, onclick: () => act.do(name) }, el("span", {}, label), ic ? el("span", { class: "cost" }, icon(ic), n ? String(n) : null) : null);
-  if (!p || c.s === 3 || c.s === 2) return undo ? [el("span", { class: "hint grow" }, ""), b("undo", t("card.undo"), "back", undefined, "undo")] : [el("span", { class: "hint grow" }, t(c?.s === 3 ? "toast.locked" : "card.empty"))];
+  if (!p || c.s === 3 || c.s === 2) return slot ? [el("span", { class: "hint grow" }, ""), undo ? b("undo", t("card.undo"), "back", undefined, "undo") : null] : [el("span", { class: "hint grow" }, t(c?.s === 3 ? "toast.locked" : "card.empty"))];
   const now = g.now;
   let name = pieceName(p.id), sub = "";
   const btns: (Node | null)[] = [];
   // Пока рядом стоит «Вернуть», места меньше: в подписи остаётся одно время — то же, что на самом предмете.
-  const when = (key: string, ms: number) => undo ? fmtTime(ms) : t(key, { t: fmtTime(ms) });
+  const when = (key: string, ms: number) => slot ? fmtTime(ms) : t(key, { t: fmtTime(ms) });
   if (c.s === 1) sub = t("toast.webbed");
   else if (p.bubbleUntil) {
     sub = when("card.bubble", p.bubbleUntil - now);
@@ -260,11 +263,12 @@ export function itemCard(g: Game, i: number, act: { do(name: string): void; ads:
     const needed = !cfg.collect && !!g.neededBy(i);
     sub = needed ? t("card.needed") : max ? t("card.max") : t("card.level", { n: lv });
     if (cfg.collect) btns.push(b("collect", t("card.collect"), undefined, undefined, "cta"));
-    else if (needed && act.ask) { name = t("card.needed"); sub = undo ? "" : t("card.sellSure"); btns.push(b("keep", t("card.keep"), undefined, undefined, "keep"), b("sellSure", t("card.sell"), "coin", g.sellPrice(p.id), "sure")); }
+    else if (needed && act.ask) { name = t("card.needed"); sub = t("card.sellSure"); btns.push(b("keep", t("card.keep"), undefined, undefined, "keep"), b("sellSure", t("card.sell"), "coin", g.sellPrice(p.id), "sure")); }
     else btns.push(b("store", t("card.store"), "storage", undefined, "roomy"), b("sell", t("card.sell"), "coin", g.sellPrice(p.id)));
   }
   // Выбран другой предмет: его кнопки остаются, возврат продажи — стрелкой рядом.
   if (undo) btns.push(el("button", { class: "mini undo", "aria-label": t("card.undo"), onclick: () => act.do("undo") }, icon("back")));
+  else if (act.gap) btns.push(el("span", { class: "gap" }));
   const tight = p.readyAt || p.bubbleUntil || p.opensAt;
-  return [item(p.id, "pic"), el("span", { class: tight ? undo ? "grow txt tight short" : "grow txt tight" : "grow txt" }, el("b", {}, name), el("small", {}, sub)), ...btns];
+  return [item(p.id, "pic"), el("span", { class: tight ? slot ? "grow txt tight short" : "grow txt tight" : "grow txt" }, el("b", {}, name), el("small", {}, sub)), ...btns];
 }

@@ -131,7 +131,9 @@ export class App {
     this.host.append(this.frame);
     this.board = new BoardView(this.st, this.fx, g, this.hit, {
       select: () => { this.askSell = 0; this.drawCard(); }, tap: (i, dbl) => this.tapPiece(i, dbl), dropOutside: (i) => this.storeAt(i), overOutside: (i, p, out) => this.overStorage(i, p, out),
-      busy: () => this.screen !== "board" || this.win.isOpen || this.inDialog, pick: () => { this.audio.pick(); this.bottom.classList.remove("focus"); }, put: () => this.audio.put(), back: () => this.audio.back(),
+      busy: () => this.screen !== "board" || this.win.isOpen || this.inDialog, pick: () => { this.audio.pick(); this.bottom.classList.remove("focus"); }, put: () => this.audio.put(),
+      // Предмет вернулся на место: карточка сразу принимает прежний вид, а не со следующей секундой — иначе кнопки переехали бы уже под пальцем.
+      back: () => { this.audio.back(); this.drawCard(); },
     });
     this.board.newText = () => t("new.badge");
     this.board.timeText = fmtTime;
@@ -246,15 +248,27 @@ export class App {
     return t(this.lesson().key);
   }
   private drawCard() {
-    const tip = this.coach(), p = this.g.cell(this.board.selected)?.p;
+    const tip = this.coach(), p = this.g.cell(this.board.selected)?.p, undo = this.g.undoLeft > 0;
     // Вопрос про продажу относится к одному предмету и только пока он нужен заказу.
     const ask = !!p && p.uid === this.askSell && !!this.g.neededBy(this.board.selected);
+    // Карточка изменилась сама, без нажатия: вышло время отмены или ушёл заказ, про который был вопрос. Палец уже мог
+    // идти к «Вернуть» или к ответу, поэтому 0,7 с карточка не меняет ширину. Место ушедшего «Вернуть» это время пустует,
+    // соседние кнопки стоят где стояли и работают; ответы на снятый вопрос сменились на месте — их нажатия глушим.
+    const late = !undo && this.undoEnd > 0 && this.g.now >= this.undoEnd, dropped = !ask && this.askSell > 0, now = performance.now();
+    this.undoEnd = undo ? this.g.now + this.g.undoLeft : 0;
+    // Карточка обновляется раз в секунду, а «Вернуть» должно уйти ровно тогда, когда перестало работать.
+    clearTimeout(this.undoTimer); if (undo) this.undoTimer = window.setTimeout(() => this.drawCard(), this.g.undoLeft + 20);
     if (!ask) this.askSell = 0;
+    if (late) this.holdUntil = now + 700;
+    if (dropped) this.cardLock = now + 700;
+    if (late || dropped) setTimeout(() => this.drawCard(), 720);
+    const gap = !undo && now < this.holdUntil;
     this.bottom.classList.toggle("learn", !!tip);
     // Карточке нужно место: у предмета таймер, вопрос про продажу или рядом стоит «Вернуть».
-    this.bottom.classList.toggle("focus", !tip && !this.board.dragging && (!!p && !!(ask || this.g.undoLeft > 0 || p.readyAt || p.bubbleUntil || (p.opensAt ?? 0) > this.g.now)
-      // Сразу после нажатия кнопки не сдвигаем: второе нажатие попало бы в магазин.
-      || (performance.now() < this.cardLock && this.bottom.classList.contains("focus"))));
+    this.bottom.classList.toggle("focus", !tip && !this.board.dragging && (!!p && !!(ask || undo || p.readyAt || p.bubbleUntil || (p.opensAt ?? 0) > this.g.now)
+      // Широкая карточка не сужается, пока в ней стоит «Вернуть»: кнопка не уезжает из-под пальца, а на её месте
+      // не появляется магазин. Сразу после нажатия кнопки тоже не сдвигаем: второе нажатие попало бы в магазин.
+      || (this.bottom.classList.contains("focus") && (undo || gap || now < this.cardLock))));
     if (tip) {
       if (this.card.dataset.tip === tip) return;
       this.card.dataset.tip = tip;
@@ -263,9 +277,12 @@ export class App {
       return;
     }
     delete this.card.dataset.tip;
-    const kids = itemCard(this.g, this.board.selected, { do: (n) => this.cardAction(n), ads: this.ads?.available ?? false, ask }).filter((x): x is Node => !!x);
+    const kids = itemCard(this.g, this.board.selected, { do: (n) => this.cardAction(n), ads: this.ads?.available ?? false, ask, gap }).filter((x): x is Node => !!x);
     if (this.card.querySelector("button:active")) return;
     this.card.replaceChildren(...kids);
+    // Рядом с «Вернуть» вопросу «Продать?» бывает тесно. Обрезанным его не показываем: остаются причина и два ответа.
+    const q = ask && (undo || gap) ? this.card.querySelector(".txt small") : null;
+    if (q && q.scrollWidth > q.clientWidth) q.textContent = "";
   }
   private second() {
     if (this.cloudOk) this.slept(); else this.beat = Date.now();
@@ -419,6 +436,11 @@ export class App {
   private cardLock = 0;
   /** uid предмета, про продажу которого игра переспросила. */
   private askSell = 0;
+  /** Когда выйдет время отмены, показанной в карточке: так истёкшую отмену отличаем от снятой действием игрока. */
+  private undoEnd = 0;
+  private undoTimer = 0;
+  /** До этого времени после истёкшей отмены карточка держит ширину и пустое место на месте «Вернуть». */
+  private holdUntil = 0;
   private cardAction(name: string) {
     // Кнопки меняются на месте: второе нажатие двойного щелчка попало бы уже в другую, платную.
     const now = performance.now(); if (now < this.cardLock) return;
@@ -431,7 +453,8 @@ export class App {
       case "sell": g.sell(i); break; // нужное заказу игра не продаст, а переспросит: см. событие ask
       case "sellSure": g.sell(i, true); break;
       case "keep": break;
-      case "undo": if (!g.undo()) this.toast(t("toast.noCoins")); break;
+      // Время вышло в самый момент нажатия: кнопка просто уходит, монеты тут ни при чём.
+      case "undo": if (g.undoLeft > 0 && !g.undo()) this.toast(t("toast.noCoins")); break;
       case "store": this.storeAt(i); break;
       case "collect": g.collect(i); break;
       case "open": this.openChest(i); break;
@@ -647,7 +670,7 @@ export class App {
     if (this.screen === "board" && !this.win?.isOpen && !this.inDialog && !document.hidden && !this.ads?.busy && !this.buying && !this.wiped) this.pf.gameplayStart(); else this.pf.gameplayStop();
   }
   private bindSystem() {
-    this.hit.addEventListener("pointerdown", () => { this.cardLock = 0; });
+    this.hit.addEventListener("pointerdown", () => { this.cardLock = 0; this.holdUntil = 0; });
     const input = () => { this.lastInput = performance.now(); this.quiet("blur", false); this.audio.unlock(); this.board.stopHint(); this.orders.root.classList.remove("nudge"); };
     addEventListener("pointerdown", input, true); addEventListener("keydown", input, true);
     addEventListener("pointermove", (e) => { if (e.buttons) this.lastInput = performance.now(); }, true);
