@@ -130,6 +130,8 @@ export class App {
     this.gift.append(icon("plus", "tick")); this.gift.setAttribute("aria-label", t("toast.gift"));
     this.gift.addEventListener("click", () => { this.audio.unlock(); g.placePending(); });
     this.sceneHit.addEventListener("click", () => this.manor.tap());
+    // Удержанная клавиша листает одну реплику, а не весь разговор: повторы нажатия до кнопки не доходят.
+    this.dialog.addEventListener("keydown", (e) => { if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault(); });
     this.frame.prepend(this.hud.root, this.orders.root, this.hit, this.bottom, this.head, this.sceneHit, this.panel);
     this.frame.append(this.gift, this.toasts, this.dialog, this.hold);
     this.win = new Windows(g, {
@@ -548,12 +550,20 @@ export class App {
     await this.ads.interstitial("repair");
   }
 
-  /** Секунда тишины после ремонта: ни разговор, ни реклама не закрывают то, что только что починили. Касание или клавиша пропускают. */
+  /** Секунда тишины после ремонта: ни разговор, ни реклама не закрывают то, что только что починили. Касание, Enter, пробел или Escape пропускают. */
   private async admire() {
     const skip = () => this.manor.tap();
-    this.hold.hidden = false; this.hold.onclick = skip; addEventListener("keydown", skip, true);
+    // Клавиша закрывает только паузу. Разговор открывается и берёт фокус раньше, чем браузер доведёт нажатие до конца,
+    // и без preventDefault тот же Enter достался бы кнопке реплики: первую реплику игрок бы не увидел.
+    // Tab и сочетания клавиш паузу не трогают: у них своя работа.
+    const key = (e: KeyboardEvent) => {
+      if (!["Enter", " ", "Escape"].includes(e.key) || e.ctrlKey || e.metaKey || e.altKey) return;
+      e.preventDefault();
+      if (!e.repeat) skip();
+    };
+    this.hold.hidden = false; this.hold.onclick = skip; addEventListener("keydown", key, true);
     await this.manor.admire(ADMIRE_MS);
-    this.hold.hidden = true; this.hold.onclick = null; removeEventListener("keydown", skip, true);
+    this.hold.hidden = true; this.hold.onclick = null; removeEventListener("keydown", key, true);
   }
 
   // ───────── сюжет ─────────
