@@ -277,6 +277,13 @@ export class Game {
   private chestTip(p: Piece) {
     if (isChest(p.id) && !this.s.stats.chests) this.emit({ t: "toast", key: "toast.chestHint" });
   }
+  /**
+   * Подсказка про сундук всё ещё нужна: он лежит на поле нетронутым, а игрок ни одного не открывал.
+   * Считается по сохранению, поэтому не теряется, если игру закрыли раньше, чем подсказку показали.
+   */
+  chestTipDue(): boolean {
+    return !this.s.stats.chests && this.s.board.some((c) => c.s === CellState.Open && !!c.p && isChest(c.p.id) && !c.p.opensAt);
+  }
   placePending(): boolean {
     this.tick();
     const i = this.freeCell(Math.floor(CELLS / 2));

@@ -108,7 +108,10 @@ export class App {
     for (const s of [2, 6, 12, 25, 60]) setTimeout(() => void this.purchasesInit(), s * 1000);
     if (this.cloudOk) void this.purchasesInit(); else setTimeout(() => void this.syncCloud(), 5000);
     // Незаконченная сцена (закрыли игру посреди диалога) продолжится на экране усадьбы.
-    if (this.pendingScene()) this.queue.push(() => void this.goManor().then(() => this.playScenes()));
+    // Подсказка про первый сундук считается по сохранению: игру могли закрыть раньше, чем её показали.
+    // Она ждёт конца сцены и возврата на поле, как любая новость.
+    const chestTip = () => { if (this.g.chestTipDue()) this.toast(t("toast.chestHint"), true); };
+    if (this.pendingScene()) this.queue.push(() => void this.goManor().then(() => this.playScenes()).then(chestTip)); else chestTip();
     setInterval(() => this.second(), 1000);
     setInterval(() => this.pump(), 200);
     void this.manor.preload(this.zoneNow());
@@ -251,8 +254,10 @@ export class App {
    */
   private lesson(): { key: string; to: "pair" | "manor" | "order" | "gen" } {
     const g = this.g, step = g.s.ftue.step, pair = !!g.hint();
-    if (step <= 2 && pair) return { key: `coach.merge${step}`, to: "pair" };
+    // Звёзд уже хватает, даже если три первых мерджа не закончены (заказ сдан раньше): зовём чинить,
+    // как и подсказка «Почините крыльцо» на панели заказов. После ремонта обучение вернётся к мерджам.
     if (g.canRepair()) return { key: "coach.repair", to: "manor" };
+    if (step <= 2 && pair) return { key: `coach.merge${step}`, to: "pair" };
     if (this.orders.ready) return { key: "coach.order", to: "order" };
     if (step === 3) return { key: "coach.gen", to: "gen" };
     if (pair) return { key: "coach.collect", to: "pair" };

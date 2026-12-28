@@ -67,6 +67,8 @@ const audit = (p, scope) => S(p, (sel) => {
   }
   return [...new Set(bad)];
 }, scope);
+/** Карточка следующей задачи на экране усадьбы: название, цена, целиком ли она во фрейме и не закрыта ли чем-то (края, название, цена, кнопка). */
+const taskCard = (p) => S(p, () => { const n = document.querySelector(".mpanel .task"), f = document.querySelector(".frame").getBoundingClientRect(), r = n.getBoundingClientRect(), price = n.querySelector(".rws .rw"), mid = (e) => { const q = e.getBoundingClientRect(); return [q.left + q.width / 2, q.top + q.height / 2]; }, cx = r.left + r.width / 2, cy = r.top + r.height / 2, pts = [[cx, r.top + 3], [cx, r.bottom - 3], [r.left + 3, cy], [r.right - 3, cy], mid(n.querySelector("b")), mid(price), mid(n.querySelector("button"))]; return { title: n.querySelector("b").textContent, price: price?.textContent ?? "", star: !!price?.querySelector(".ic"), inside: r.top >= f.top - 1 && r.left >= f.left - 1 && r.right <= f.right + 1 && r.bottom <= f.bottom + 1, clear: pts.every(([x, y]) => n.contains(document.elementFromPoint(x, y))), shown: n.checkVisibility({ visibilityProperty: true, opacityProperty: true }) }; });
 
 /**
  * Диалог и панель задачи (DES-02). Меряем настоящие прямоугольники с экрана, поэтому раскладка может быть любой;
@@ -163,6 +165,9 @@ const tests = {
     await p.locator(".repair").dblclick(); await p.waitForTimeout(900); await shot(p, "restore-1"); await p.waitForTimeout(700); await shot(p, "restore-2");
     await p.waitForSelector(".dialog:visible", { timeout: 6000 * K }); s = await state(p); ok(s.manor.done.length === 1, "двойное нажатие чинит один раз");
     ok(Date.now() - t0 < 60000, "первый ремонт быстрее минуты действий"); await shot(p, "dialog"); ok((await audit(p, ".dialog")).length === 0, "диалог: " + (await audit(p, ".dialog")));
+    // После первого ремонта и диалога следующая задача «Починить дверь» видна целиком и показывает цену в звёздах.
+    await endTalk(p); await p.waitForTimeout(350); const door = await taskCard(p);
+    ok(door.title === "Починить дверь" && door.shown && door.inside && door.clear, `после первого ремонта и диалога карточка «Починить дверь» видна целиком: ${JSON.stringify(door)}`); ok(door.star && door.price === "0/1", `карточка показывает цену в звёздах: «${door.price}»`);
     await endTalk(p); await p.waitForTimeout(300); await shot(p, "manor-after"); ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
   },
   async restart() {
@@ -189,6 +194,15 @@ const tests = {
       ok(now.wallet.stars === old.wallet.stars && now.wallet.coins === old.wallet.coins && now.wallet.gems === old.wallet.gems && now.player.level === old.player.level, `старое сохранение (${name}): кошелёк и уровень те же`);
       ok(now.stats.chests === 0 && q.errors.length === 0, `старое сохранение (${name}): новое поле получило значение по умолчанию, ошибок нет: ${q.errors.join("; ")}`); await q.context().close();
     }
+    // Игру закрыли между последним ремонтом главы 1 и возвратом на поле: сундук остался, и подсказка, как его открыть, не пропала.
+    const ctx2 = await browser.newContext({ viewport: { width: 375, height: 667 }, deviceScaleFactor: 2 }); p = await open({ ctx: ctx2 }); await grow(p, 17);
+    await S(p, () => { const a = window.__game, g = a.g, t = g.nextTask(); g.s.story.seen = g.s.story.seen.filter((x) => x !== "ch1.end"); g.s.wallet.stars = t.stars; g.s.wallet.coins = Math.max(g.s.wallet.coins, t.coins); a.persist(); return a.goManor(); }); await p.waitForTimeout(400);
+    await p.locator(".repair").click(); await p.waitForTimeout(300); await p.reload(); await p.waitForFunction(() => window.__game?.hud, null, { timeout: 20000 * K }); let st = await state(p);
+    ok(st.manor.done.length === 18 && st.board.some((c) => c.p?.id.startsWith("chest:")) && st.stats.chests === 0, `конец главы 1 пережил перезагрузку: ремонтов ${st.manor.done.length}, сундук на поле, ни одного ещё не открывали`);
+    const told = p.locator(".toast", { hasText: "Нажмите на него дважды" }); await p.waitForSelector(".dialog:visible", { timeout: 6000 * K }); ok(!(await told.count()), "пока идёт сцена, подсказка про сундук не лежит поверх неё");
+    for (let i = 0; i < 6 && await p.locator(".dialog").isVisible(); i++) { await endTalk(p); await p.waitForTimeout(300); }
+    ok(!(await told.count()), "на экране усадьбы подсказки про сундук ещё нет"); await S(p, () => window.__game.goBoard());
+    await told.waitFor({ timeout: 6000 * K }).then(() => ok(true), () => ok(false, "после перезагрузки посреди конца главы 1 подсказка про первый сундук пропала")); await shot(p, "chest-hint-reload"); ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await ctx2.close();
   },
   async guide() {
     // Первый вход без ?lang: своя страница открывается по-русски даже в английском браузере.
@@ -213,6 +227,16 @@ const tests = {
     // Рука после поворота и после «Назад» показывает туда, куда надо.
     await p.setViewportSize({ width: 640, height: 360 }); await p.waitForTimeout(2600); const hand = await S(p, () => { const a = window.__game, h = a.board.hand, b = document.querySelector(".n-manor").getBoundingClientRect(); return h.visible && Math.hypot(h.x - b.x - b.width / 2, h.y - b.y - b.height / 2) < 12; }); ok(hand, "после поворота рука на кнопке «Усадьба»");
     ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await ctx.close();
+    // Заказ сдан сразу после первого мерджа (так играет и бот): звезда на руках. Панель, подсказка внизу и рука зовут в одно место — в усадьбу, а не к следующей паре.
+    const q = await open(), say = () => q.locator(".coach p").innerText(), handAt = (sel) => S(q, (x) => { const h = window.__game.board.hand, f = document.querySelector(".frame").getBoundingClientRect(), b = document.querySelector(x).getBoundingClientRect(); return h.visible && Math.hypot(h.x + f.left - b.x - b.width / 2, h.y + f.top - b.y - b.height / 2) < 14; }, sel);
+    await drag(q, ...(await S(q, () => window.__game.g.hint()))); await q.waitForTimeout(250); await q.locator(".order.ready").first().click(); await q.waitForTimeout(900);
+    const early = await S(q, () => { const g = window.__game.g; return { step: g.s.ftue.step, can: g.canRepair(), pair: !!g.hint(), panel: document.querySelector(".order.tip")?.textContent ?? "" }; });
+    ok(early.step === 1 && early.can && early.pair && early.panel === "Почините крыльцо", `заказ сдан после первого мерджа: чинить можно, пара на поле ещё есть, на панели «${early.panel}» (${JSON.stringify(early)})`);
+    ok(/Усадьба/.test(await say()), `панель зовёт чинить крыльцо, и подсказка внизу говорит то же: «${await say()}»`); await shot(q, "coach-early");
+    await q.waitForFunction(() => window.__game.board.handShown, null, { timeout: 5000 * K }).catch(() => {}); await q.waitForTimeout(250); ok(await handAt(".n-manor"), "рука показывает на кнопку «Усадьба»");
+    // После раннего ремонта обучение возвращается к мерджам, и к усадьбе больше не зовёт.
+    await q.locator(".order.tip").click(); await q.waitForFunction(() => window.__game.screen === "manor", null, { timeout: 5000 * K }); await q.waitForTimeout(400); await q.locator(".repair").click(); await q.waitForSelector(".dialog:visible", { timeout: 8000 * K }); await endTalk(q); await q.waitForTimeout(300); await S(q, () => window.__game.goBoard()); await q.waitForTimeout(600);
+    ok((await state(q)).manor.done.length === 1 && /Соедините ещё пару/.test(await say()) && !(await q.locator(".order.tip").count()), `после раннего ремонта обучение продолжается с мерджей: «${await say()}»`); ok(q.errors.length === 0, "ошибки: " + q.errors.join("; ")); await q.context().close();
   },
   async rotate() {
     // Экран меняется в любой момент ремонта: сцена доигрывает, игра отвечает.
@@ -314,6 +338,7 @@ const tests = {
       await ctx.addInitScript((n) => { let x = n; Math.random = () => (x = (x * 16807) % 2147483647) / 2147483647; }, seed * 7919);
       const p = await open({ ctx, lang }), at = `${w}×${h} №${seed}`, most = [0, 0, 0];
       let sec = 0, acts = 0, t1 = 0, a1 = 0, t2 = 0, least = 9, tip = "", tipGo = false, chest = false, door = null, stars = null;
+      let coach = null;
       for (let i = 0; i < 200 && !t2; i++) {
         const s = await S(p, () => { const a = window.__game, g = a.g; return { done: g.s.manor.done.length, seen: g.s.story.seen.includes("porch.door"), playing: a.manor.playing, win: a.win.isOpen, talk: a.inDialog, screen: a.screen, can: g.canRepair(), ready: !!a.orders.ready, pair: g.hint(), chest: [...g.s.board.map((c) => c.p), ...g.s.pending].some((x) => x?.id.startsWith("chest:")), stars: g.s.orders.some((o) => o.stars > 0), cards: [...document.querySelectorAll(".orders > .order:not(.tip)")].filter((n) => !n.inert).length, tip: document.querySelector(".order.tip")?.textContent ?? "" }; });
         chest ||= s.chest;
@@ -325,12 +350,13 @@ const tests = {
         if (s.win) { await p.keyboard.press("Escape"); await p.waitForTimeout(250); continue; }
         if (s.screen === "manor") {
           // После первого ремонта и диалога следующая задача видна целиком и показывает цену в звёздах.
-          if (s.done === 1 && !door) { await p.waitForTimeout(350); door = await S(p, () => { const n = document.querySelector(".mpanel .task"), f = document.querySelector(".frame").getBoundingClientRect(), r = n.getBoundingClientRect(), price = n.querySelector(".rws .rw"), mid = (e) => { const q = e.getBoundingClientRect(); return [q.left + q.width / 2, q.top + q.height / 2]; }, cx = r.left + r.width / 2, cy = r.top + r.height / 2, pts = [[cx, r.top + 3], [cx, r.bottom - 3], [r.left + 3, cy], [r.right - 3, cy], mid(n.querySelector("b")), mid(price), mid(n.querySelector("button"))]; return { title: n.querySelector("b").textContent, price: price?.textContent ?? "", star: !!price?.querySelector(".ic"), inside: r.top >= f.top - 1 && r.left >= f.left - 1 && r.right <= f.right + 1 && r.bottom <= f.bottom + 1, clear: pts.every(([x, y]) => n.contains(document.elementFromPoint(x, y))), shown: n.checkVisibility({ visibilityProperty: true, opacityProperty: true }) }; }); if (seed === 1) await shot(p, "pace-door"); }
+          if (s.done === 1 && !door) { await p.waitForTimeout(350); door = await taskCard(p); if (seed === 1) await shot(p, "pace-door"); }
           if (s.can) await p.locator(".repair").click(); else await p.locator(".mhead .round").click(); await p.waitForTimeout(600); continue;
         }
         const k = Math.min(s.done, 2); most[k] = Math.max(most[k], s.cards); least = Math.min(least, s.cards + (s.tip ? 1 : 0));
         if (s.done === 1) stars ??= s.stars;
         if (s.tip && !tip) { tip = s.tip; await p.waitForTimeout(400); const bad = await audit(p, ".orders"); ok(!bad.length, `${at}: подсказка на панели заказов: ${bad.join(" | ")}`); await shot(p, `pace-tip-${w}`); }
+        if (s.tip && coach === null) coach = await S(p, () => document.querySelector(".coach p")?.textContent ?? "");
         if (s.ready) { await p.locator(".order.ready").first().click(); await p.waitForTimeout(900); continue; }
         if (s.can && s.tip) { await p.locator(".order.tip").click(); tipGo = await p.waitForFunction(() => window.__game.screen === "manor", null, { timeout: 5000 * K }).then(() => true, () => false); await p.waitForTimeout(400); continue; }
         if (s.can) { await p.locator(".n-manor").click(); await p.waitForTimeout(700); continue; }
@@ -340,6 +366,7 @@ const tests = {
       console.log(`  ${at}: до первого ремонта действий: ${a1}, около ${Math.round(t1)} с; до письма под дверью действий: ${acts}, около ${Math.round(t2)} с (${ACT} с на действие, ${LINE} с на реплику)`);
       ok(t1 > 0 && t1 <= 90, `${at}: первый ремонт к 90-й секунде: ${Math.round(t1)} с`); ok(t2 > 0 && t2 <= 240, `${at}: письмо под дверью к 4-й минуте: ${Math.round(t2)} с`);
       ok(tip === (lang === "ru" ? "Почините крыльцо" : "Repair the porch"), `${at}: после обучающего заказа на панели подсказка: «${tip}»`); ok(tipGo, `${at}: подсказка ведёт в усадьбу`);
+      ok((lang === "ru" ? /Усадьба/ : /Manor/).test(coach ?? ""), `${at}: пока на панели «${tip}», подсказка внизу зовёт туда же: «${coach}»`);
       ok(door?.title === (lang === "ru" ? "Починить дверь" : "Repair the door") && door.shown && door.inside && door.clear, `${at}: после первого ремонта и диалога следующая задача видна целиком: ${JSON.stringify(door)}`); ok(!!door?.star && /^\d+\/1$/.test(door.price), `${at}: задача показывает цену в звёздах: «${door?.price}»`);
       await endTalk(p); await p.waitForTimeout(300); await S(p, () => window.__game.goBoard()); await p.waitForTimeout(600); most[2] = await S(p, () => [...document.querySelectorAll(".orders > .order:not(.tip)")].filter((n) => !n.inert).length);
       ok(stars === true, `${at}: после первого ремонта на панели есть заказ со звёздами`);

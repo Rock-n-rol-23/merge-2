@@ -1,4 +1,4 @@
-import { TASKS, balance as B, isGenerator, isKnownPiece } from "./config";
+import { TASKS, balance as B, isChest, isGenerator, isKnownPiece } from "./config";
 import { SAVE_VERSION, createSave } from "./game";
 import { CELLS, CellState, type Cell, type Order, type Piece, type Purchase, type SaveData } from "./types";
 
@@ -78,10 +78,26 @@ export function sanitizeSave(raw: unknown, now: number): SaveData | null {
     isObj(x) && typeof x.token === "string" && typeof x.productId === "string" && !!B.shop.products[x.productId])
     .map((x) => ({ productId: x.productId, token: x.token }));
   s.calendar.claimed = Math.round(num(s.calendar.claimed, 0, 0, B.calendar.length));
+  // Сохранение до счётчика открытых сундуков: считаем его по тому, что игрок точно получил.
+  if (!isObj(raw.stats) || typeof raw.stats.chests !== "number") s.stats.chests = openedChests(s);
   const maxUid = [...s.board.map((c) => c.p), ...s.storage.items, ...s.pending].reduce((m, p) => Math.max(m, p?.uid ?? 0), 0);
   s.uidSeq = Math.max(maxUid, num(raw.uidSeq, 0));
   s.orderSeq = Math.max(num(raw.orderSeq, 0), ...s.orders.map((o) => o.id), 0);
   return s;
+}
+
+/**
+ * Сколько сундуков игрок уже открыл, если счётчика в сохранении ещё нет. Сундуки дают награды за главы,
+ * подарки недели и покупки; те, что не лежат на поле, в хранилище или в очереди подарков, открыты.
+ * Оценка снизу: открывшему сундук подсказка «как открыть» больше не приходит, остальным придёт.
+ */
+function openedChests(s: SaveData): number {
+  const done = new Set(s.manor.done);
+  const got = B.chapters.filter((c) => c.reward.chest && TASKS.filter((t) => t.chapter === c.id).every((t) => done.has(t.id))).length
+    + B.calendar.slice(0, s.calendar.claimed).filter((r) => r.chest).length
+    + s.purchases.log.filter((p) => B.shop.products[p.productId]?.gives.chest).length;
+  const left = [...s.board.map((c) => c.p), ...s.storage.items, ...s.pending].filter((p) => p && isChest(p.id)).length;
+  return Math.max(0, got - left);
 }
 
 /** Копирует только известные поля с совпадающим типом. */

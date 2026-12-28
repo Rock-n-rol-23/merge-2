@@ -15,6 +15,12 @@ const BASE = baseline.seeds as Record<string, BotMetrics | undefined>;
 const ONE_ORDER = 2 ** B.orders.easy.levels[1]!;
 /** Столько секунд с начала игры сундук не должен появляться: он отвлёк бы от первого ремонта (MECH-01, п. 7). */
 const QUIET_SEC = 90;
+/**
+ * Доля времени без генератора считается выросшей, если прибавила больше одного процентного пункта.
+ * Меньшие сдвиги — шум от числа сессий: после MECH-01 было 0,3 % → 0,4 % без единой правки генераторов.
+ */
+const SHARE_STEP = 0.01;
+const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
 const f1 = (n: number) => n.toFixed(1), pct = (n: number) => `${Math.round(n * 100)} %`;
 /** Строки таблицы метрик (MECH-05): название и как показать значение одного прохождения. */
 const METRICS: [string, (m: BotMetrics) => string][] = [
@@ -25,7 +31,7 @@ const METRICS: [string, (m: BotMetrics) => string][] = [
   ["Первый сундук: после скольких ремонтов (на какой минуте)", (m) => (m.firstChestSec < 0 ? "нет" : `${m.firstChestRepairs} (${f1(m.firstChestSec / 60)})`)],
   ["Сессия, мин: медиана (от–до)", (m) => `${f1(m.sessionMedianMin)} (${f1(m.sessionShortestMin)}–${f1(m.sessionLongestMin)})`],
   ["Сессий всего (оборвано перезарядкой генераторов)", (m) => `${m.sessions} (${m.sessionsEndedByRecharge})`],
-  ["Без генератора, доля времени сессий", (m) => pct(m.noGeneratorShare)],
+  ["Без генератора, доля времени сессий", (m) => `${f1(m.noGeneratorShare * 100)} %`],
   ["Поле полно, раз", (m) => `${m.fullBoard}`],
   ["Тупиков", (m) => `${m.deadlocks}`],
   ["Продано нужного заказам, раз", (m) => `${m.soldWanted}`],
@@ -556,6 +562,66 @@ describe("первые минуты", () => {
     expect(chests()).toBe(1);
     expect(hints.filter((k) => k === "toast.chestHint")).toHaveLength(1);
   });
+  it("подсказка про первый сундук считается по сохранению: перезапуск её не теряет", () => {
+    const { g, clock } = game(8);
+    expect(g.chestTipDue(), "сундука ещё нет").toBe(false);
+    for (const t of TASKS.filter((x) => x.chapter === 1)) { g.s.wallet.stars = t.stars; g.s.wallet.coins = t.coins; expect(g.repair(t.id)).toBe(true); }
+    expect(g.chestTipDue()).toBe(true);
+    // Игру закрыли до того, как подсказку показали: новая игра из того же сохранения знает, что она нужна.
+    const again = new Game(sanitizeSave(JSON.parse(JSON.stringify(g.s)), clock.t)!, clock.now);
+    expect(again.chestTipDue()).toBe(true);
+    // Сундук убрали в хранилище: на поле его нет, говорить не о чем. Вернули и открыли — подсказка больше не нужна.
+    const at = again.s.board.findIndex((c) => c.p?.id.startsWith("chest:"));
+    expect(again.store(at)).toBe(true);
+    expect(again.chestTipDue()).toBe(false);
+    expect(again.takeOut(0)).toBe(true);
+    expect(again.chestTipDue()).toBe(true);
+    expect(again.openChest(again.s.board.findIndex((c) => c.p?.id.startsWith("chest:")))).toBe("opened");
+    expect(again.chestTipDue()).toBe(false);
+    // Сундук с таймером уже запущен: игрок понял, как его открывать.
+    const t = empty();
+    put(t.g, 4, "chest:gold");
+    expect(t.g.chestTipDue()).toBe(true);
+    expect(t.g.openChest(4)).toBe("started");
+    expect(t.g.chestTipDue()).toBe(false);
+  });
+  it("старое сохранение без счётчика сундуков: открывавшему сундуки подсказка не повторяется", () => {
+    const old = (g: Game) => { const raw = JSON.parse(JSON.stringify(g.s)); delete raw.stats.chests; return raw; };
+    const chestAt = (g: Game) => g.s.board.findIndex((c) => c.p?.id.startsWith("chest:"));
+    const load = (raw: unknown, clock: Clock) => {
+      const g = new Game(sanitizeSave(raw, clock.t)!, clock.now), hints: string[] = [];
+      g.on((e: GameEvent) => { if (e.t === "toast") hints.push(e.key); });
+      return { g, hints };
+    };
+    const ch1 = TASKS.filter((t) => t.chapter === 1);
+    // Глава 1 пройдена на прежней версии.
+    const a = game(8);
+    for (const t of ch1) { a.g.s.wallet.stars = t.stars; a.g.s.wallet.coins = t.coins; a.g.repair(t.id); }
+    const kept = old(a.g);
+    a.g.s.board[chestAt(a.g)]!.p = null;
+    const opened = old(a.g);
+    // Сундук из награды уже открыт: счётчик это знает, новый сундук приходит без подсказки.
+    const was = load(opened, a.clock);
+    expect(was.g.s.stats.chests).toBe(1);
+    expect(was.g.chestTipDue()).toBe(false);
+    for (let d = 0; d < 4; d++) { a.clock.add(86400); was.g.claimCalendar(); }
+    expect(chestAt(was.g)).toBeGreaterThanOrEqual(0);
+    expect(was.hints).not.toContain("toast.chestHint");
+    // Сундук из награды так и лежит: игрок его не открывал, подсказка ему нужна.
+    const still = load(kept, a.clock);
+    expect(still.g.s.stats.chests).toBe(0);
+    expect(still.g.chestTipDue()).toBe(true);
+    // Сундук из подарков недели и из покупки считаются так же; лежащий в хранилище или в очереди не открыт.
+    const b = game(9);
+    b.g.s.calendar.claimed = 4; b.g.s.purchases.log = [{ productId: "starter", token: "s" }];
+    expect(sanitizeSave(old(b.g), b.clock.t)!.stats.chests).toBe(2);
+    b.g.s.storage.items.push({ uid: ++b.g.s.uidSeq, id: "chest:wood" }); b.g.s.pending.push({ uid: ++b.g.s.uidSeq, id: "chest:gold" });
+    expect(sanitizeSave(old(b.g), b.clock.t)!.stats.chests).toBe(0);
+    // Счётчик в сохранении есть — ему верим, даже если он ноль.
+    const c = game(9);
+    c.g.s.calendar.claimed = 4;
+    expect(sanitizeSave(JSON.parse(JSON.stringify(c.g.s)), c.clock.t)!.stats.chests).toBe(0);
+  });
   it("сундук из очереди подарков: подсказка приходит, когда он лёг на поле", () => {
     const { g } = empty();
     const hints: string[] = [];
@@ -584,9 +650,7 @@ describe("прохождение", () => {
   it("бот проходит все три главы без покупок и рекламы", () => {
     const report: string[] = [], runs: Record<string, BotMetrics> = {};
     for (const seed of SEEDS) {
-      const clock = new Clock();
-      const { g } = game(seed, clock);
-      const r = playToEnd(g, clock);
+      const { r, g } = botRun(seed);
       runs[seed] = r.metrics;
       report.push(`seed ${seed}: дней ${r.days.toFixed(1)}, задач ${r.done}/${TASKS.length}, главы с дня ${Object.values(r.chapterStart).map((d) => d.toFixed(1)).join(" / ")}, ур. ${g.s.player.level}, заказов ${g.s.stats.orders}, тапов ${g.s.stats.taps}, монет ${g.s.wallet.coins}, крист. ${g.s.wallet.gems}, тупиков ${r.fullStuck}`);
       expect(r.done, report.at(-1)).toBe(TASKS.length);
@@ -597,19 +661,83 @@ describe("прохождение", () => {
     // Чтобы снять базу заново: BOT_BASELINE=1 npm test, строку из вывода — в tests/bot-baseline.json, причину — в PR.
     const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env;
     if (env?.BOT_BASELINE) console.log("BOT_BASELINE " + JSON.stringify(runs, (_, v: unknown) => (typeof v === "number" ? Math.round(v * 1000) / 1000 : v)));
-    for (const seed of SEEDS) {
-      const m = runs[seed]!, was = BASE[seed], at = `seed ${seed}`;
-      expect(was, `${at}: в tests/bot-baseline.json нет базы`).toBeTruthy();
-      expect(m.deadlocks, `${at}: тупики`).toBe(0);
-      expect(m.actionsToFirstRepair, `${at}: действий до первого ремонта стало больше`).toBeLessThanOrEqual(was!.actionsToFirstRepair);
-      expect(m.ordersToDoor, `${at}: до porch.door больше чем на один заказ дольше`).toBeLessThanOrEqual(was!.ordersToDoor + 1);
-      expect(m.actionsToDoor, `${at}: до porch.door больше чем на один заказ дольше`).toBeLessThanOrEqual(was!.actionsToDoor + ONE_ORDER);
-      // Первые минуты (MECH-01): слоты заказов по этапам, панель не пустеет, сундук не раньше первого ремонта и не позже конца главы 1.
-      expect([m.slotsStart, m.slotsAfterFirst, m.slotsAfterSecond], `${at}: слоты заказов по этапам`).toEqual([B.ftue.orders.length, ...B.orders.slotUnlock.map((u) => u.slots)]);
-      expect(m.ordersMin, `${at}: панель заказов пустела`).toBeGreaterThanOrEqual(1);
-      expect(m.firstChestRepairs, `${at}: сундук до первого ремонта`).toBeGreaterThanOrEqual(1);
-      expect(m.firstChestRepairs, `${at}: первый сундук позже конца главы 1`).toBeLessThanOrEqual(TASKS.filter((t) => t.chapter === 1).length);
-      expect(m.firstChestSec, `${at}: сундук в первые ${QUIET_SEC} секунд`).toBeGreaterThanOrEqual(QUIET_SEC);
+    checkRuns(runs, BASE);
+  }, 60000);
+  it("проверка метрик бота падает, когда любая метрика с инвариантом стала хуже базы", () => {
+    const runs: Record<string, BotMetrics> = {};
+    for (const seed of SEEDS) runs[seed] = botRun(seed).r.metrics;
+    expect(() => checkRuns(runs, BASE)).not.toThrow();
+    const ch1 = TASKS.filter((t) => t.chapter === 1).length;
+    /** Что испортить в одном прохождении и какой проверкой это должно быть поймано. */
+    const worse: [string, (m: BotMetrics, was: BotMetrics) => Partial<BotMetrics>, RegExp][] = [
+      ["поле полно чаще базы", (_, was) => ({ fullBoard: was.fullBoard + 1 }), /поле полно чаще/],
+      ["тупик", () => ({ deadlocks: 1 }), /тупики/],
+      ["продан предмет, нужный заказу", () => ({ soldWanted: 1 }), /нужный заказу/],
+      ["без генератора дольше базы", (_, was) => ({ noGeneratorShare: was.noGeneratorShare + 2 * SHARE_STEP }), /без генератора/],
+      ["первый ремонт дальше", (_, was) => ({ actionsToFirstRepair: was.actionsToFirstRepair + 1 }), /до первого ремонта стало больше/],
+      ["до porch.door на два заказа дольше", (_, was) => ({ ordersToDoor: was.ordersToDoor + 2 }), /заказов до porch\.door/],
+      ["до porch.door дольше, чем на один заказ, в действиях", (_, was) => ({ actionsToDoor: was.actionsToDoor + ONE_ORDER + 1 }), /действий до porch\.door/],
+      ["три слота сразу после первого ремонта", () => ({ slotsAfterFirst: B.orders.slots }), /слоты заказов по этапам/],
+      ["пустая панель заказов", () => ({ ordersMin: 0 }), /панель заказов пустела/],
+      ["сундук до первого ремонта", () => ({ firstChestRepairs: 0 }), /сундук до первого ремонта/],
+      ["сундука нет до конца главы 1", () => ({ firstChestRepairs: ch1 + 1 }), /позже конца главы 1/],
+      ["сундук в первые секунды", () => ({ firstChestSec: QUIET_SEC - 1 }), /сундук в первые/],
+    ];
+    for (const seed of SEEDS) for (const [name, spoil, caught] of worse) {
+      const bad = { ...runs, [seed]: { ...runs[seed]!, ...spoil(runs[seed]!, BASE[seed]!) } };
+      expect(() => checkRuns(bad, BASE), `seed ${seed}: «${name}» не поймано`).toThrow(caught);
     }
+    // То, что нашла независимая проверка: метрики выросли, а тест оставался зелёным.
+    const found = { ...runs, 1: { ...runs[1]!, fullBoard: 500, soldWanted: 77, noGeneratorShare: 0.9 } };
+    expect(() => checkRuns(found, BASE)).toThrow(/поле полно чаще/);
+    // Каждый сид в своём допуске, а в среднем до porch.door стало дольше, чем на один заказ.
+    const slower: Record<string, BotMetrics> = {};
+    for (const seed of SEEDS) slower[seed] = { ...runs[seed]!, actionsToDoor: BASE[seed]!.actionsToDoor + ONE_ORDER };
+    expect(() => checkRuns(slower, BASE)).toThrow(/в среднем/);
+    // Базы нет — проверка не проходит молча.
+    expect(() => checkRuns(runs, { ...BASE, 3: undefined })).toThrow(/нет базы/);
   }, 60000);
 });
+
+/** Одно прохождение бота на сид: считается один раз, им пользуются оба теста выше. */
+const botRuns = new Map<number, { r: ReturnType<typeof playToEnd>; g: Game }>();
+function botRun(seed: number) {
+  let run = botRuns.get(seed);
+  if (!run) {
+    const clock = new Clock();
+    const { g } = game(seed, clock);
+    botRuns.set(seed, (run = { r: playToEnd(g, clock), g }));
+  }
+  return run;
+}
+
+/**
+ * Инварианты одного прохождения против базы (MECH-05, MECH-01). Каждая строка таблицы требований,
+ * у которой есть инвариант, проверяется здесь; тест «проверка метрик бота падает…» портит метрики
+ * по одной и следит, чтобы ни одна проверка не пропала.
+ */
+function checkRun(m: BotMetrics, was: BotMetrics | undefined, at: string) {
+  expect(was, `${at}: в tests/bot-baseline.json нет базы`).toBeTruthy();
+  expect(m.deadlocks, `${at}: тупики`).toBe(0);
+  // Полное поле: не растёт. Продажи нужного заказам: ноль.
+  expect(m.fullBoard, `${at}: поле полно чаще, чем в базе`).toBeLessThanOrEqual(was!.fullBoard);
+  expect(m.soldWanted, `${at}: продан предмет, нужный заказу`).toBe(0);
+  expect(m.noGeneratorShare, `${at}: доля времени без генератора выросла`).toBeLessThanOrEqual(was!.noGeneratorShare + SHARE_STEP);
+  expect(m.actionsToFirstRepair, `${at}: действий до первого ремонта стало больше`).toBeLessThanOrEqual(was!.actionsToFirstRepair);
+  expect(m.ordersToDoor, `${at}: заказов до porch.door больше базы больше чем на один`).toBeLessThanOrEqual(was!.ordersToDoor + 1);
+  expect(m.actionsToDoor, `${at}: действий до porch.door больше базы больше чем на один заказ`).toBeLessThanOrEqual(was!.actionsToDoor + ONE_ORDER);
+  // Первые минуты (MECH-01): слоты заказов по этапам, панель не пустеет, сундук не раньше первого ремонта и не позже конца главы 1.
+  expect([m.slotsStart, m.slotsAfterFirst, m.slotsAfterSecond], `${at}: слоты заказов по этапам`).toEqual([B.ftue.orders.length, ...B.orders.slotUnlock.map((u) => u.slots)]);
+  expect(m.ordersMin, `${at}: панель заказов пустела`).toBeGreaterThanOrEqual(1);
+  expect(m.firstChestRepairs, `${at}: сундук до первого ремонта`).toBeGreaterThanOrEqual(1);
+  expect(m.firstChestRepairs, `${at}: первый сундук позже конца главы 1`).toBeLessThanOrEqual(TASKS.filter((t) => t.chapter === 1).length);
+  expect(m.firstChestSec, `${at}: сундук в первые ${QUIET_SEC} секунд`).toBeGreaterThanOrEqual(QUIET_SEC);
+}
+/** Все сиды против базы и то, что видно только в среднем. */
+function checkRuns(runs: Record<string, BotMetrics>, base: Record<string, BotMetrics | undefined>) {
+  for (const seed of SEEDS) checkRun(runs[seed]!, base[seed], `seed ${seed}`);
+  // Допуск ONE_ORDER на сид — самый дорогой простой заказ, а обычный стоит в разы меньше. Поэтому в среднем
+  // по сидам путь до porch.door не должен вырасти больше чем на один заказ по средней цене заказа в базе.
+  const was = SEEDS.map((s) => base[s]!), usual = mean(was.map((b) => b.actionsToDoor)) / mean(was.map((b) => b.ordersToDoor));
+  expect(mean(SEEDS.map((s) => runs[s]!.actionsToDoor)), "в среднем по сидам до porch.door больше чем на один обычный заказ дольше").toBeLessThanOrEqual(mean(was.map((b) => b.actionsToDoor)) + usual);
+}
