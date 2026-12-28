@@ -2,8 +2,10 @@
 import { spawn } from "node:child_process";
 import { availableParallelism } from "node:os";
 const run = (names) => new Promise((res) => { const c = spawn(process.execPath, ["tests/e2e/play.mjs", ...names]); let out = ""; c.stdout.on("data", (d) => (out += d)); c.stderr.on("data", (d) => (out += d)); c.on("close", (code) => { console.log(out.trim() + "\n"); res(code); }); });
-// Длинные группы идут первыми. Сразу запущено не больше половины ядер: иначе машина не успевает и сценарии падают по времени.
-const GROUPS = [["undo"], ["talk"], ["desk"], ["windows"], ["timers"], ["room"], ["rotate"], ["cloud"], ["money"], ["screens"], ["restore"], ["ftue", "finale", "guide", "tabs", "touchwin"], ["restart", "abuse", "fingers"], ["feel"], ["warm"], ["pace"], ["greedy"], ["energy"], ["edges"]];
+// Длинные сценарии поделены на независимые части по экранам. Сразу запущено не больше половины ядер: иначе машина
+// не успевает и сценарии падают по времени.
+const parts = (name, n) => Array.from({ length: n }, (_, i) => [`${name}:${i + 1}/${n}`]);
+const GROUPS = [["restore"], ["cloud"], ["money"], ["timers"], ["feel"], ...parts("talk", 4), ...parts("undo", 4), ...parts("windows", 2), ...parts("desk", 3), ...parts("screens", 2), ...parts("room", 2), ...parts("rotate", 2), ["ftue", "finale", "guide", "tabs", "touchwin"], ["restart", "abuse", "fingers"], ["warm"], ["pace"], ["greedy"], ["energy"], ["edges"]];
 const jobs = Number(process.env.JOBS) || Math.max(2, Math.floor(availableParallelism() / 2)), queue = [...GROUPS], codes = [];
 await Promise.all(Array.from({ length: jobs }, async () => { for (let g; (g = queue.shift()); ) codes.push(await run(g)); }));
 codes.push(await run(["perf"]));

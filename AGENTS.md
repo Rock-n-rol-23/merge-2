@@ -30,12 +30,12 @@ npm ci
 npx playwright install chromium   # на Linux добавить --with-deps
 npm run dev                       # http://127.0.0.1:5180/?debug=1
 npm run verify                    # меньше минуты, обязательно перед PR
-npm run play                      # сквозные сценарии в браузере, меньше минуты
+npm run play                      # сквозные сценарии в браузере, около трёх минут
 ```
 
 Один сценарий: `node tests/e2e/play.mjs abuse` (имена: `ftue guide restart rotate abuse
 fingers touchwin greedy pace edges feel tabs cloud money windows energy screens desk timers room undo
-finale talk warm restore perf`).
+finale talk warm restore perf`). Длинный делится на независимые части: `talk:1/2`, `talk:2/2`.
 Снимки экранов ложатся в `art/tmp/shots/`. То же самое GitHub запускает на каждый PR; видеокарты там
 нет, поэтому скорость кадров проверяется только на компьютере.
 
