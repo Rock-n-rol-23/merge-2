@@ -1,5 +1,8 @@
 import type { Lang, Product, Purchase, PurchaseResult, SaveData } from "../core/types";
 
+/** Ответ облака. ok: false — прочитать не удалось; писать поверх такого облака нельзя. */
+export type CloudLoad = { ok: true; save: SaveData | null } | { ok: false };
+
 export type PlatformId = "yandex" | "crazygames" | "poki" | "standalone";
 
 /**
@@ -36,8 +39,8 @@ export interface PlatformAdapter {
   getPendingPurchases(): Promise<Purchase[]>;
   /** Подтвердить выдачу покупки (Yandex: payments.consumePurchase). */
   consume(purchase: Purchase): Promise<void>;
-  /** Облако площадки; если его нет — null (локальную копию читает сама игра). */
-  loadSave(): Promise<SaveData | null>;
+  /** Облако площадки; если его нет — ok и null (локальную копию читает сама игра). */
+  loadSave(): Promise<CloudLoad>;
   saveSave(data: SaveData): Promise<void>;
   onPause(cb: () => void): void;
   onResume(cb: () => void): void;

@@ -11,6 +11,7 @@ import {
   warn,
   withTimeout,
 } from "./base";
+import type { CloudLoad } from "./adapter";
 
 // https://yandex.ru/dev/games/doc/ru/sdk/sdk-about — относительный путь для игр из каталога.
 const SDK_SRC = "/sdk.js";
@@ -270,13 +271,15 @@ export class YandexAdapter extends BaseAdapter {
   }
 
   // https://yandex.ru/dev/games/doc/ru/sdk/sdk-player
-  override async loadSave(): Promise<SaveData | null> {
+  override async loadSave(): Promise<CloudLoad> {
+    if (!this.sdk) return { ok: true, save: null };
     try {
-      const data = await (await this.getPlayer())?.getData();
-      return parseSave(data?.[SAVE_KEY]);
+      const player = await this.getPlayer();
+      const data = player && (await withTimeout<Record<string, unknown> | null>(player.getData(), INIT_TIMEOUT_MS, null));
+      return data ? { ok: true, save: parseSave(data[SAVE_KEY]) } : { ok: false };
     } catch (error) {
       warn("getData failed", error);
-      return null;
+      return { ok: false };
     }
   }
 

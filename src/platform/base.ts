@@ -1,6 +1,6 @@
 // Общее для всех адаптеров площадок: таймауты, загрузка SDK, язык, пауза.
 import type { Lang, Product, Purchase, PurchaseResult, SaveData } from "../core/types";
-import type { PlatformAdapter, PlatformId } from "./adapter";
+import type { CloudLoad, PlatformAdapter, PlatformId } from "./adapter";
 
 export const INIT_TIMEOUT_MS = 5000;
 /** Сколько ждать начала рекламы, прежде чем считать, что SDK не ответил. */
@@ -176,8 +176,8 @@ export abstract class BaseAdapter implements PlatformAdapter {
     return Promise.resolve();
   }
 
-  loadSave(): Promise<SaveData | null> {
-    return Promise.resolve(null);
+  loadSave(): Promise<CloudLoad> {
+    return Promise.resolve({ ok: true, save: null });
   }
 
   saveSave(_data: SaveData): Promise<void> {

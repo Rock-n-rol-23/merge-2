@@ -40,7 +40,9 @@ class PieceView extends Container {
 export interface BoardHooks {
   select(i: number): void;
   tap(i: number, double: boolean): void;
-  dropOutside(i: number, p: Pt): boolean;
+  /** Палец над кнопкой хранилища? outside — предмет уже за полем. p = null — перетаскивание кончилось. */
+  overOutside(i: number, p: Pt | null, outside: boolean): boolean;
+  dropOutside(i: number): boolean;
   busy(): boolean;
   pick(): void; put(): void; back(): void;
 }
@@ -57,7 +59,7 @@ export class BoardView {
   private covers = new Map<number, Sprite>();
   private L: Layout = { x: 0, y: 0, cell: 50, pad: 5, w: 0, h: 0 };
   selected = -1;
-  private drag: { i: number; v: PieceView; sx: number; sy: number; moved: boolean; lift: number; target: number; id: number } | null = null;
+  private drag: { i: number; v: PieceView; sx: number; sy: number; moved: boolean; lift: number; target: number; out: boolean; id: number } | null = null;
   private lastTap = { i: -1, t: 0 };
   private hover = -1;
   private hintPair: PieceView[] = [];
@@ -149,7 +151,7 @@ export class BoardView {
     v.extra.addChild(g);
   }
   private glide(v: PieceView, to: Pt, ms: number, e = ease.out): Tween {
-    v.move?.cancel();
+    v.move?.cancel(); v.alpha = 1;
     const x = v.x, y = v.y;
     return (v.move = tween(ms, (k) => { v.position.set(lerp(x, to.x, k), lerp(y, to.y, k)); }, e));
   }
@@ -234,6 +236,7 @@ export class BoardView {
         const h = e.t === "spawn" || e.how === "chest" ? cell * 0.9 : 0;
         v.position.set(from.x, from.y);
         this.pieces.addChild(v);
+        if (this.st.reduced) { this.appear(v, p); break; }
         v.move = tween(250, (k) => {
           const a = Math.min(1, k / 0.72), land = k > 0.72 ? (k - 0.72) / 0.28 : 0;
           v.position.set(lerp(from.x, p.x, ease.out(a)), lerp(from.y, p.y, a) - Math.sin(Math.PI * a) * h);
@@ -252,7 +255,8 @@ export class BoardView {
         }
         const v = this.create(e.piece, e.to);
         v.visible = false;
-        v.move = tween(170, (k) => { v.visible = true; v.body.scale.set(k * (e.top ? 1.04 : 1), k); }, ease.pop, 78);
+        if (this.st.reduced) this.appear(v, p, 78);
+        else v.move = tween(170, (k) => { v.visible = true; v.body.scale.set(k * (e.top ? 1.04 : 1), k); }, ease.pop, 78);
         const chain = isChainItem(e.piece.id) ? parseItem(e.piece.id).chain : "tools";
         tween(1, () => {}, ease.linear, 78).done.then(() => {
           this.fx.merge(gp, cell, chain, e.top);
@@ -272,6 +276,7 @@ export class BoardView {
       }
       case "bubble": {
         const v = this.create(e.piece, e.index);
+        if (this.st.reduced) { this.appear(v, this.at(e.index), 200); break; }
         v.move = tween(260, (k) => v.body.scale.set(k), ease.pop, 200); v.body.scale.set(0);
         break;
       }
@@ -286,7 +291,13 @@ export class BoardView {
   }
   private chestAt: Pt | null = null;
   newText: () => string = () => "";
+  /** «Меньше движения»: предмет проявляется на своём месте, без дуги и отскока. */
+  private appear(v: PieceView, p: Pt, delay = 0) {
+    v.position.set(p.x, p.y); v.alpha = 0;
+    v.move = tween(120, (k) => { v.visible = true; v.alpha = k; }, ease.out, delay);
+  }
   private kick(v: PieceView) {
+    if (this.st.reduced) return;
     v.pulse?.finish();
     v.pulse = tween(130, (k) => { const s = Math.sin(Math.PI * k) * 0.1; v.body.scale.set(1 + s, 1 - s); }, ease.linear);
   }
@@ -305,7 +316,7 @@ export class BoardView {
     this.hit.setPointerCapture(e.pointerId);
     v.move?.finish(); v.pulse?.finish();
     this.pieces.addChild(v);
-    this.drag = { i, v, sx: p.x, sy: p.y, moved: false, lift: e.pointerType === "mouse" ? 6 : 40, target: -1, id: e.pointerId };
+    this.drag = { i, v, sx: p.x, sy: p.y, moved: false, lift: e.pointerType === "mouse" ? 6 : 40, target: -1, out: false, id: e.pointerId };
     this.select(i);
     v.pulse = tween(90, (k) => v.body.scale.set(lerp(1, 1.05, k)), ease.out);
   };
@@ -337,6 +348,9 @@ export class BoardView {
     if (magnet >= 0) { const q = this.at(magnet); target = magnet; x = lerp(x, q.x, 0.45); y = lerp(y, q.y, 0.45); }
     d.v.position.set(x, y);
     d.v.shadow.y = cell * 0.33 + d.lift * 0.35;
+    // Палец на кнопке хранилища важнее клетки: предмет висит на 40 px выше и иначе всегда попадал бы в нижний ряд.
+    d.out = this.hooks.overOutside(d.i, { x: p.x + this.L.x, y: p.y + this.L.y }, target < 0);
+    if (d.out) { target = magnet = -1; d.v.position.set(p.x, p.y - d.lift); }
     if (d.target !== target) { this.growTarget(d.target, false); d.target = target; this.growTarget(magnet, true); }
     this.halo.visible = target >= 0 && target !== d.i && (magnet >= 0 || this.canPlace(target));
     if (this.halo.visible) { const q = this.at(target); this.halo.position.set(q.x, q.y); this.halo.width = this.halo.height = cell * (magnet >= 0 ? 1.12 : 0.9); this.halo.alpha = magnet >= 0 ? 0.95 : 0.35; }
@@ -364,12 +378,12 @@ export class BoardView {
       this.hooks.tap(d.i, dbl);
       return;
     }
-    const p = this.local(e);
-    if (d.target < 0 && this.hooks.dropOutside(d.i, { x: p.x + this.L.x, y: p.y + this.L.y })) return;
+    this.hooks.overOutside(-1, null, false);
+    if (d.out && this.hooks.dropOutside(d.i)) return;
     const merge = d.target >= 0 && this.g.canMerge(d.i, d.target);
     const r = d.target < 0 || d.target === d.i ? "reject" : this.g.drop(d.i, d.target);
     if (r === "reject") {
-      this.glide(d.v, this.at(d.i), 180, ease.back);
+      this.glide(d.v, this.at(d.i), 180, this.st.reduced ? ease.out : ease.back);
       this.hooks.back();
     } else {
       if (!merge) { this.hooks.put(); this.glide(d.v, this.at(d.target), 110); }
@@ -380,7 +394,7 @@ export class BoardView {
   /** Поворот экрана, реклама, потеря фокуса: предмет возвращается на место. */
   abortDrag() {
     const d = this.drag; if (!d) return;
-    this.drag = null; this.halo.visible = false; this.growTarget(d.target, false);
+    this.drag = null; this.halo.visible = false; this.growTarget(d.target, false); this.hooks.overOutside(-1, null, false);
     d.v.pulse?.cancel(); d.v.body.scale.set(1); d.v.shadow.alpha = 1; d.v.shadow.y = this.L.cell * 0.33;
     this.glide(d.v, this.at(d.i), 160);
   }

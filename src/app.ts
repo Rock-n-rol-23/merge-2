@@ -4,7 +4,7 @@ import { pickSave, sanitizeSave } from "./core/save";
 import { CellState, type Currency, type GameEvent, type Lang, type Product, type SaveData } from "./core/types";
 import story from "./config/story.json";
 import { getLang, pieceName, setLang, t } from "./i18n";
-import type { PlatformAdapter } from "./platform/adapter";
+import type { CloudLoad, PlatformAdapter } from "./platform/adapter";
 import { Ads } from "./services/ads";
 import { track } from "./services/analytics";
 import { GameAudio } from "./services/audio";
@@ -18,7 +18,11 @@ import { ManorView, type Regions } from "./view/manor";
 import { ASSET, Stage } from "./view/stage";
 import { ease, tween } from "./view/tween";
 
-const KEY = "lighthouse-manor.save";
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+const KEY = "lighthouse-manor.save", OWNER = "lighthouse-manor.tab";
+/** После такого перерыва на другом устройстве могли уйти вперёд: перечитываем облако. */
+const AWAY_MS = 30_000;
 const scenes = story.scenes as Record<string, { who: string; mood: string }[]>;
 const chapterEnd = story.chapterEnd as Record<string, string>;
 const CUR_ICON: Record<Currency, string> = { energy: "energy", coins: "coin", gems: "gem", stars: "star" };
@@ -59,8 +63,10 @@ export class App {
   async start() {
     const server = await this.pf.serverTime().catch(() => Date.now());
     this.offset = Math.abs(server - Date.now()) > 2000 ? server - Date.now() : 0;
-    const [cloud] = await Promise.all([this.pf.loadSave().catch(() => null), this.st.init(this.frame)]);
-    const save = pickSave(sanitizeSave(this.readLocal(), this.now()), sanitizeSave(cloud, this.now()));
+    this.claimTab();
+    const [cloud] = await Promise.all([this.loadCloud().then((r) => (r.ok ? r : wait(800).then(() => this.loadCloud()))), this.st.init(this.frame)]);
+    this.cloudOk = cloud.ok;
+    const save = pickSave(sanitizeSave(this.readLocal(), this.now()), sanitizeSave(cloud.ok ? cloud.save : null, this.now()));
     this.g = new Game(save, this.now, (Math.random() * 2 ** 32) >>> 0);
     const s = this.g.s;
     s.stats.sessions++;
@@ -76,7 +82,7 @@ export class App {
     if (!save) track("ftue_step", { step: 0 });
     this.persist();
     this.bindSystem();
-    void this.purchasesInit();
+    if (this.cloudOk) void this.purchasesInit(); else setTimeout(() => void this.syncCloud(), 5000);
     // Незаконченная сцена (закрыли игру посреди диалога) продолжится на экране усадьбы.
     if (this.pendingScene()) this.queue.push(() => void this.goManor().then(() => this.playScenes()));
     setInterval(() => this.second(), 1000);
@@ -100,7 +106,7 @@ export class App {
     this.frame.prepend(this.hud.root, this.orders.root, this.hit, this.bottom, this.head, this.sceneHit, this.panel);
     this.frame.append(this.gift, this.toasts, this.dialog);
     this.win = new Windows(g, {
-      ad: (p) => this.watch(p), adsAvailable: () => this.ads.available, canBuy: () => this.pf.supportsPurchases(),
+      ad: (p) => this.watch(p), adsAvailable: () => this.ads.available, canBuy: (id) => this.canBuy(id),
       buy: (id) => void this.buy(id), catalog: () => this.catalog, settings: () => this.applySettings(),
       setLang: (l) => { g.s.settings.lang = l; setLang(l); this.relabel(); this.persist(); },
       toast: (k) => this.toast(t(k)), sound: () => this.audio.ui(),
@@ -109,18 +115,18 @@ export class App {
     this.frame.append(this.win.root);
     this.host.append(this.frame);
     this.board = new BoardView(this.st, this.fx, g, this.hit, {
-      select: () => this.drawCard(), tap: (i, dbl) => this.tapPiece(i, dbl), dropOutside: (i, p) => this.dropOutside(i, p),
+      select: () => this.drawCard(), tap: (i, dbl) => this.tapPiece(i, dbl), dropOutside: (i) => this.storeAt(i), overOutside: (i, p, out) => this.overStorage(i, p, out),
       busy: () => this.screen !== "board" || this.win.isOpen || this.inDialog, pick: () => this.audio.pick(), put: () => this.audio.put(), back: () => this.audio.back(),
     });
     this.board.newText = () => t("new.badge");
     this.manor = new ManorView(this.st, this.fx, this.regions);
-    this.ads = new Ads(this.pf, g, () => this.board.dragging || this.inDialog || this.win.isOpen || this.manor.playing);
+    this.ads = new Ads(this.pf, g, () => this.board.dragging || this.inDialog || this.win.isOpen || this.manor.playing, () => this.playState());
   }
   private nav(key: string, ic: string, act: () => void) {
     return el("button", { class: `nav n-${key}`, onclick: () => { this.audio.ui(); act(); } }, icon(ic), el("span", {}, t(`nav.${key}`)));
   }
   private relabel() {
-    for (const [b, k] of [[this.storageBtn, "storage"], [this.shopBtn, "shop"]] as const) b.querySelector("span")!.textContent = t(`nav.${k}`);
+    for (const [b, k] of [[this.manorBtn, "manor"], [this.storageBtn, "storage"], [this.shopBtn, "shop"]] as const) b.querySelector("span")!.textContent = t(`nav.${k}`);
     // Ярлыки карточек заказов собираются заново на новом языке.
     this.orders.root.replaceChildren();
     this.orders = Object.assign(this.orders, { cards: new Map() });
@@ -200,12 +206,14 @@ export class App {
     this.board.tickTimers();
     this.hud.update(this.reduced); this.orders.update(this.reduced);
     if (this.board.selected >= 0 || this.g.undoLeft) this.drawCard();
-    if (this.audio.forceMute()) this.audio.apply();
+    const mute = this.pf.isMuted();
+    if (mute !== this.muted) { this.muted = mute; this.audio.apply(); }
   }
   /** Очередь окон и подсказки: только когда игрок не занят. */
   private pump() {
     if (document.hidden) return;
     const free = !this.board.dragging && !this.win.isOpen && !this.inDialog && !this.manor.playing;
+    if (free && this.toastQueue.length && !this.toasts.firstElementChild) this.toast(this.toastQueue.shift()!);
     if (free && this.queue.length && performance.now() - this.lastInput > 350) { this.queue.shift()!(); return; }
     if (free && this.screen === "manor" && !this.g.s.ftue.done && !this.board.handShown) {
       const b = this.panel.querySelector(".repair");
@@ -248,7 +256,7 @@ export class App {
       case "gen":
         if (e.state === "empty" && !e.piece.charges) { this.audio.empty(); }
         if (e.state === "full") { this.audio.empty(); this.toast(t("toast.boardFull")); }
-        if (e.state === "noEnergy") { this.audio.empty(); track("energy_empty", { n: this.g.s.stats.energyEmpty }); this.queue.push(() => this.open("energy")); }
+        if (e.state === "noEnergy") { this.audio.empty(); track("energy_empty", { n: this.g.s.stats.energyEmpty }); if (!this.queue.includes(this.askEnergy)) this.queue.push(this.askEnergy); }
         break;
       case "wallet": this.onWallet(e); break;
       case "order": this.onOrder(e.cells.map((i) => this.board.global(i)), e.order.items, e.order.id); track("order_complete", { diff: e.order.diff, coins: e.order.coins, stars: e.order.stars }); break;
@@ -260,6 +268,9 @@ export class App {
       default: break;
     }
   }
+  private muted = false;
+  /** Одна просьба в очереди, сколько бы раз ни нажали на генератор без энергии. */
+  private askEnergy = () => { if (this.g.s.wallet.energy < 1) this.open("energy"); };
   private rewardFrom: Pt | null = null;
   private onWallet(e: Extract<GameEvent, { t: "wallet" }>) {
     if (e.reason !== "regen" && e.reason !== "tap") track(e.delta > 0 ? "currency_source" : "currency_sink", { cur: e.cur, amount: Math.abs(e.delta), reason: e.reason });
@@ -300,10 +311,16 @@ export class App {
   }
   private openChest(i: number) { const r = this.g.openChest(i); if (r === "busy") this.toast(t("toast.chestBusy")); this.drawCard(); }
   /** Предмет можно бросить прямо на кнопку хранилища. */
-  private dropOutside(i: number, p: Pt): boolean {
-    const b = this.storageBtn.getBoundingClientRect(), f = this.frame.getBoundingClientRect(), x = p.x + f.left, y = p.y + f.top;
-    if (x < b.left - 8 || x > b.right + 8 || y < b.top - 8 || y > b.bottom + 8) return false;
-    return this.storeAt(i);
+  private overStorage(i: number, p: Pt | null, outside: boolean): boolean {
+    let on = false;
+    if (p) {
+      const b = this.storageBtn.getBoundingClientRect(), f = this.frame.getBoundingClientRect(), x = p.x + f.left, y = p.y + f.top;
+      // Верхняя четверть кнопки остаётся нижнему ряду поля: палец там, когда предмет над клеткой.
+      const top = outside ? b.top - 8 : b.top + b.height * 0.25;
+      on = x >= b.left - 8 && x <= b.right + 8 && y >= top && y <= b.bottom + 8;
+    }
+    this.storageBtn.classList.toggle("over", on && this.g.canStore(i));
+    return on;
   }
   private storeAt(i: number): boolean {
     const p = this.g.cell(i)?.p, at = this.board.global(i);
@@ -326,7 +343,7 @@ export class App {
       case "speed": if (!g.speedup(i, "gems")) this.toast(t("toast.noGems")); break;
       case "bubble": if (!g.buyBubble(i, "gems", uid)) this.toast(t("toast.noGems")); break;
       case "speedAd": void this.watch("generator").then((ok) => { if (ok && same()) g.speedup(i, "ad"); }); break;
-      case "bubbleAd": void this.watch("bubble").then((ok) => { if (ok) g.buyBubble(i, "ad", uid); }); break;
+      case "bubbleAd": g.held = uid ?? 0; void this.watch("bubble").then((ok) => { g.held = 0; if (ok) g.buyBubble(i, "ad", uid); else g.tick(); }); break;
     }
     this.drawCard();
   }
@@ -349,14 +366,14 @@ export class App {
   toast(text: string, news = false) {
     const cur = this.toasts.firstElementChild;
     if (cur && cur.textContent === text && !cur.classList.contains("out")) return;
-    if (cur && news) { if (!this.toastQueue.includes(text)) this.toastQueue = [...this.toastQueue, text].slice(-3); return; }
+    if (news && (cur || this.win.isOpen || this.inDialog)) { if (!this.toastQueue.includes(text)) this.toastQueue = [...this.toastQueue, text].slice(-3); return; }
     cur?.remove();
     const n = el("div", { class: "toast" }, text);
     this.toasts.append(n);
     setTimeout(() => {
       if (!n.isConnected) return;
       n.classList.add("out");
-      setTimeout(() => { if (!n.isConnected) return; n.remove(); const next = this.toastQueue.shift(); if (next) this.toast(next); }, 200);
+      setTimeout(() => { if (!n.isConnected) return; n.remove(); }, 200);
     }, 1600);
   }
 
@@ -479,13 +496,21 @@ export class App {
 
   // ───────── площадка: покупки, пауза, сохранения ─────────
 
+  /** Пока облако не прочитано, не продаём: покупка попала бы в игру, которую облако заменит. */
+  private canBuy(id: string) {
+    return this.pf.supportsPurchases() && this.cloudOk && (this.pf.id === "standalone" || this.catalog.some((p) => p.id === id));
+  }
+  private purchasesReady = false;
   private async purchasesInit() {
-    if (!this.pf.supportsPurchases()) return;
+    if (this.purchasesReady || !this.pf.supportsPurchases()) return;
+    this.purchasesReady = true;
     this.catalog = await this.pf.getCatalog().catch(() => []);
     for (const p of await this.pf.getPendingPurchases().catch(() => [])) await this.settle(p);
   }
   /** Выдать и подтвердить. Постоянную покупку не подтверждаем: площадка хранит её для переноса. */
   private async settle(p: { productId: string; token: string }) {
+    // Товара нет в этой версии: не выдаём и не подтверждаем, чтобы его выдала версия, которая его знает.
+    if (!B.shop.products[p.productId]) { track("iap_fail", { productId: p.productId, reason: "unknown" }); return; }
     const fresh = this.g.applyPurchase(p);
     this.persist(true);
     if (p.productId !== "noads") await this.pf.consume(p).catch(() => {});
@@ -505,19 +530,29 @@ export class App {
   }
   /** Геймплей для площадки — только активное поле без окон и диалогов. */
   private playState() {
-    if (this.screen === "board" && !this.win?.isOpen && !this.inDialog && !document.hidden) this.pf.gameplayStart(); else this.pf.gameplayStop();
+    if (this.screen === "board" && !this.win?.isOpen && !this.inDialog && !document.hidden && !this.ads?.busy && !this.buying) this.pf.gameplayStart(); else this.pf.gameplayStop();
   }
   private bindSystem() {
-    const input = () => { this.lastInput = performance.now(); this.audio.unlock(); this.board.stopHint(); this.orders.root.classList.remove("nudge"); };
+    const input = () => { this.lastInput = performance.now(); this.quiet("blur", false); this.audio.unlock(); this.board.stopHint(); this.orders.root.classList.remove("nudge"); };
     addEventListener("pointerdown", input, true); addEventListener("keydown", input, true);
     addEventListener("pointermove", (e) => { if (e.buttons) this.lastInput = performance.now(); }, true);
-    const pause = () => { this.audio.pause(); this.board.abortDrag(); }, resume = () => { if (!document.hidden) this.audio.resume(); };
-    this.pf.onPause(pause); this.pf.onResume(resume);
+    const pause = (why: string) => { this.quiet(why, true); this.board.abortDrag(); };
+    this.pf.onPause(() => pause("platform")); this.pf.onResume(() => this.quiet("platform", false));
+    if (document.hidden) this.quiet("hidden", true);
+    addEventListener("storage", (e) => { if (e.key === OWNER && e.newValue && e.newValue !== this.tab) this.retire(); });
     document.addEventListener("visibilitychange", () => {
-      if (document.hidden) { pause(); this.persist(true); track("session_end", { sec: Math.round((Date.now() - this.sessionAt) / 1000) }); } else { this.g.tick(); resume(); this.refresh(); }
+      if (document.hidden) {
+        pause("hidden"); this.persist(true);
+        // Фоновая вкладка в облако не пишет: там уже может быть игра с другого устройства.
+        this.hiddenAt = Date.now(); this.cloudWas = this.cloudOk; this.cloudOk = false;
+        track("session_end", { sec: Math.round((Date.now() - this.sessionAt) / 1000) });
+      } else {
+        if (this.cloudWas && Date.now() - this.hiddenAt < AWAY_MS) this.cloudOk = true; else void this.syncCloud();
+        this.g.tick(); this.quiet("hidden", false); this.refresh();
+      }
       this.playState();
     });
-    addEventListener("blur", pause); addEventListener("focus", resume);
+    addEventListener("blur", () => pause("blur")); addEventListener("focus", () => this.quiet("blur", false));
     addEventListener("pagehide", () => this.persist(true));
     addEventListener("resize", this.resize); addEventListener("orientationchange", () => setTimeout(this.resize, 120));
     for (const ev of ["contextmenu", "selectstart", "dragstart", "gesturestart"]) document.addEventListener(ev, (e) => e.preventDefault());
@@ -525,13 +560,62 @@ export class App {
     this.playState();
   }
   private readLocal(): unknown { try { return JSON.parse(localStorage.getItem(KEY) ?? "null"); } catch { return null; } }
+  /** Причины тишины: звук вернётся, когда уйдут все (ролик, свёрнутая вкладка, чужое окно). */
+  private hush = new Set<string>();
+  private quiet(why: string, on: boolean) {
+    const was = this.hush.size > 0;
+    if (on) this.hush.add(why); else this.hush.delete(why);
+    if (this.hush.size > 0 !== was) { if (on) this.audio.pause(); else this.audio.resume(); }
+  }
+
+  // Сохранение ведёт одна вкладка — последняя открытая. Старая засыпает и ничего не пишет.
+  private tab = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  private claimTab() { try { localStorage.setItem(OWNER, this.tab); } catch { /* приватный режим */ } }
+  private ownsTab(): boolean {
+    try { const o = localStorage.getItem(OWNER); if (!o) this.claimTab(); return !o || o === this.tab; } catch { return true; }
+  }
+  private retire() {
+    if (this.wiped) return;
+    this.wiped = true; clearTimeout(this.cloudTimer);
+    this.quiet("tab", true); this.board.abortDrag(); this.pf.gameplayStop();
+    this.frame.append(el("div", { class: "dialog tbc asleep", role: "alertdialog", "aria-label": t("tab.title") }, el("div", { class: "end" }, el("h2", {}, t("tab.title")), el("p", {}, t("tab.text")),
+      el("button", { class: "btn cta wide", onclick: () => location.reload() }, t("tab.here")))));
+  }
+
+  // Облако: cloudOk — прочитано и сверено, можно писать.
+  private cloudOk = false; private cloudWas = false; private hiddenAt = 0; private syncing = false;
+  private loadCloud(): Promise<CloudLoad> { return this.pf.loadSave().catch(() => ({ ok: false as const })); }
+  /** Сверить облако с игрой на экране. В облаке ушли дальше — продолжаем оттуда. */
+  private async syncCloud(): Promise<void> {
+    if (this.syncing || this.wiped) return;
+    this.syncing = true; this.cloudOk = false;
+    const r = await this.loadCloud();
+    this.syncing = false;
+    if (this.wiped) return;
+    if (document.hidden) { this.cloudWas = false; return; }
+    if (!r.ok) { setTimeout(() => void this.syncCloud(), 10_000); return; }
+    const cloud = sanitizeSave(r.save, this.now());
+    if (cloud && pickSave(this.g.s, cloud) === cloud) {
+      this.queue.push(() => {
+        if (this.wiped) return;
+        if (this.ownsTab()) try { localStorage.setItem(KEY, JSON.stringify(cloud)); } catch { /* прочитаем из облака ещё раз */ }
+        this.wiped = true; location.reload();
+      });
+      return;
+    }
+    this.cloudOk = true; this.persist(true);
+    void this.purchasesInit();
+  }
+
   private wiped = false;
   persist(cloudNow = false) {
     if (this.wiped) return;
+    if (!this.ownsTab()) { this.retire(); return; }
     const s = this.g.s;
     try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* приватный режим: остаётся облако */ }
     clearTimeout(this.cloudTimer);
-    const send = () => { this.cloudAt = Date.now(); void this.pf.saveSave(structuredClone(s) as SaveData).catch(() => {}); };
+    if (!this.cloudOk) return;
+    const send = () => { if (!this.cloudOk || this.wiped) return; this.cloudAt = Date.now(); void this.pf.saveSave(structuredClone(s) as SaveData).catch(() => {}); };
     const left = this.cloudAt + 10000 - Date.now();
     if (cloudNow || left <= 0) send(); else this.cloudTimer = window.setTimeout(send, left);
   }

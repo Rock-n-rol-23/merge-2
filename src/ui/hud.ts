@@ -99,7 +99,7 @@ export class OrdersBar {
         c.el.replaceChildren(
           el("img", { class: "who", src: ASSET(`portraits/${o.who}_${MOOD[o.who]}.webp`), alt: "", draggable: "false" }),
           el("span", { class: "wants" }, ...o.items.map((id, i) => el("span", { class: have[i] ? "want have" : "want" }, item(id), have[i] && icon("check", "tick")))),
-          cells ? el("span", { class: "go" }, t("order.deliver"), o.stars > 0 && icon("star"), o.stars > 0 && String(o.stars)) : reward,
+          cells ? el("span", { class: "go" }, icon("check", "only4"), el("span", { class: "word" }, t("order.deliver")), o.stars > 0 && icon("star"), o.stars > 0 && String(o.stars)) : reward,
                   );
         if (o.expiresAt && !cells) reward.prepend(el("small", { class: "ttl" }));
         if (cells && !reduced) bump(c.el);

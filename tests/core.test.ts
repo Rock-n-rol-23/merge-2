@@ -203,6 +203,26 @@ describe("пузырь, хранилище, сундук, покупки", () =>
     expect(g.s.purchases.noAds).toBe(true);
     expect(g.applyPurchase({ productId: "nope", token: "t2" })).toBe(false);
   });
+  it("купленная энергия выдаётся целиком, за кристаллы — только если влезает", () => {
+    const { g } = empty();
+    g.s.wallet.energy = 60; g.applyPurchase({ productId: "energy2", token: "e2" });
+    expect(g.s.wallet.energy).toBe(360);
+    g.s.wallet = { energy: 199, coins: 0, gems: 50, stars: 0 };
+    expect(g.buyEnergy()).toBe(false); expect(g.s.wallet.gems).toBe(50);
+    g.s.wallet.energy = 100; expect(g.buyEnergy()).toBe(true); expect(g.s.wallet.energy).toBe(200);
+  });
+  it("пузырь не лопается, пока за него смотрят ролик", () => {
+    const { g, clock } = empty();
+    put(g, 4, "tools.4", { bubbleUntil: clock.t + 2500 }); const uid = g.s.board[4]!.p!.uid;
+    g.held = uid; clock.add(30); g.tick(); g.held = 0;
+    expect(g.buyBubble(4, "ad", uid)).toBe(true); expect(g.s.board[4]!.p!.id).toBe("tools.4");
+  });
+  it("часы вперёд и обратно: ежедневное снова доступно на следующий день", () => {
+    const { g, clock } = empty();
+    clock.add(30 * 86400); g.tick(); g.claimBox(); g.claimCalendar();
+    clock.add(-30 * 86400); g.tick(); expect(g.s.daily.boxClaimed).toBe(true); expect(g.calendarReady()).toBe(false);
+    clock.add(86400); g.tick(); expect(g.s.daily.boxClaimed).toBe(false); expect(g.calendarReady()).toBe(true);
+  });
   it("календарь: один раз в день, семь наград", () => {
     const { g, clock } = empty();
     expect(g.claimCalendar()).toBeTruthy();
@@ -233,11 +253,14 @@ describe("сохранение", () => {
     expect(s.manor.done).toEqual([]);
     expect(() => new Game(s, clock.now).tick()).not.toThrow();
   });
-  it("конфликт копий: позднее, при равенстве — больший прогресс", () => {
+  it("конфликт копий: больший прогресс, при равном — позднее", () => {
     const a = game(1).g.s, b = game(2).g.s;
     a.savedAt = 5; b.savedAt = 6; expect(pickSave(a, b)).toBe(b);
     b.savedAt = 5; b.player.level = 4; expect(pickSave(a, b)).toBe(b);
     expect(pickSave(null, a)).toBe(a);
+    // Новая игра после сбоя облака позже по времени, но старый прогресс и «без рекламы» важнее.
+    a.manor.done = ["porch.steps", "porch.door"]; b.savedAt = 99; b.purchases.noAds = true;
+    expect(pickSave(a, b)).toBe(a); expect(pickSave(b, a)).toBe(a); expect(a.purchases.noAds).toBe(true);
   });
 });
 

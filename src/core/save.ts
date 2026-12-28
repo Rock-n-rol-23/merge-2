@@ -91,10 +91,16 @@ function pickKnown(src: Record<string, unknown>, def: Record<string, unknown>, e
   return out;
 }
 
-/** Конфликт копий: позже сохранённая; при равном времени — с большим прогрессом. */
+/**
+ * Конфликт копий. Ремонты и уровень в одной игре только растут, поэтому у более поздней копии их
+ * не меньше. Если меньше — это другая, начатая заново игра (сбой облака, новое устройство), и
+ * сравнение по одному времени стёрло бы настоящий прогресс. При равенстве — позже сохранённая.
+ */
 export function pickSave(a: SaveData | null, b: SaveData | null): SaveData | null {
   if (!a || !b) return a ?? b;
-  if (a.savedAt !== b.savedAt) return a.savedAt > b.savedAt ? a : b;
-  const score = (s: SaveData) => s.manor.done.length * 1000 + s.player.level;
-  return score(b) > score(a) ? b : a;
+  const d = b.manor.done.length - a.manor.done.length || b.player.level - a.player.level || b.savedAt - a.savedAt;
+  const [win, lose] = d > 0 ? [b, a] : [a, b];
+  win.purchases.noAds ||= lose.purchases.noAds;
+  win.purchases.starter ||= lose.purchases.starter;
+  return win;
 }

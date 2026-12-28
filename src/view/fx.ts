@@ -94,6 +94,11 @@ export class Fx {
   }
   /** Награда летит дугой к счётчику; onHit — на каждый прилёт. */
   fly(tex: Texture, from: Pt, to: Pt, n: number, size: number, onHit: (i: number, last: boolean) => void) {
+    if (this.st.reduced) {
+      const s = this.take(tex); s.position.set(to.x, to.y); s.width = s.height = size; s.alpha = 0;
+      void tween(320, (t) => { s.alpha = Math.sin(Math.PI * t); }, ease.linear).done.then(() => { this.give(s); onHit(0, true); });
+      return;
+    }
     const count = Math.max(1, Math.min(7, n));
     for (let i = 0; i < count; i++) {
       const s = this.take(tex); s.position.set(from.x, from.y); s.alpha = 0;
@@ -108,6 +113,7 @@ export class Fx {
   }
   /** Предмет летит в карточку заказа, хранилище или книгу. */
   flyOne(tex: Texture, from: Pt, to: Pt, size: number, end: number, ms = 360, delay = 0): Promise<void> {
+    if (this.st.reduced) return Promise.resolve();
     const s = this.take(tex); s.position.set(from.x, from.y); s.width = s.height = size;
     return tween(ms, (t) => {
       s.position.set(lerp(from.x, to.x, t), lerp(from.y, to.y, t) - Math.sin(Math.PI * t) * 36);
@@ -117,6 +123,6 @@ export class Fx {
   label(text: string, at: Pt, size: number) {
     const s = new Text({ text, resolution: 3, style: { fontFamily: "Nunito Variable, Nunito, sans-serif", fontWeight: "900", fontSize: size, fill: 0xfff8ec, stroke: { color: 0x4a3326, width: size * 0.28, join: "round" } } });
     s.anchor.set(0.5); s.position.set(at.x, at.y); this.st.fx.addChild(s);
-    tween(760, (v) => { s.y = at.y - 26 * ease.out(Math.min(1, v * 1.6)); s.scale.set(v < 0.2 ? ease.back(v / 0.2) : 1); s.alpha = v > 0.75 ? (1 - v) / 0.25 : 1; }, ease.linear).done.then(() => s.destroy());
+    tween(760, (v) => { if (!this.st.reduced) { s.y = at.y - 26 * ease.out(Math.min(1, v * 1.6)); s.scale.set(v < 0.2 ? ease.back(v / 0.2) : 1); } s.alpha = v > 0.75 ? (1 - v) / 0.25 : 1; }, ease.linear).done.then(() => s.destroy());
   }
 }

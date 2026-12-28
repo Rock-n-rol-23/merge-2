@@ -7,7 +7,7 @@ import { el, icon, item } from "./dom";
 export interface WinHooks {
   ad(placement: string): Promise<boolean>;
   adsAvailable(): boolean;
-  canBuy(): boolean;
+  canBuy(id: string): boolean;
   buy(id: string): void;
   catalog(): Product[];
   settings(): void;
@@ -88,12 +88,17 @@ export class Windows {
     const g = this.g, w = g.s.wallet, full = w.energy >= B.energy.cap, left = g.rewardedEnergyLeft(), price = g.energyGemPrice();
     return [
       el("div", { class: "hero" }, icon("energy", "big"), el("b", { class: "huge" }, `${w.energy}`), el("p", {}, full ? t("energy.isFull") : t("energy.next", { t: fmtTime(g.energyNextIn()) })), !full && el("p", { class: "dim" }, t("energy.full", { t: fmtTime(g.energyFullIn()) }))),
-      this.h.adsAvailable() ? el("div", { class: "row" }, this.adBtn("energy", t("energy.ad", { n: B.energy.rewardedAmount }), () => g.rewardedEnergy(), !left), el("small", {}, t("energy.adLeft", { n: left }))) : null,
-      this.btn([t("energy.buy", { n: B.energy.gemAmount }), icon("gem"), String(price)], () => { if (!g.buyEnergy()) this.h.toast("toast.noGems"); }, "gem", w.energy >= B.energy.hardCap),
-      this.h.canBuy() ? el("div", { class: "packs" }, ...["energy1", "energy2"].map((id) => this.pack(id))) : null,
+      this.h.adsAvailable() ? el("div", { class: "row" }, this.adBtn("energy", t("energy.ad", { n: B.energy.rewardedAmount }), () => g.rewardedEnergy(), !left || !g.energyFits(B.energy.rewardedAmount)), el("small", {}, t("energy.adLeft", { n: left }))) : null,
+      this.btn([t("energy.buy", { n: B.energy.gemAmount }), icon("gem"), String(price)], () => { if (!g.buyEnergy()) this.h.toast("toast.noGems"); }, "gem", !g.energyFits(B.energy.gemAmount)),
+      g.energyFits(B.energy.gemAmount) ? null : el("p", { class: "dim" }, t("energy.noRoom")),
+      this.packs(["energy1", "energy2"]),
     ];
   }
   private price(id: string) { return this.h.catalog().find((p) => p.id === id)?.price ?? B.shop.products[id]!.fallback[getLang()]; }
+  private packs(ids: string[]) {
+    const sold = ids.filter((id) => this.h.canBuy(id));
+    return sold.length ? el("div", { class: "packs" }, ...sold.map((id) => this.pack(id))) : null;
+  }
   private pack(id: string) {
     const p = B.shop.products[id]!;
     return el("button", { class: "pack", onclick: () => this.h.buy(id) }, icon(p.gives.energy ? "energy" : "gem", "mid"), el("b", {}, String(p.gives.energy ?? p.gives.gems)), el("span", { class: "price" }, this.price(id)));
@@ -104,16 +109,17 @@ export class Windows {
       !d.boxClaimed ? this.btn([t("shop.boxFree")], () => g.claimBox(), "cta")
         : !d.boxDoubled && this.h.adsAvailable() ? this.adBtn("daily_box", t("shop.boxDouble"), () => g.doubleBox())
         : el("small", {}, t("shop.boxTomorrow"))));
-    if (left && this.h.canBuy()) out.push(el("div", { class: "box starter" }, item("chest:gold", "mid"), el("div", { class: "grow" }, el("b", {}, t("shop.starter")), this.rewards(B.shop.products.starter!.gives), el("small", {}, t("shop.starterLeft", { t: fmtTime(left) }))), this.btn([this.price("starter")], () => this.h.buy("starter"), "cta")));
+    if (left && this.h.canBuy("starter")) out.push(el("div", { class: "box starter" }, item("chest:gold", "mid"), el("div", { class: "grow" }, el("b", {}, t("shop.starter")), this.rewards(B.shop.products.starter!.gives), el("small", {}, t("shop.starterLeft", { t: fmtTime(left) }))), this.btn([this.price("starter")], () => this.h.buy("starter"), "cta")));
     const first = d.shopRefreshes === 0 && this.h.adsAvailable();
     out.push(el("div", { class: "sec" }, el("h3", {}, t("shop.offers")), first
       ? this.adBtn("shop_refresh", t("shop.refresh"), () => g.refreshOffers("ad"))
       : this.btn([t("shop.refresh"), icon("coin"), String(B.shop.refreshCoins)], () => { if (!g.refreshOffers("coins")) this.h.toast("toast.noCoins"); })));
     out.push(el("div", { class: "offers" }, ...d.offers.map((o, k) => el("button", { class: "offer", disabled: o.sold, onclick: () => { this.h.sound(); if (!g.buyOffer(k)) this.h.toast(o.cur === "gems" ? "toast.noGems" : "toast.noCoins"); this.refresh(); } },
       item(o.item, "mid"), el("small", {}, pieceName(o.item)), el("span", { class: "price" }, o.sold ? t("shop.sold") : icon(o.cur === "gems" ? "gem" : "coin"), o.sold ? "" : String(o.price))))));
-    if (this.h.canBuy()) {
-      out.push(el("h3", {}, t("shop.packs")), el("div", { class: "packs" }, ...["gems1", "gems2", "gems3", "gems4", "gems5", "energy1"].map((id) => this.pack(id))));
-      if (!g.s.purchases.noAds) out.push(el("div", { class: "box" }, icon("video", "mid"), el("div", { class: "grow" }, el("b", {}, t("shop.noads")), el("small", {}, t("shop.noadsHint"))), this.btn([this.price("noads")], () => this.h.buy("noads"))));
+    const packs = this.packs(["gems1", "gems2", "gems3", "gems4", "gems5", "energy1"]);
+    if (packs) out.push(el("h3", {}, t("shop.packs")), packs);
+    if (this.h.canBuy("noads") && !g.s.purchases.noAds) {
+      out.push(el("div", { class: "box" }, icon("video", "mid"), el("div", { class: "grow" }, el("b", {}, t("shop.noads")), el("small", {}, t("shop.noadsHint"))), this.btn([this.price("noads")], () => this.h.buy("noads"))));
     }
     return out;
   }

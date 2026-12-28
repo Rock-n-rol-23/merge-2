@@ -121,5 +121,9 @@
   "error.text": "Your progress is saved. Please reload the game.",
   "error.reload": "Reload",
   "time.h": "{h} h {m} min",
-  "time.m": "{m}:{s}"
+  "time.m": "{m}:{s}",
+  "energy.noRoom": "Spend some energy first: there is no room",
+  "tab.title": "The game is open in another tab",
+  "tab.text": "Your progress is saved. Play there, or continue here.",
+  "tab.here": "Play here"
 }

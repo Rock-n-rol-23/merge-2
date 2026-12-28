@@ -27,8 +27,10 @@ export async function createPlatform(): Promise<PlatformAdapter> {
     warn("platform setup failed, falling back to standalone", error);
   }
 
-  // Демо-реклама и демо-покупки только в standalone-сборке, не в аварийном режиме.
-  const fallback = new StandaloneAdapter({ demo: __PLATFORM__ === "standalone" });
+  // По требованиям в обычной сборке нет ни рекламы, ни покупок. Демо-режим: сам — при разработке,
+  // в готовой сборке — по ?demo=1. В аварийном режиме площадки его нет никогда.
+  const q = new URLSearchParams(location.search).get("demo");
+  const fallback = new StandaloneAdapter({ demo: __PLATFORM__ === "standalone" && (import.meta.env.DEV ? q !== "0" : q === "1") });
   await fallback.init();
   return fallback;
 }

@@ -12,20 +12,15 @@ interface Overlay {
 
 export class StandaloneAdapter extends BaseAdapter {
   readonly id = "standalone" as const;
-  private demo: boolean;
+  private readonly demo: boolean;
   private overlayOpen = false;
 
   constructor(options: { demo?: boolean } = {}) {
     super();
-    this.demo = options.demo ?? true;
+    this.demo = options.demo ?? false;
   }
 
   init(): Promise<void> {
-    try {
-      if (new URLSearchParams(location.search).get("demo") === "0") this.demo = false;
-    } catch (error) {
-      warn("cannot read URL", error);
-    }
     this.sdkOk = true;
     return Promise.resolve();
   }

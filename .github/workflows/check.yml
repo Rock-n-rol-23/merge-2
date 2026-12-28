@@ -21,9 +21,14 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run verify
+  # Видеокарты на сервере нет, поэтому каждая группа сценариев идёт на своей машине.
   play:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [ftue finale, restart tabs, abuse, fingers, cloud, windows, screens, perf]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -32,4 +37,4 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - run: npm run play
+      - run: node tests/e2e/play.mjs ${{ matrix.scenario }}

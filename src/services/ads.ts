@@ -7,8 +7,9 @@ import { track } from "./analytics";
 export class Ads {
   private sessionStart = performance.now();
   private lastInterstitial = -Infinity;
-  private busy = false;
-  constructor(private platform: PlatformAdapter, private game: Game, private isBusy: () => boolean) {}
+  busy = false;
+  /** after — вернуть площадке верное состояние игры: после ролика может быть открыто окно. */
+  constructor(private platform: PlatformAdapter, private game: Game, private isBusy: () => boolean, private after: () => void) {}
 
   get available() { return this.platform.hasRewarded(); }
 
@@ -24,7 +25,7 @@ export class Ads {
       return r;
     } finally {
       this.busy = false;
-      this.platform.gameplayStart();
+      this.after();
     }
   }
 
@@ -45,7 +46,7 @@ export class Ads {
       if (r === "shown") { this.lastInterstitial = performance.now(); this.game.s.stats.interstitials++; }
     } finally {
       this.busy = false;
-      this.platform.gameplayStart();
+      this.after();
     }
   }
 }

@@ -35,6 +35,8 @@ export class Game {
   private undoState: Undo | null = null;
   private combo = 0;
   private lastMergeAt = 0;
+  /** uid пузыря, за который сейчас смотрят ролик: он не лопнет, пока ролик идёт. */
+  held = 0;
 
   constructor(save: SaveData | null, private clock: () => number, seed = 1) {
     this.s = save ?? createSave(clock(), seed);
@@ -105,6 +107,11 @@ export class Game {
       s.pending.forEach(shift);
       s.orders.forEach((o) => { if (o.expiresAt) o.expiresAt -= back; });
       s.daily.nextBonusAt -= back;
+      // Иначе после «вперёд и обратно» ежедневное закрыто до даты из будущего. Отметки остаются.
+      const today = dayKey(t);
+      if (s.daily.day > today) s.daily.day = today;
+      if (s.calendar.lastDay > today) s.calendar.lastDay = today;
+      if (s.purchases.starterOfferAt > t) s.purchases.starterOfferAt = t;
       s.lastSeenAt = t;
     } else {
       s_max(this.s, t);
@@ -131,7 +138,7 @@ export class Game {
       const p = c.p;
       if (!p) return;
       if (p.readyAt && p.readyAt <= t) this.refill(i, p);
-      if (p.bubbleUntil && p.bubbleUntil <= t) {
+      if (p.bubbleUntil && p.bubbleUntil <= t && p.uid !== this.held) {
         this.emit({ t: "remove", index: i, how: "pop" });
         c.p = this.make(B.bubble.popItem);
         this.found(c.p.id);
@@ -198,7 +205,8 @@ export class Game {
     if (n <= 0) return;
     const w = this.s.wallet;
     const before = w[cur];
-    w[cur] = cur === "energy" ? Math.max(before, Math.min(B.energy.hardCap, before + n)) : before + n;
+    // Купленное за деньги выдаётся целиком, потолок только для бесплатных наград.
+    w[cur] = cur === "energy" && reason !== "iap" ? Math.max(before, Math.min(B.energy.hardCap, before + n)) : before + n;
     this.emit({ t: "wallet", cur, delta: w[cur] - before, reason, at });
   }
   private spend(cur: Currency, n: number, reason: string): boolean {
@@ -578,11 +586,14 @@ export class Game {
     return true;
   }
 
+  canStore(i: number): boolean {
+    const c = this.s.board[i];
+    return !!c?.p && c.s === CellState.Open && !c.p.bubbleUntil && !isGenerator(c.p.id) && !(c.p.opensAt && c.p.opensAt > this.now);
+  }
   store(i: number): boolean {
     this.tick();
     const c = this.s.board[i];
-    if (!c?.p || c.s !== CellState.Open || c.p.bubbleUntil || isGenerator(c.p.id)) return false;
-    if (c.p.opensAt && c.p.opensAt > this.now) return false;
+    if (!c?.p || !this.canStore(i)) return false;
     if (this.s.storage.items.length >= this.s.storage.slots) {
       this.emit({ t: "toast", key: "toast.storageFull" });
       return false;
@@ -859,9 +870,11 @@ export class Game {
     const p = B.energy.gemPrices;
     return p[Math.min(this.s.daily.gemEnergyBuys, p.length - 1)]!;
   }
+  /** Влезет ли пополнение целиком: частично не продаём и ролик зря не показываем. */
+  energyFits(n: number): boolean { return this.s.wallet.energy + n <= B.energy.hardCap; }
   buyEnergy(): boolean {
     this.tick();
-    if (this.s.wallet.energy >= B.energy.hardCap) return false;
+    if (!this.energyFits(B.energy.gemAmount)) return false;
     if (!this.spend("gems", this.energyGemPrice(), "energy")) return false;
     this.s.daily.gemEnergyBuys++;
     this.earn("energy", B.energy.gemAmount, "gems");

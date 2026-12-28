@@ -11,6 +11,7 @@ import {
   warn,
   withTimeout,
 } from "./base";
+import type { CloudLoad } from "./adapter";
 
 // https://docs.crazygames.com/sdk/intro/
 const SDK_SRC = "https://sdk.crazygames.com/crazygames-sdk-v3.js";
@@ -159,10 +160,13 @@ export class CrazyGamesAdapter extends BaseAdapter {
   }
 
   // https://docs.crazygames.com/sdk/data/
-  override loadSave(): Promise<SaveData | null> {
-    const raw = safe("data.getItem", () => this.sdk?.data.getItem(SAVE_KEY));
+  override loadSave(): Promise<CloudLoad> {
+    const sdk = this.sdk;
+    if (!sdk) return Promise.resolve({ ok: true, save: null });
+    const raw = safe("data.getItem", () => sdk.data.getItem(SAVE_KEY));
+    if (raw === undefined) return Promise.resolve({ ok: false });
     const save = raw ? safe("save parse", () => parseSave(JSON.parse(raw) as unknown)) : null;
-    return Promise.resolve(save ?? null);
+    return Promise.resolve({ ok: true, save: save ?? null });
   }
 
   // https://docs.crazygames.com/sdk/data/ — лимит 1 МБ, запись SDK откладывает сам.
