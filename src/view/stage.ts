@@ -35,12 +35,14 @@ export class Atlas {
   glow(frame: string): Texture {
     let t = this.lights.get(frame);
     if (!t) {
-      const f = this.json.frames[frame], c = this.json.cell, n = 96, m = Math.round(n * GLOW_PAD), size = n + m * 2, k = document.createElement("canvas");
-      k.width = k.height = size;
-      const x = k.getContext("2d")!;
+      const f = this.json.frames[frame], c = this.json.cell, n = 96, m = Math.round(n * GLOW_PAD), size = n + m * 2, cut = document.createElement("canvas"), k = document.createElement("canvas");
+      cut.width = cut.height = n; k.width = k.height = size;
+      // Предмет сначала вырезаем на свой холст: если рисовать сразу кусок большой картинки, Safari теряет сдвиг тени, и света нет.
+      if (f) cut.getContext("2d")!.drawImage(this.base.source.resource as CanvasImageSource, f[0] * c, f[1] * c, c, c, 0, 0, n, n);
       // Сам предмет рисуем за краем холста, а на холст падает только его размытая тень. Три раза — чтобы у контура свет был плотным.
+      const x = k.getContext("2d")!;
       x.shadowColor = "#fff"; x.shadowBlur = n * 0.15; x.shadowOffsetX = size * 2;
-      if (f) for (let i = 0; i < 3; i++) x.drawImage(this.base.source.resource as CanvasImageSource, f[0] * c, f[1] * c, c, c, m - size * 2, m, n, n);
+      for (let i = 0; i < 3; i++) x.drawImage(cut, m - size * 2, m);
       this.lights.set(frame, (t = Texture.from(k)));
     }
     return t;

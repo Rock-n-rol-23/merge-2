@@ -1,6 +1,6 @@
 // Сквозные прогоны в настоящем браузере, мышью и касаниями: npm run play [-- имя ...]
 // Имена: ftue guide restart rotate abuse fingers tabs touchwin greedy pace edges feel board cloud money windows energy screens desk timers room undo finale after talk warm restore perf. Снимки — в art/tmp/shots (в git не идут).
-import { chromium } from "playwright";
+import { chromium, firefox, webkit } from "playwright";
 import { createServer } from "vite";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
@@ -13,7 +13,9 @@ const server = await createServer({ cacheDir: `node_modules/.vite-e2e-${process.
 await server.listen();
 const base = process.env.GAME_URL ?? server.resolvedUrls.local[0];
 // SOFT=1 рисует процессором, как сервер GitHub: так воспроизводятся падения, которых нет на компьютере с видеокартой.
-const browser = await chromium.launch({ args: process.env.SOFT ? ["--use-angle=swiftshader", "--disable-gpu"] : ["--use-angle=default", "--enable-gpu"] });
+// ENGINE=webkit (Safari) или ENGINE=firefox — те же сценарии в другом браузере; fingers, touchwin и perf умеет только Chromium.
+const ENGINE = process.env.ENGINE ?? "chromium", GL = process.env.SOFT ? ["--use-angle=swiftshader", "--disable-gpu"] : ["--use-angle=default", "--enable-gpu"];
+const browser = await { chromium, firefox, webkit }[ENGINE].launch(ENGINE === "chromium" ? { args: GL } : {});
 let fails = 0, checks = 0;
 // Без видеокарты (сервер GitHub) игра рисуется процессором в 6 кадров: ждём дольше, скорость не судим.
 const soft = await (async () => { const p = await browser.newPage(); const r = await p.evaluate(() => { const g = document.createElement("canvas").getContext("webgl"), e = g?.getExtension("WEBGL_debug_renderer_info"); return g ? String(g.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : g.RENDERER)) : "нет WebGL"; }); await p.close(); return /swiftshader|llvmpipe|software|нет WebGL/i.test(r) ? r : ""; })();
@@ -21,7 +23,7 @@ const K = soft ? 6 : 1;
 const ok = (c, msg) => { checks++; if (!c) { fails++; console.error("  ✗ " + msg); } };
 
 async function open({ w = 375, h = 667, touch = false, params = "", save, ctx, lang = "ru" } = {}) {
-  ctx ??= await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 2, hasTouch: touch, isMobile: touch, locale: lang === "ru" ? "ru-RU" : "en-US" });
+  ctx ??= await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 2, hasTouch: touch, ...(ENGINE === "firefox" ? {} : { isMobile: touch }), locale: lang === "ru" ? "ru-RU" : "en-US" });
   const page = await ctx.newPage();
   page.errors = []; page.setDefaultTimeout(8000 * K);
   page.on("pageerror", (e) => page.errors.push(String(e)));
@@ -757,7 +759,10 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       await grow(p, 27); await S(p, () => { const a = window.__game; a.viewZone = "bedroom"; a.drawManor(); document.querySelectorAll(".zone").forEach((n) => { n.mark = 1; }); }); await p.waitForTimeout(120); bad = await audit(p, ".frame"); ok(!bad.length, `усадьба, середина главы ${w}×${h} ${lang}: ${bad.slice(0, 6).join(" | ")}`);
       const row = await S(p, () => { const f = document.querySelector(".frame"), b = f.getBoundingClientRect(), k = b.width / f.offsetWidth, z = [...document.querySelectorAll(".zone")].map((n) => n.getBoundingClientRect()); return { pics: f.classList.contains("pics"), h: Math.round(Math.min(...z.map((r) => r.height)) / k), gap: Math.round((b.bottom - Math.max(...z.map((r) => r.bottom))) / k), cut: Math.round(Math.max(...[...document.querySelectorAll(".zone")].map((n) => { const s = n.firstElementChild, a = n.getBoundingClientRect(), q = s.getBoundingClientRect(); return Math.max(s.scrollWidth - s.clientWidth, a.left + 3 - q.left, q.right + 3 - a.right); }))) }; });
       ok(row.gap >= 4 && row.cut <= 0 && (row.pics ? row.h >= 72 : row.h >= 47 && row.gap <= 100), `места главы ${w}×${h}: ${JSON.stringify(row)}`);
-      await p.locator(".zone").first().click(); await p.waitForTimeout(350); ok(await S(p, () => { const z = [...document.querySelectorAll(".zone")]; return window.__game.viewZone === "living" && z.every((n) => n.mark) && z.map((n) => n.classList.contains("on")).join() === "true,false,false" && document.activeElement === z[0]; }), `плитка места ${w}×${h}: открыто другое место, плитки те же, фокус на месте`); if (row.pics) await shot(p, `manor-pics-${w}x${h}`);
+      const zoneOn = () => S(p, () => { const z = [...document.querySelectorAll(".zone")]; return [window.__game.viewZone, z.every((n) => n.mark), z.findIndex((n) => n.classList.contains("on")), z.indexOf(document.activeElement)].join(); });
+      await p.locator(".zone").first().click(); await p.waitForTimeout(350); ok((await zoneOn()).startsWith("living,true,0"), `плитка места ${w}×${h}: открыто другое место, плитки те же: ${await zoneOn()}`);
+      // С клавиатуры: фокус остаётся на нажатой плитке. Щелчком проверять нельзя: Safari фокус на кнопку не ставит.
+      await p.locator(".zone").nth(1).focus(); await p.keyboard.press("Enter"); await p.waitForTimeout(350); ok(await zoneOn() === "bedroom,true,1,1", `плитка места с клавиатуры ${w}×${h}: ${await zoneOn()}`); if (row.pics) await shot(p, `manor-pics-${w}x${h}`);
       if (w === 375 && h === 667) {
         // Плитки мест не отстают от игры: язык сменился — сменились названия, ремонт сделан — вырос счёт.
         const names = () => S(p, () => [...document.querySelectorAll(".zone>span")].map((n) => n.textContent).join()), count = () => p.locator(".zone small").nth(1).innerText();

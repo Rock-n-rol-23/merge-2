@@ -39,6 +39,26 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: node tests/e2e/play.mjs ${{ matrix.scenario }}
+  # Те же сценарии в движке Safari и в Firefox: короткий набор, который задевает графику, вёрстку и первые минуты.
+  browsers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [webkit, firefox]
+        scenario: [ftue finale, board, 'screens:1/4', 'screens:2/4']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps ${{ matrix.engine }}
+      - run: node tests/e2e/play.mjs ${{ matrix.scenario }}
+        env:
+          ENGINE: ${{ matrix.engine }}
   pages:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [verify, play]

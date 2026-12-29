@@ -36,6 +36,7 @@ npm run play                      # сквозные сценарии в бра�
 Один сценарий: `node tests/e2e/play.mjs abuse` (имена: `ftue guide restart rotate abuse
 fingers touchwin greedy pace edges feel board tabs cloud money windows energy screens desk timers room undo
 finale after talk warm restore perf`). Длинный делится на независимые части: `talk:1/2`, `talk:2/2`.
+Другой браузер: `ENGINE=webkit npm run play` (Safari) или `ENGINE=firefox`, сначала `npx playwright install webkit firefox`.
 Снимки экранов ложатся в `art/tmp/shots/`. То же самое GitHub запускает на каждый PR; видеокарты там
 нет, поэтому скорость кадров проверяется только на компьютере.
 
