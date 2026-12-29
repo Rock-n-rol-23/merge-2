@@ -329,6 +329,20 @@ const tests = {
       await tap(p, await gen(p)); await p.waitForTimeout(80); ok(/Ящик с|Toolbox/.test((await card(p)).text), `${at}: после замка и паутины предмет выбирается как обычно`);
       ok(!p.errors.length, `${at}: ошибки ${p.errors.slice(0, 3).join(" | ")}`); await p.context().close();
     }
+    for (const lang of ["ru", "en"]) {
+      // Название и подпись читаются целиком у любого предмета: на поле, в пузыре, у ящика с зарядами и без, у сундука до открытия и во время.
+      const p = await open({ lang, params: "&demo=1" }); await grow(p, 9); await hush(p); const bad = []; let n = 0;
+      for (const [w, h] of [[360, 640], [375, 667], [390, 844], [560, 560], [600, 580], [640, 360], [704, 600], [720, 780], [768, 1024], [800, 600], [1024, 768], [1440, 900]]) {
+        await p.setViewportSize({ width: w, height: h }); await frames2(p); await p.waitForTimeout(300 * K);
+        const r = await S(p, async () => { const a = window.__game, g = a.g, { balance: B } = await import("/src/core/config.ts"), i = g.s.board.findIndex((c) => c.s === 0 && !c.p), out = []; let n = 0; a.board.selected = i;
+          const look = (x) => { g.s.board[i].p = { uid: 8e5, ...x }; a.drawCard(); n++; const t = [...document.querySelectorAll(".card .txt b, .card .txt small")]; if (!t.length) out.push("нет названия " + x.id); for (const e of t) if (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 2) out.push(e.textContent); };
+          for (const [id, c] of Object.entries(B.chains)) for (let lv = 1; lv <= c.levels; lv++) { look({ id: `${id}.${lv}` }); look({ id: `${id}.${lv}`, bubbleUntil: g.now + 59e3 }); }
+          for (const id of Object.keys(B.generators)) { look({ id: "gen:" + id, lvl: 1, charges: 12 }); look({ id: "gen:" + id, lvl: 1, charges: 0, readyAt: g.now + 899e3 }); }
+          for (const id of Object.keys(B.chests)) { look({ id: "chest:" + id }); look({ id: "chest:" + id, opensAt: g.now + 7199e3 }); }
+          g.s.board[i].p = null; a.board.selected = -1; a.refresh(); return { n, out: [...new Set(out)] }; }); n += r.n; if (r.out.length) bad.push(`${w}×${h}: ${r.out.slice(0, 4).join(", ")}`);
+      }
+      ok(n > 1200 && !bad.length, `${lang}: на карточке обрезаны названия, проверено ${n}: ${bad.slice(0, 5).join(" | ")}`); ok(!p.errors.length, `${lang}: ошибки ${p.errors.slice(0, 3).join(" | ")}`); await p.context().close();
+    }
     {
       // Обучение, а ящик опустел: подсказка не зовёт нажимать на него впустую, рука показывает на ящик, а его карточка говорит, сколько ждать.
       const p = await open(); await S(p, () => { const a = window.__game, g = a.g; g.s.ftue.step = 4; g.s.orders = []; g.s.board.forEach((c) => { if (c.s === 0 && c.p && !c.p.id.startsWith("gen")) c.p = null; if (c.p?.id === "gen:toolbox") { c.p.charges = 0; c.p.readyAt = g.now + 333000; } }); a.refresh(); }); await p.waitForTimeout(250);
@@ -776,7 +790,8 @@ const tests = {
     catalog = [{ id: "gems1", price: "99 YAN" }];
     // Медленная сеть.
     slow = { init: 3800, pay: 3000 }; bought = [{ productID: "gems1", purchaseToken: "s1" }]; p = await start(); ok((await S(p, () => window.__game.pf.id)) === "yandex" && (await state(p)).manor.done.length > 9, "медленный SDK не выбрасывает в аварийный режим"); await p.waitForFunction(() => window.__game.g.s.purchases.processed.includes("s1"), null, { timeout: 15000 * K }).then(() => ok(true), () => ok(false, "опоздавшие платежи не выдали покупку")); await p.context().close();
-    slow = { data: 60000 }; const t0 = Date.now(); p = await start(); ok(Date.now() - t0 < 5000 * K, `молчащее облако: первый экран за ${Date.now() - t0} мс`); slow = {};
+    // Сравниваем с обычным стартом в ту же минуту: занятая машина замедляет оба одинаково, лишним остаётся только ожидание облака, 3,5 с.
+    let t0 = Date.now(); p = await start(); const usual = Date.now() - t0; await p.context().close(); slow = { data: 60000 }; t0 = Date.now(); p = await start(); const silent = Date.now() - t0; ok(silent - usual < 3900 * K, `молчащее облако: первый экран за ${silent} мс, обычный старт — ${usual} мс`); slow = {};
     // Во время ролика и оплаты игра не перезагружается.
     ok(await S(p, async () => { const a = window.__game; let hit = 0; a.ads.busy = true; a.queue.push(() => { hit++; }); a.lastInput = -1e9; await new Promise((r) => setTimeout(r, 700)); const calm = !hit; a.ads.busy = false; await new Promise((r) => setTimeout(r, 700)); return calm && hit === 1; }), "очередь ждёт конца ролика"); await p.context().close();
     // Проснулись со старой неотправленной записью.
