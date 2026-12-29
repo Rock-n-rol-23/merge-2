@@ -2,6 +2,7 @@ import { CanvasTextMetrics, Container, Graphics, RenderLayer, Sprite, Text, Text
 import { isChainItem, isChest, isGenerator, isTopPiece, parseItem } from "../core/config";
 import type { Game } from "../core/game";
 import { CELLS, COLS, CellState, ROWS, type GameEvent, type Piece } from "../core/types";
+import { tappedAt } from "../ui/dom";
 import type { Fx, Pt } from "./fx";
 import { GLOW_PAD, type Stage } from "./stage";
 import { ease, lerp, tween, type Tween } from "./tween";
@@ -475,7 +476,7 @@ export class BoardView {
     this.halo.visible = false;
     this.growTarget(d.target, false);
     if (!d.moved) {
-      const t = performance.now(), dbl = this.lastTap.i === d.i && t - this.lastTap.t < 380;
+      const t = tappedAt(e), dbl = this.lastTap.i === d.i && t - this.lastTap.t < 380;
       this.lastTap = { i: dbl ? -1 : d.i, t };
       this.st.touch();
       this.hooks.tap(d.i, dbl);

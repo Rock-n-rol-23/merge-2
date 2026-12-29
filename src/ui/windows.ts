@@ -3,7 +3,7 @@ import type { Game } from "../core/game";
 import type { Lang, Product } from "../core/types";
 import { fmtTime, getLang, pieceName, t } from "../i18n";
 import { ASSET } from "../view/stage";
-import { el, holding, icon, item } from "./dom";
+import { el, holding, icon, item, tappedAt } from "./dom";
 import { MOOD } from "./hud";
 
 export interface WinHooks {
@@ -44,7 +44,7 @@ export class Windows {
   constructor(private g: Game, private h: WinHooks) {
     this.root.append(el("div", { class: "scrim", onclick: () => this.close() }), this.body);
     // Второе нажатие двойного щелчка по кнопке поля приходится уже в открывшееся окно.
-    this.root.addEventListener("click", (e) => { if (performance.now() - this.openedAt < 300) { e.stopPropagation(); e.preventDefault(); } }, true);
+    this.root.addEventListener("click", (e) => { if (tappedAt(e) - this.openedAt < 300) { e.stopPropagation(); e.preventDefault(); } }, true);
     const touch = (e: TouchEvent) => { this.touch = e.touches.length > 0; };
     for (const k of ["touchstart", "touchend", "touchcancel"] as const) this.root.addEventListener(k, touch, { passive: true });
     this.root.addEventListener("scroll", () => { this.scrolledAt = performance.now(); }, true);
@@ -102,7 +102,7 @@ export class Windows {
   /** Второе нажатие двойного щелчка не должно тратить кристаллы или запускать ролик. */
   private lock = 0;
   /** Двойное касание — одно действие. */
-  private once(act: () => void) { return () => { const now = performance.now(); if (now < this.lock) return; this.lock = now + 600; this.h.sound(); act(); this.refresh(); }; }
+  private once(act: () => void) { return (e: Event) => { if (tappedAt(e) < this.lock) return; this.lock = performance.now() + 600; this.h.sound(); act(); this.refresh(); }; }
   private btn(label: (Node | string)[], act: () => void, cls = "", disabled = false) {
     return el("button", { class: `btn ${cls}`, disabled, onclick: this.once(act) }, ...label);
   }
@@ -274,9 +274,9 @@ export class Windows {
  * Карточка выбранного предмета в нижней панели. ask — игра переспросила про продажу предмета, который ждёт заказ.
  * gap — время отмены только что вышло: место «Вернуть» ненадолго остаётся пустым, соседние кнопки не переезжают под палец.
  */
-export function itemCard(g: Game, i: number, act: { do(name: string): void; ads: boolean; ask?: boolean; gap?: boolean }): (Node | null)[] {
+export function itemCard(g: Game, i: number, act: { do(name: string, e: Event): void; ads: boolean; ask?: boolean; gap?: boolean }): (Node | null)[] {
   const c = g.cell(i), p = c?.p, undo = g.undoLeft > 0, slot = undo || !!act.gap;
-  const b = (name: string, label: string, ic?: string, n?: number, cls = "") => el("button", { class: `mini ${cls}`, onclick: () => act.do(name) }, el("span", {}, label), ic ? el("span", { class: "cost" }, icon(ic), n ? String(n) : null) : null);
+  const b = (name: string, label: string, ic?: string, n?: number, cls = "") => el("button", { class: `mini ${cls}`, onclick: (e) => act.do(name, e) }, el("span", {}, label), ic ? el("span", { class: "cost" }, icon(ic), n ? String(n) : null) : null);
   // Рядом с «Вернуть» на телефоне стоя подсказке нет места: soft её прячет.
   if (!p || c.s === 3 || c.s === 2) return [el("span", { class: slot ? "hint grow soft" : "hint grow" }, t(c?.s === 3 ? "toast.locked" : c?.s === 2 ? "toast.crate" : "card.empty")), undo ? el("span", { class: "btns" }, b("undo", t("card.undo"), "back", undefined, "undo")) : null];
   const now = g.now;
@@ -308,8 +308,8 @@ export function itemCard(g: Game, i: number, act: { do(name: string): void; ads:
     else btns.push(b("store", t("card.store"), "storage", undefined, "roomy"), b("sell", t("card.sell"), "coin", g.sellPrice(p.id)));
   }
   // Выбран другой предмет: его кнопки остаются, возврат продажи — стрелкой рядом.
-  if (undo) btns.push(el("button", { class: "mini undo", "aria-label": t("card.undo"), onclick: () => act.do("undo") }, icon("back")));
+  if (undo) btns.push(el("button", { class: "mini undo", "aria-label": t("card.undo"), onclick: (e) => act.do("undo", e) }, icon("back")));
   else if (act.gap) btns.push(el("span", { class: "gap" }));
   const tight = p.readyAt || p.bubbleUntil || p.opensAt;
-  return [item(p.id, "pic"), el("span", { class: tight ? slot ? "grow txt tight short" : "grow txt tight" : web ? "grow txt free" : "grow txt" }, el("b", {}, name), el("small", {}, sub)), el("span", { class: "btns" }, ...btns)];
+  return [item(p.id, "pic"), el("span", { class: tight ? slot ? "grow txt tight short" : "grow txt tight" : web ? "grow txt free" : "grow txt" }, el("b", {}, ...name.split(" ").flatMap((w, k) => [k ? " " : null, el("span", {}, w)])), el("small", {}, sub)), el("span", { class: "btns" }, ...btns)];
 }

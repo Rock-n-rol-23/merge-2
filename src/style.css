@@ -103,7 +103,9 @@ button{transition:transform .1s var(--out)}
 [data-mode=portrait] .bottom{container:bar/inline-size}
 @container bar (max-width:374px){.nav.n-manor{margin-left:-2px}.card{margin-right:-2px}.nav.n-storage{margin-right:-2px}.nav.n-shop{margin-right:-2px}.nav.n-storage,.nav.n-shop{width:44px}}
 @container (max-width:290px){[data-mode=portrait] .card .pic{width:32px;height:32px}[data-mode=portrait] .card .mini{padding:0 3px}[data-mode=portrait] .card .txt b{letter-spacing:-.02em}}
-.txt{display:flex;flex-direction:column;line-height:1.05}.txt b{font-size:14px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;hyphens:auto}.txt small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.txt{display:flex;flex-direction:column;line-height:1.05}.txt b{font-size:14px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;hyphens:auto}
+/* Длинное слово сначала целиком уходит на новую строку и переносится, только если не помещается и там: Safari рвал «инстру-ментами». */
+.txt b span{display:inline-block;max-width:100%;vertical-align:top}.txt small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mini{flex:none;min-width:46px;height:46px;padding:0 5px;border-radius:12px;background:#ecd6b0;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1;font-size:14px;letter-spacing:-.02em;box-shadow:0 2px 0 #c9a878}
 .cost{display:flex;align-items:center}.cost .ic{width:20px;height:20px}.mini.cta,.mini.undo{background:var(--coral-d);color:#fff;box-shadow:0 2px 0 #8d3826}
 /* Вопрос перед продажей предмета из заказа: «Оставить» — спокойная, «Продать» — коралловая, как всё, что отнимает. */

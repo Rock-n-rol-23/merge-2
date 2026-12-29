@@ -8,7 +8,7 @@ import type { CloudLoad, PlatformAdapter } from "./platform/adapter";
 import { Ads } from "./services/ads";
 import { track } from "./services/analytics";
 import { DING_MS, GameAudio } from "./services/audio";
-import { bump, center, el, holding, icon, item, pulse, setAtlases } from "./ui/dom";
+import { bump, center, el, holding, icon, item, pulse, setAtlases, tappedAt } from "./ui/dom";
 import { Hud, OrdersBar } from "./ui/hud";
 import { Windows, itemCard, rewards } from "./ui/windows";
 import { BoardView } from "./view/board";
@@ -354,7 +354,7 @@ export class App {
     }
     delete this.card.dataset.tip;
     const cell = this.g.cell(this.told), at = this.board.selected < 0 && cell && cell.s !== CellState.Open ? this.told : this.board.selected;
-    const kids = itemCard(this.g, at, { do: (n) => this.cardAction(n), ads: this.ads?.available ?? false, ask, gap }).filter((x): x is Node => !!x);
+    const kids = itemCard(this.g, at, { do: (n, e) => this.cardAction(n, tappedAt(e)), ads: this.ads?.available ?? false, ask, gap }).filter((x): x is Node => !!x);
     if (this.press.held) return;
     this.card.replaceChildren(...kids);
     // Рядом с «Вернуть» вопросу «Продать?» бывает тесно. Обрезанным его не показываем: остаются причина и два ответа.
@@ -550,11 +550,11 @@ export class App {
   private undoTimer = 0;
   /** До этого времени после истёкшей отмены карточка держит ширину и пустое место на месте «Вернуть». */
   private holdUntil = 0;
-  private cardAction(name: string) {
+  private cardAction(name: string, at: number) {
     // Кнопки меняются на месте: второе нажатие двойного щелчка попало бы уже в другую, платную. «Вернуть» бесплатна
     // и нужна сразу после промаха, поэтому она пропускает только сам двойной щелчок.
-    const now = performance.now(); if (now < (name === "undo" ? this.undoLock : this.cardLock)) return;
-    this.cardLock = now + 700; this.undoLock = now + 350; setTimeout(() => this.drawCard(), 720);
+    if (at < (name === "undo" ? this.undoLock : this.cardLock)) return;
+    const now = performance.now(); this.cardLock = now + 700; this.undoLock = now + 350; setTimeout(() => this.drawCard(), 720);
     this.audio.unlock();
     const i = this.board.selected, g = this.g, p = g.cell(i)?.p, uid = p?.uid;
     const same = () => g.cell(i)?.p?.uid === uid;
@@ -683,15 +683,15 @@ export class App {
     const g = this.g, have = g.s.wallet.lights, price = g.guestPrice(), ok = g.canWelcomeGuests();
     return el("div", { class: "task guests" },
       el("div", { class: "grow" }, el("small", {}, t("guests.level", { n: g.s.guests.level })), el("b", {}, t("guests.title"))),
-      ok ? el("button", { class: "btn cta welcome", onclick: () => this.welcome() }, t("guests.go"))
-        : el("button", { class: "btn cta", onclick: () => { if (performance.now() < this.panelLock) return; this.audio.ui(); this.goBoard(); } }, t("manor.earn")),
+      ok ? el("button", { class: "btn cta welcome", onclick: (e) => this.welcome(tappedAt(e)) }, t("guests.go"))
+        : el("button", { class: "btn cta", onclick: (e) => { if (tappedAt(e) < this.panelLock) return; this.audio.ui(); this.goBoard(); } }, t("manor.earn")),
       el("div", { class: "prog" }, el("span", { class: ok ? "rw" : "rw miss" }, icon("lights"), `${have}/${price}`),
         el("span", { class: "bar big" }, el("i", { style: `transform:scaleX(${Math.min(1, have / price)})` })), rewards(g.guestReward(), true)));
   }
   /** Второе нажатие двойного щелчка не берёт следующий уровень и не уводит на поле: кнопка под пальцем уже другая. */
   private panelLock = 0;
-  private welcome() {
-    if (this.manor.playing || this.inDialog || performance.now() < this.panelLock) return;
+  private welcome(at: number) {
+    if (this.manor.playing || this.inDialog || at < this.panelLock) return;
     this.audio.unlock();
     const b = this.panel.querySelector(".welcome");
     this.rewardFrom = b ? center(b, this.frame) : null;
@@ -829,7 +829,7 @@ export class App {
       const from = performance.now() + CARD_MS;
       this.audio.restore();
       (this.dialog.querySelector("button") as HTMLElement).focus({ preventScroll: true });
-      this.dialog.onclick = (e) => { if (performance.now() < from || !(e.target as Element).closest("button")) return; this.dialog.onclick = null; this.audio.ui(); res(); };
+      this.dialog.onclick = (e) => { if (tappedAt(e) < from || !(e.target as Element).closest("button")) return; this.dialog.onclick = null; this.audio.ui(); res(); };
     });
   }
 
