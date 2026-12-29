@@ -26,13 +26,13 @@ export const reask = (n: HTMLImageElement) => {
   if (n.complete && n.naturalWidth) return;
   const [src = "", own] = n.src.split("?"), last = tries.get(src) ?? 0, no = last > Number(own ?? 0) ? last : last + 1;
   tries.set(src, no);
-  n.style.visibility = ""; n.src = `${src}?${no}`;
+  n.src = `${src}?${no}`;
 };
 /** Каким запросом картинку просили в последний раз. Реплики и карточки сменяются, а новый портрет сразу берёт этот адрес, а не битый. */
 const tries = new Map<string, number>();
 /**
- * Картинка, которая добивается своего сама. Не загрузилась — её место пустое, а не рамка с битой картинкой, и через 3
- * секунды она просит себя снова, потом через 6 и так далее, но не реже раза в минуту. Молчит дольше 8 секунд — запрос
+ * Картинка, которая добивается своего сама. Не загрузилась — её место пустое, а не рамка с битой картинкой, пока она не
+ * придёт. Через 3 секунды она просит себя снова, потом через 6 и так далее, но не реже раза в минуту. Молчит дольше 8 секунд — запрос
  * повис, его бросают; на медленной сети следующему дают вдвое больше. kept — узел ещё вернётся на экран, даже если его сняли.
  */
 const picture = (src: string, cls: string, kept = false) => {
@@ -42,7 +42,7 @@ const picture = (src: string, cls: string, kept = false) => {
     if ((n.complete && n.naturalWidth) || !(kept || n.isConnected)) return;
     reask(n); patience = Math.min(patience * 2, 120_000); later(patience);
   };
-  const n = el("img", { class: cls, src: no ? `${src}?${no}` : src, alt: "", draggable: "false", onerror: () => {
+  const n = el("img", { class: cls, src: no ? `${src}?${no}` : src, alt: "", draggable: "false", onload: () => { n.style.visibility = ""; }, onerror: () => {
     n.style.visibility = "hidden";
     later(pause); pause = Math.min(pause * 2, 60_000);
   } });
@@ -119,9 +119,13 @@ export const dropGhosts = () => {
  */
 export const holding = (root: HTMLElement, released: () => void) => {
   const s = { held: false }; let timer = 0;
+  const free = (ms: number) => { if (!s.held) return; clearTimeout(timer); timer = window.setTimeout(() => { s.held = false; released(); }, ms); };
   root.addEventListener("pointerdown", () => { clearTimeout(timer); s.held = true; });
   root.addEventListener("click", () => { clearTimeout(timer); s.held = false; }, true);
-  for (const k of ["pointerup", "pointercancel"] as const) addEventListener(k, () => { if (!s.held) return; clearTimeout(timer); timer = window.setTimeout(() => { s.held = false; released(); }, 120); });
+  for (const k of ["pointerup", "pointercancel"] as const) addEventListener(k, () => free(120));
+  // Пробел нажимает кнопку, когда его отпускают. Отпустили уже в другой программе — ждём не дольше четырёх секунд.
+  root.addEventListener("keydown", (e) => { if (e.key === " " && !s.held) { s.held = true; free(4000); } });
+  addEventListener("keyup", (e) => { if (e.key === " ") free(120); });
   return s;
 };
 /**

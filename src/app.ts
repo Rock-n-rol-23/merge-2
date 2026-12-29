@@ -124,14 +124,14 @@ export class App {
     this.g = new Game(save, this.now, (Math.random() * 2 ** 32) >>> 0);
     const s = this.g.s;
     s.stats.sessions++;
-    this.liked = { ...s.settings };
+    this.had ||= !!save && s.turns > 0; // здесь уже играли: и в облаке игра почти наверняка есть
     setLang(this.forceLang ?? s.settings.lang ?? this.pf.getLanguage());
     document.title = t("game.title");
     setAtlases(this.st.items, this.st.ui);
     this.fx = new Fx(this.st);
     this.build();
     this.g.on((e) => this.onEvent(e));
-    this.applySettings(false);
+    this.applySettings(false); this.liked = { ...s.settings };
     this.resize();
     this.refresh();
     track("session_start", { session: s.stats.sessions, returning: !!save });
@@ -1143,8 +1143,8 @@ export class App {
     this.syncing = false;
     if (this.wiped) return;
     // Не ответило, или ответ пролежал, пока устройство спало. Пустому ответу с первого раза тоже не верим: так выглядит и
-    // сбой, а игра легла бы поверх настоящей. Если в облаке при нас уже лежала игра, пустой ответ почти наверняка сбой:
-    // верим только четвёртому подряд. Спрашиваем снова: через секунду, потом всё реже. Свёрнутая игра спрашивает
+    // сбой, а игра легла бы поверх настоящей. Если в облаке при нас уже лежала игра или на устройстве уже играли, пустой
+    // ответ почти наверняка сбой: верим только четвёртому подряд. Спрашиваем снова: через секунду, потом всё реже. Свёрнутая игра спрашивает
     // недолго и только ради ходов, которых в облаке ещё нет.
     if (!r.ok || !sure || since(asked) > AWAY_MS) {
       if (!away || (this.g.s.turns !== this.sent && this.fails < 4)) this.retry = window.setTimeout(() => void this.syncCloud(), Math.min(1000 * 2 ** this.fails++, 10_000));
@@ -1226,8 +1226,8 @@ export class App {
     if (!cloudNow && left > 0) { later(left); return false; }
     if (!blind && (this.slept() || this.away())) return false;
     this.cloudAt = Date.now();
-    const turns = this.g.s.turns, ok = await this.pf.saveSave(structuredClone(this.g.s) as SaveData, !!cloudNow, typeof cloudNow === "string").catch(() => false);
-    if (ok) { this.sent = Math.max(this.sent, turns); this.readAt = Date.now(); this.had = true; }
+    const turns = this.g.s.turns, copy = structuredClone(this.g.s) as SaveData, ok = await this.pf.saveSave(copy, !!cloudNow, typeof cloudNow === "string").catch(() => false);
+    if (ok) { this.sent = Math.max(this.sent, turns); this.readAt = Date.now(); this.had = true; this.liked = { ...copy.settings }; }
     else if (this.g.s.turns === turns && this.cloudOk && !document.hidden) later(CLOUD_EVERY_MS);
     return ok;
   }
