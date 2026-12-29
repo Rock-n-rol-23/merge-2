@@ -30,8 +30,12 @@ export interface PlatformAdapter {
   getLanguage(): Lang;
   /** Есть ли на площадке rewarded-реклама (false на CrazyGames Basic Launch без рекламы). */
   hasRewarded(): boolean;
-  showRewarded(placement: string): Promise<"rewarded" | "closed" | "error">;
-  showInterstitial(placement: string): Promise<"shown" | "skipped" | "error">;
+  /** late — награда за ролик, который открылся, когда игра его уже не ждала. Зовётся не больше одного раза. */
+  showRewarded(placement: string, late?: () => void): Promise<"rewarded" | "closed" | "error">;
+  /** late — реклама всё-таки показана, но уже после ответа. */
+  showInterstitial(placement: string, late?: () => void): Promise<"shown" | "skipped" | "error">;
+  /** Во время паузы игрок коснулся самой игры: рекламы на экране уже нет, даже если площадка забыла это сказать. */
+  touched(): void;
   supportsPurchases(): boolean;
   getCatalog(): Promise<Product[]>;
   purchase(productId: string): Promise<PurchaseResult>;

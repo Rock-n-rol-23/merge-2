@@ -1,10 +1,10 @@
-import { Assets, Container, Graphics, Sprite, Texture } from "pixi.js";
+import { Container, Graphics, Sprite, Texture } from "pixi.js";
 import { TASKS } from "../core/config";
 import { webEraser } from "./cobweb";
 import { halo, type Fx } from "./fx";
 import type { Rect } from "./layout";
-import { ASSET, loadTexture, type Stage } from "./stage";
-import { ease, lerp, tween, wait } from "./tween";
+import { ASSET, loadPicture, type Stage } from "./stage";
+import { dwell, ease, lerp, tween, wait } from "./tween";
 
 /** Сторона обычной картинки места; крупная — 1254 px. */
 const ZONE_PX = 768;
@@ -55,7 +55,6 @@ export class ManorView {
   private erasers = new Map<string, Promise<Texture | null>>();
   private erased = new Map<string, Texture | null>();
   private skip: (() => void) | null = null;
-  private seq = 0;
   playing = false;
   /** Ремонт на экране: что открывается, насколько открылось и проявилось, как потеплело место и как близко камера. */
   private live: { obj: string; v: number; a: number; tone: number; piece: Piece | null; cam: number } | null = null;
@@ -83,7 +82,7 @@ export class ManorView {
   url(name: string) { return ASSET(`zones/${this.hd ? "hd/" : ""}${name}.webp`); }
   private tex(name: string): Promise<Texture> {
     let p = this.cache.get(name);
-    if (!p) { this.trim(name); p = loadTexture(this.url(name)); this.cache.set(name, p); p.catch(() => this.cache.delete(name)); }
+    if (!p) { this.trim(name); p = loadPicture(this.url(name)); this.cache.set(name, p); p.catch(() => this.cache.delete(name)); }
     return p;
   }
   /** Крупные картинки тяжёлые (8 МБ памяти каждая): держим не больше трёх мест — то, что на экране, то, что открывается, и ещё одно. */
@@ -94,7 +93,7 @@ export class ManorView {
       if (this.cache.size < 6) break;
       if (keep.includes(zone(n))) continue;
       this.cache.delete(n);
-      void t.then(() => Assets.unload(this.url(n))).catch(() => {});
+      void t.then((x) => x.destroy(true)).catch(() => {});
     }
   }
   /** Слой без паутины считается один раз на место; в памяти лежат слои не больше чем трёх мест. */
@@ -115,10 +114,10 @@ export class ManorView {
 
   /** false — картинка не загрузилась, на экране осталась прежняя. */
   async show(zone: string, done: string[]): Promise<boolean> {
-    const id = ++this.seq; this.want = zone;
+    this.want = zone;
     try {
       const [o, n] = await Promise.all([this.tex(`${zone}_old`), this.tex(`${zone}_new`)]);
-      if (id !== this.seq) return true;
+      if (zone !== this.want) return true; // пока ехала, попросили другое место
       if (zone !== this.zone) { this.cleanTw?.cancel(); this.cleanIn = 1; }
       // Список копируем: игра дописывает в свой сразу, а картинка узнаёт о ремонте, когда доиграет сцену.
       this.zone = zone; this.texOld = o; this.texNew = n; this.texClean = this.erased.get(zone) ?? null; this.done = [...done];
@@ -209,11 +208,9 @@ export class ManorView {
   /** Пауза на любование после ремонта: сцена ещё идёт, но на экране только обновлённое место. Касание пропускает. */
   admire(ms: number): Promise<void> {
     this.playing = true;
-    return new Promise((res) => {
-      const end = () => { clearTimeout(timer); this.skip = null; this.playing = false; res(); };
-      const timer = setTimeout(end, ms);
-      this.skip = end;
-    });
+    const h = dwell(ms);
+    this.skip = () => h.finish();
+    return h.done.then(() => { this.skip = null; this.playing = false; });
   }
 
   /**

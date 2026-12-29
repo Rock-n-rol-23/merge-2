@@ -1,4 +1,4 @@
-import { Application, Assets, Container, Graphics, Rectangle, Sprite, Texture } from "pixi.js";
+import { Application, Assets, Container, Graphics, ImageSource, Rectangle, Sprite, Texture } from "pixi.js";
 import { active, advance } from "./tween";
 
 export interface AtlasJson { image: string; fallback: string; cell: number; cols: number; rows: number; frames: Record<string, [number, number]> }
@@ -61,6 +61,33 @@ export async function loadTexture(url: string): Promise<Texture> {
   return t;
 }
 
+/** Столько не пришло ни байта — запрос повис: его бросают, чтобы картинку можно было попросить снова. */
+const STALL_MS = 8000;
+/**
+ * Картинка, без которой игра пока обходится. В отличие от loadTexture, не висит без срока: замолчавшая сеть — это отказ,
+ * а не вечное ожидание. Медленная, но живая загрузка идёт сколько нужно. Сеть вернулась, пока ждали, — просим заново сразу.
+ */
+export async function loadPicture(url: string): Promise<Texture> {
+  if (!("createImageBitmap" in window)) return loadTexture(url);
+  for (;;) {
+    const stop = new AbortController();
+    let timer = 0, again = false;
+    const alive = () => { clearTimeout(timer); timer = window.setTimeout(() => stop.abort(), STALL_MS); };
+    const online = () => { again = true; stop.abort(); };
+    addEventListener("online", online);
+    alive();
+    try {
+      const r = await fetch(url, { signal: stop.signal });
+      if (!r.ok || !r.body) throw new Error(`${r.status} ${url}`);
+      const from = r.body.getReader(), parts: BlobPart[] = [];
+      for (let next = await from.read(); !next.done; next = await from.read()) { parts.push(next.value); alive(); }
+      const resource = await createImageBitmap(new Blob(parts));
+      return new Texture({ source: new ImageSource({ resource, alphaMode: "premultiply-alpha-on-upload", autoGenerateMipmaps: true, scaleMode: "linear" }), label: url });
+    } catch (e) { if (!again) throw e; }
+    finally { clearTimeout(timer); removeEventListener("online", online); }
+  }
+}
+
 /** Один прозрачный холст поверх DOM-панелей: поле, усадьба, частицы и перелёты. */
 export class Stage {
   app = new Application();
@@ -102,8 +129,8 @@ export class Stage {
     const loop = (t: number) => {
       requestAnimationFrame(loop);
       const dt = Math.max(0, t - this.last); this.last = t;
-      let moving = advance(dt);
-      for (const h of this.hooks) moving = h(Math.min(dt, 50)) || moving;
+      let moving = false;
+      if (!this.frozen) { moving = advance(dt); for (const h of this.hooks) moving = h(Math.min(dt, 50)) || moving; }
       if (moving || this.dirty > 0) {
         if (!moving) this.dirty--;
         this.app.render();
@@ -113,6 +140,8 @@ export class Stage {
     requestAnimationFrame(loop);
   }
   private shape(g: Graphics): Texture { const t = this.app.renderer.generateTexture({ target: g, resolution: 2, antialias: true }); g.destroy(); return t; }
+  /** Игру закрыла реклама: всё, что двигалось, замирает и продолжится с того же места. */
+  frozen = false;
   /** Перерисовать: без движения холст не рендерится и не греет телефон. */
   touch() { this.dirty = 2; }
   get idle() { return !active(); }

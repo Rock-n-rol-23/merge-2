@@ -21,6 +21,22 @@ export const item = (id: string, cls = "") => el("i", { class: `ic ${cls}`, styl
 /** Портрет персонажа. Не загрузился — его место остаётся пустым, а не рамкой с битой картинкой. */
 export const portrait = (who: string, mood: string, cls = "") =>
   el("img", { class: cls, src: ASSET(`portraits/${who}_${mood}.webp`), alt: "", draggable: "false", onerror: (e) => { (e.target as HTMLElement).style.visibility = "hidden"; } });
+/** Картинка не пришла: просим её снова. Сам браузер второй попытки не делает. stuck — и ту, что ещё в пути: сеть сменилась, старый запрос мог повиснуть. */
+export const reask = (n: HTMLImageElement, stuck = false) => {
+  if (n.complete ? n.naturalWidth : !stuck) return;
+  const src = n.src;
+  n.removeAttribute("src"); // тот же адрес поверх неудачного Safari не просит
+  n.style.visibility = ""; n.src = src;
+};
+/** Картинка места на кнопке. Не пришла — просит себя снова: через 3 секунды, через 6 и так далее, но не реже раза в минуту. */
+export const place = (src: string) => {
+  let pause = 3000;
+  const n = el("img", { class: "place", src, alt: "", draggable: "false", onerror: () => {
+    n.style.visibility = "hidden";
+    setTimeout(() => reask(n), pause); pause = Math.min(pause * 2, 60_000);
+  } });
+  return n;
+};
 /** Центр элемента в координатах фрейма до увеличения: там же рисует холст. */
 export const center = (n: Element, host: HTMLElement) => {
   const a = n.getBoundingClientRect(), b = host.getBoundingClientRect(), k = b.width / host.offsetWidth || 1;

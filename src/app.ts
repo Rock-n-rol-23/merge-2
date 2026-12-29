@@ -8,7 +8,7 @@ import type { CloudLoad, PlatformAdapter } from "./platform/adapter";
 import { Ads } from "./services/ads";
 import { track } from "./services/analytics";
 import { DING_MS, GameAudio } from "./services/audio";
-import { bump, center, dropGhosts, el, holding, icon, item, portrait, pulse, setAtlases, tappedAt } from "./ui/dom";
+import { bump, center, dropGhosts, el, holding, icon, item, place, portrait, pulse, reask, setAtlases, tappedAt } from "./ui/dom";
 import { Hud, OrdersBar } from "./ui/hud";
 import { Windows, itemCard, rewards, type LevelUp } from "./ui/windows";
 import { BoardView } from "./view/board";
@@ -16,7 +16,7 @@ import { Fx, type Pt } from "./view/fx";
 import { DESK_COL, computeLayout, type Layout } from "./view/layout";
 import { ManorView, type Regions } from "./view/manor";
 import { ASSET, Stage } from "./view/stage";
-import { ease, tween } from "./view/tween";
+import { dwell, ease, tween } from "./view/tween";
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -139,7 +139,7 @@ export class App {
     // Она ждёт конца сцены и возврата на поле, как любая новость.
     const chestTip = () => { if (this.g.chestTipDue()) this.toast(t("toast.chestHint"), true, () => this.g.chestTipDue()); };
     // Кто закончил усадьбу до обновления, один раз видит карточку «Маяк принимает гостей» там же, в усадьбе.
-    if (this.pendingScene() || this.guestsDue()) this.queue.push(() => void this.goManor().then(() => this.playScenes()).then(chestTip)); else chestTip();
+    if (this.pendingScene() || this.guestsDue()) this.queue.push(() => void this.resumeTalk().then(chestTip)); else chestTip();
     // Гонка могла начаться или закончиться, пока игра была закрыта: правила узнали об этом раньше, чем экран начал слушать.
     // Напоминание об итоге приходит при каждом входе, пока его не забрали, а в счёт событий конец гонки идёт один раз.
     const race = s.race, phase = this.g.racePhase();
@@ -169,7 +169,7 @@ export class App {
     this.frame.prepend(this.hud.root, this.orders.root, this.hit, this.bottom, this.head, this.sceneHit, this.panel);
     this.frame.append(this.gift, this.toasts, this.dialog, this.hold);
     this.win = new Windows(g, {
-      ad: (p) => this.watch(p), adsAvailable: () => this.ads.available, adWaits: () => this.ads.asked, canBuy: (id) => this.canBuy(id),
+      ad: (p, give) => this.watch(p, give), adsAvailable: () => this.ads.available, adWaits: () => this.ads.asked, canBuy: (id) => this.canBuy(id),
       buy: (id) => void this.buy(id), catalog: () => this.catalog, settings: () => this.applySettings(),
       setLang: (l) => { g.s.settings.lang = l; setLang(l); this.relabel(); this.turn++; this.persist(); },
       toast: (k) => this.toast(t(k)), sound: () => this.audio.ui(),
@@ -232,7 +232,7 @@ export class App {
     this.board.stopHand();
     this.board.layout(L.board); this.manor.layout(L.scene);
     this.placeDialog(L);
-    this.showScreen();
+    this.showScreen(); this.paint();
   };
   /** Боковые картины: высотой в окно, а главный предмет картины — посередине видимой полосы. */
   private scenery(L: Layout) {
@@ -326,9 +326,7 @@ export class App {
       }
       const num = b!.querySelector("span")!;
       if (!this.flights || !num.textContent) num.textContent = next ? `${s.wallet.stars}/${next.stars}` : `${s.wallet.lights}/${this.g.guestPrice()}`;
-      // На большом экране кнопка усадьбы — картинка места, которая теплеет с каждым ремонтом.
-      const zone = this.zoneNow(), zt = TASKS.filter((x) => x.zone === zone);
-      this.manorBtn.style.cssText = `--old:url("${this.manor.url(`${zone}_old`)}");--new:url("${this.manor.url(`${zone}_new`)}");--warm:${zt.filter((x) => s.manor.done.includes(x.id)).length / (zt.length || 1)}`;
+      this.paint();
       this.storageBtn.dataset.n = s.storage.items.length ? `${s.storage.items.length}` : "";
       this.shopBtn.classList.toggle("dotted", s.ftue.done && !s.daily.boxClaimed);
       this.shopBtn.classList.toggle("off", !s.ftue.done);
@@ -415,12 +413,12 @@ export class App {
     if (mute !== this.muted) { this.muted = mute; this.audio.apply(); }
   }
   /** Реклама занимает экран или вот-вот займёт. Площадка молчит дольше AD_HOLD_MS — игра идёт дальше, окна и сообщения её не ждут. */
-  private get adOn() { return this.ads.busy && (this.ads.asked || !this.hold.hidden || this.hush.has("platform")); }
+  private get adOn() { return this.hush.has("platform") || (this.ads.busy && (this.ads.asked || !this.hold.hidden)); }
   /** Очередь окон и подсказки: только когда игрок не занят. */
   private pump() {
     if (document.hidden) return;
-    const free = !this.board.dragging && !this.win.isOpen && !this.inDialog && !this.manor.playing && !this.adOn && !this.buying;
-    if (free && !this.leaving && this.screen === "board" && !this.queue.length && this.toastQueue.length && !this.toasts.firstElementChild) { const n = this.toastQueue.shift()!; if (!n.still || n.still()) this.toast(n.text, true, n.still); }
+    const free = !this.board.dragging && !this.win.isOpen && !this.inDialog && !this.manor.playing && !this.adOn && !this.buying && !this.going;
+    if (free && this.screen === "board" && !this.queue.length && this.toastQueue.length && !this.toasts.firstElementChild) { const n = this.toastQueue.shift()!; if (!n.still || n.still()) this.toast(n.text, true, n.still); }
     if (free && this.queue.length && performance.now() - this.lastInput > 350) { this.queue.shift()!(); return; }
     if (free && this.screen === "manor" && !this.g.s.ftue.done && !this.board.handShown) {
       const b = this.panel.querySelector(".repair");
@@ -603,7 +601,8 @@ export class App {
     const now = performance.now(); this.cardLock = now + 700; this.undoLock = now + 600; setTimeout(() => this.drawCard(), 720);
     this.audio.unlock();
     const i = this.board.selected, g = this.g, p = g.cell(i)?.p, uid = p?.uid;
-    const same = () => g.cell(i)?.p?.uid === uid;
+    /** Пока открывался ролик, предмет могли передвинуть: ищем его самого, а не прежнюю клетку. */
+    const where = () => g.s.board.findIndex((c) => c.p?.uid === uid);
     // Срок мог выйти в самый миг нажатия: тогда платить уже не за что, и кристаллы тут ни при чём.
     const poor = (price: number) => { if (price > g.s.wallet.gems) this.toast(t("toast.noGems")); };
     if (name !== "sell") this.askSell = 0;
@@ -619,20 +618,23 @@ export class App {
       case "skip": { const price = g.chestSkipPrice(i); if (!g.skipChest(i)) poor(price); break; }
       case "speed": { const price = g.speedupPrice(i); if (!g.speedup(i, "gems")) poor(price); break; }
       case "bubble": { const price = g.bubblePrice(i); if (g.buyBubble(i, "gems", uid)) track("bubble_buy", { how: "gems", price }); else poor(price); break; }
-      case "speedAd": void this.watch("generator").then((ok) => { if (ok && same()) g.speedup(i, "ad"); }); break;
-      case "bubbleAd": g.held = uid ?? 0; void this.watch("bubble").then((ok) => { g.held = 0; if (ok) { if (g.buyBubble(i, "ad", uid)) track("bubble_buy", { how: "ad", price: 0 }); } else g.tick(); }); break;
+      case "speedAd": void this.watch("generator", () => { if (!g.speedup(where(), "ad")) this.toast(t("toast.genFull")); }); break;
+      case "bubbleAd": g.held = uid ?? 0; void this.watch("bubble", () => {
+        if (g.buyBubble(where(), "ad", uid)) track("bubble_buy", { how: "ad", price: 0 }); else if (where() < 0) this.toast(t("toast.bubbleGone"));
+      }).then(() => { g.held = 0; g.tick(); }); break;
     }
     this.drawCard();
   }
-  private async watch(placement: string): Promise<boolean> {
-    const ad = this.ads.rewarded(placement, this.settled());
+  /** Показать ролик по просьбе игрока. give — награда: приходит один раз, даже если ролик открылся позже, чем игра его ждала. */
+  private async watch(placement: string, give: () => void): Promise<void> {
+    const ad = this.ads.rewarded(placement, this.settled(), () => { give(); this.refresh(); });
     this.refresh(); // кнопка показывает, что ролик открывается
     const r = await ad;
+    if (r === "rewarded") give();
     if (this.moving) this.win.close(); // окно закрыто — игра с другого устройства откроется сразу
     this.refresh();
     if (r === "error") this.toast(t("toast.adError"));
     this.playState();
-    return r === "rewarded";
   }
   open(kind: Parameters<Windows["open"]>[0], data?: LevelUp) {
     this.audio.unlock();
@@ -660,42 +662,92 @@ export class App {
     this.news = news ? { text, still } : null;
     const n = el("div", { class: news ? "toast news" : "toast" }, text);
     this.toasts.append(n);
-    setTimeout(() => {
-      if (!n.isConnected) return;
-      n.classList.add("out");
-      setTimeout(() => { if (!n.isConnected) return; n.remove(); }, 200);
-    }, 1600 + Math.max(0, text.length - 24) * 45); // длинную фразу надо успеть прочесть
+    // Длинную фразу надо успеть прочесть. Пока поверх игры реклама, время сообщения стоит.
+    void dwell(1600 + Math.max(0, text.length - 24) * 45).done.then(() => { n.classList.add("out"); setTimeout(() => n.remove(), 200); });
   }
 
   // ───────── усадьба ─────────
 
-  private zoneNow() { return (this.g.nextTask() ?? TASKS.at(-1)!).zone; }
-  /** Картинка места ещё грузится, игрок уже уходит с поля: новость не мелькает перед уходом. */
-  private leaving = false;
-  async goManor() {
-    if (this.screen === "manor" || this.manor.playing || this.leaving) return;
+  /** Место следующего ремонта. */
+  private nextZone() { return (this.g.nextTask() ?? TASKS.at(-1)!).zone; }
+  /** Место, с которого открывается усадьба: где не закончен разговор, а если его нет — где следующий ремонт. */
+  private zoneNow() {
+    const talk = this.pendingScene(); if (!talk) return this.nextZone();
+    return (TASKS.find((x) => x.id === talk) ?? TASKS.filter((x) => chapterEnd[String(x.chapter)] === talk).at(-1)!).zone;
+  }
+  /** Переход в усадьбу, пока грузится картинка места: новость перед уходом не мелькает, а разговор ждёт, когда усадьба откроется. */
+  private going: Promise<void> | null = null;
+  goManor(): Promise<void> { return (this.going ??= this.enterManor().finally(() => { this.going = null; })); }
+  private async enterManor() {
+    if (this.screen === "manor" || this.manor.playing) return;
     this.board.stopHint(); this.board.stopHand(); this.board.abortDrag();
     this.viewZone = this.zoneNow();
-    this.leaving = true;
     // Картинка места ещё качается: кнопка показывает, что нажатие принято.
     const slow = setTimeout(() => this.manorBtn.setAttribute("aria-busy", "true"), 180);
-    await this.showZone().finally(() => { this.leaving = false; clearTimeout(slow); this.manorBtn.removeAttribute("aria-busy"); });
+    await this.showZone().finally(() => { clearTimeout(slow); this.manorBtn.removeAttribute("aria-busy"); });
     this.board.abortDrag(); // пока ждали, игрок мог снова взять предмет
     this.drawManor();
     this.swap("manor");
   }
   private again = 0;
-  /** Показать место. Сеть пропала — остаётся прежняя картинка, а новая встанет сама, когда сеть вернётся. */
-  private async showZone(retry = false): Promise<void> {
-    clearTimeout(this.again);
-    const zone = this.viewZone, ok = await this.manor.show(zone, this.g.s.manor.done);
-    if (zone !== this.viewZone) return; // пока она ехала, открыли другое место
+  /** Место, картинка которого ещё едет: плитка показывает, что нажатие принято. */
+  private waits = "";
+  /**
+   * Показать место viewZone. Название и подсветка плитки меняются вместе с картинкой, а не раньше неё. Сеть пропала —
+   * на экране остаётся прежнее место, а новое встанет само, когда сеть вернётся. false — место не показано.
+   */
+  private async showZone(quiet = false): Promise<boolean> {
+    clearTimeout(this.again); this.waits = ""; this.markZones();
+    const zone = this.viewZone, slow = setTimeout(() => { this.waits = zone; this.markZones(); }, 180);
+    const ok = await this.manor.show(zone, this.g.s.manor.done);
+    clearTimeout(slow);
+    if (zone !== this.viewZone) return false; // пока она ехала, открыли другое место
+    this.waits = "";
     if (!ok) {
-      if (!retry) this.toast(t("toast.noNet"));
+      if (!quiet) this.toast(t("toast.noNet"));
       this.again = window.setTimeout(() => { if (this.screen === "manor" && !this.manor.playing) void this.showZone(true); }, AGAIN_MS);
     }
-    // Вместе с картинкой просим заново и плитки мест.
-    else if (retry && this.screen === "manor") { this.strip.key = ""; this.drawManor(); }
+    if (this.screen === "manor") this.drawManor();
+    return ok;
+  }
+  /** Картинки мест на кнопках. Узел один на всю игру: что загрузилось, не просится снова, даже когда кнопки рисуют заново. */
+  private shots = new Map<string, HTMLImageElement>();
+  /**
+   * Картинки мест на плитках усадьбы и на кнопке усадьбы у поля — там, где их видно. Место теплеет с каждым ремонтом:
+   * новая картинка проступает поверх старой. Нетронутому и готовому хватает одной.
+   */
+  private paint() {
+    const done = this.g.s.manor.done, put = (b: HTMLElement, zone: string, url: (name: string) => string) => {
+      const zt = TASKS.filter((x) => x.zone === zone), k = zt.filter((x) => done.includes(x.id)).length;
+      const pics = (k === zt.length ? ["new"] : k ? ["old", "new"] : ["old"]).map((v) => {
+        const src = url(`${zone}_${v}`), key = `${b.classList[0]} ${src}`, n = this.shots.get(key) ?? place(src);
+        this.shots.set(key, n);
+        return n;
+      });
+      b.style.setProperty("--warm", String(k / (zt.length || 1)));
+      const now = [...b.querySelectorAll(".place")];
+      if (now.length !== pics.length || now.some((n, i) => n !== pics[i])) { now.forEach((n) => n.remove()); b.prepend(...pics); }
+    };
+    if (document.body.classList.contains("desk")) put(this.manorBtn, this.nextZone(), (n) => this.manor.url(n));
+    if (this.frame.classList.contains("pics")) for (const b of this.strip.root.querySelectorAll<HTMLElement>(".zone")) put(b, b.dataset.zone!, (n) => ASSET(`zones/${n}.webp`));
+  }
+  /** Сеть вернулась: чего не хватает на экране, просим сразу. Сам браузер вторую попытку для картинки не делает. */
+  private online() {
+    for (const n of this.frame.querySelectorAll("img")) reask(n, true);
+    if (this.screen === "manor" && !this.manor.playing && this.manor.shown !== this.viewZone) void this.showZone(true);
+  }
+  /** Место готово, разговор окончен: открываем то, где следующий ремонт. Игрок ушёл сам — не мешаем. */
+  private async moveOn(from: string) {
+    const to = this.nextZone();
+    if (to !== from && this.viewZone === from && this.screen === "manor" && this.g.nextTask()) { this.viewZone = to; await this.showZone(); }
+  }
+  /** Игру закрыли посреди разговора: он продолжается там же, где шёл. */
+  private async resumeTalk() {
+    const zone = this.zoneNow();
+    await this.goManor();
+    // Игрок сам успел открыть усадьбу и другое место в ней.
+    if (this.viewZone !== zone) { this.viewZone = zone; await this.showZone(); }
+    if (this.screen === "manor") { await this.playScenes(); await this.moveOn(zone); }
   }
   goBoard() {
     if (this.screen === "board" || this.manor.playing || this.inDialog) return;
@@ -712,22 +764,20 @@ export class App {
     tween(320, (k) => { layer.alpha = k; layer.x = (to === "manor" ? this.L.scene.x : 0) + dx * (1 - k); }, ease.out);
   }
   private drawManor() {
-    const g = this.g, next = g.nextTask(), chapter = B.chapters.find((c) => c.zones.some((z) => z.id === this.viewZone)) ?? B.chapters[0]!;
+    const g = this.g, next = g.nextTask(), on = this.onZone, chapter = B.chapters.find((c) => c.zones.some((z) => z.id === on)) ?? B.chapters[0]!;
     this.head.replaceChildren(
       el("button", { class: "round", "aria-label": t("nav.board"), onclick: () => { this.audio.ui(); this.goBoard(); } }, icon("back")),
-      el("div", { class: "grow" }, el("small", {}, `${t("manor.chapter", { n: chapter.id })}. ${t(`chapter.${chapter.id}.title`)}`), el("h1", {}, t(`zone.${this.viewZone}`))),
+      el("div", { class: "grow" }, el("small", {}, `${t("manor.chapter", { n: chapter.id })}. ${t(`chapter.${chapter.id}.title`)}`), el("h1", {}, t(`zone.${on}`))),
       el("span", { class: "purse" }, icon(next ? "star" : "lights"), el("b", {}, String(next ? g.s.wallet.stars : g.s.wallet.lights))));
     // Плитки мест перерисовываются, только когда изменились: переключение места не мигает картинками и не теряет фокус.
     const key = [chapter.id, getLang(), g.s.manor.done.length].join();
     if (this.strip.key !== key) this.strip = { key, root: el("div", { class: "zones" }, ...chapter.zones.map((z) => {
       const zt = TASKS.filter((x) => x.zone === z.id), n = zt.filter((x) => g.s.manor.done.includes(x.id)).length, full = n === zt.length, open = n > 0 || z.id === next?.zone;
-      // Картинка места теплеет с каждым ремонтом, как и плитка усадьбы у поля. Нетронутому и готовому месту хватает одной картинки.
-      const pic = (v: "old" | "new") => `url("${ASSET(`zones/${z.id}_${v}.webp`)}")`;
-      return el("button", { class: "zone", disabled: !open, style: `--old:${pic(full ? "new" : "old")};--new:${n && !full ? pic("new") : "none"};--warm:${n / (zt.length || 1)}`,
-        onclick: () => { if (this.manor.playing) return; this.audio.ui(); this.viewZone = z.id; void this.showZone(); this.drawManor(); } },
+      return el("button", { class: "zone", "data-zone": z.id, disabled: !open,
+        onclick: () => { if (this.manor.playing) return; this.audio.ui(); this.viewZone = z.id; void this.showZone(); } },
         el("span", {}, t(`zone.${z.id}`)), open ? el("small", {}, full ? icon("check") : `${n}/${zt.length}`) : item("lock"));
     })) };
-    chapter.zones.forEach((z, i) => { const b = this.strip.root.children[i]!; b.classList.toggle("on", z.id === this.viewZone); b.setAttribute("aria-pressed", String(z.id === this.viewZone)); });
+    this.markZones(); this.paint();
     let main: HTMLElement;
     if (!next) main = this.guestCard();
     else {
@@ -740,6 +790,15 @@ export class App {
     if (this.panel.lastElementChild === this.strip.root) this.panel.firstElementChild!.replaceWith(main); else this.panel.replaceChildren(main, this.strip.root);
   }
   private strip = { key: "", root: el("div") };
+  /** Место на картинке. Пока не показано ни одного — то, которое откроется. */
+  private get onZone() { return this.manor.shown || this.viewZone; }
+  private markZones() {
+    for (const b of this.strip.root.querySelectorAll<HTMLElement>(".zone")) {
+      const zone = b.dataset.zone, on = zone === this.onZone;
+      b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on));
+      if (zone === this.waits) b.setAttribute("aria-busy", "true"); else b.removeAttribute("aria-busy");
+    }
+  }
   /**
    * После последнего ремонта на месте задачи — «Маяк принимает гостей»: уровень гостеприимства, огоньки до следующего
    * и награда за него в конце полосы. Огоньков не хватает — кнопка ведёт к заказам, как и у ремонта.
@@ -779,17 +838,19 @@ export class App {
       // Картинка этого места ещё в пути: кнопка показывает, что нажатие принято.
       const b = this.panel.querySelector(".repair"), slow = setTimeout(() => b?.setAttribute("aria-busy", "true"), 180);
       this.viewZone = next.zone;
-      await this.showZone();
+      const ok = await this.showZone(true);
       clearTimeout(slow); b?.removeAttribute("aria-busy");
-      // Пока она ехала, игрок ушёл на поле или открыл другое место: такой ремонт он бы не увидел.
-      if (this.screen !== "manor" || this.viewZone !== next.zone) return;
+      // Пока она ехала, игрок ушёл на поле, открыл другое место или окно: такой ремонт он бы не увидел.
+      if (this.screen !== "manor" || this.viewZone !== next.zone || this.win.isOpen || this.inDialog) return;
+      // Не приехала — чинить не на чем. Звёзды остаются у игрока.
+      if (!ok || this.manor.shown !== next.zone) { this.toast(t("toast.noNetRepair")); return; }
     }
     this.rewardFrom = null; this.board.stopHand();
     // Сначала логика и сохранение, потом кино: закрытая вкладка ремонт не потеряет.
     if (!this.g.repair(id)) return;
     // Пока идёт сцена, заранее грузим то, что понадобится сразу после неё: портреты разговора и картинку следующего места.
     for (const l of scenes[this.pendingScene() ?? ""] ?? []) new Image().src = ASSET(`portraits/${l.who}_${l.mood}.webp`);
-    void this.manor.preload(this.zoneNow());
+    void this.manor.preload(this.nextZone());
     if (TASKS.filter((x) => x.chapter === next.chapter).at(-1)!.id === id) void this.loadPic(next.chapter);
     this.frame.classList.add("cinema");
     await this.manor.restore(id, { dust: () => this.audio.dust(), restore: () => this.audio.restore() });
@@ -802,10 +863,9 @@ export class App {
     await this.playScenes();
     // Реклама — сразу после сцены, пока игрок в усадьбе и ничего не начал. Картинка следующего места грузится тем временем:
     // на медленной сети это секунды, и ролик, дождавшийся её, открылся бы уже посреди игры на поле.
-    const at = this.zoneNow(); void this.manor.preload(at);
+    void this.manor.preload(this.nextZone());
     await this.adBreak("repair");
-    // Пока она шла, игрок мог уйти на поле или открыть другое место сам.
-    if (at !== next.zone && this.viewZone === next.zone && this.screen === "manor" && this.g.nextTask()) { this.viewZone = at; await this.showZone(); this.drawManor(); }
+    await this.moveOn(next.zone);
   }
 
   /**
@@ -964,17 +1024,24 @@ export class App {
   }
   /** Геймплей для площадки — только активное поле без окон и диалогов. */
   private playState() {
-    if (this.screen === "board" && !this.win?.isOpen && !this.inDialog && !document.hidden && !this.ads?.busy && !this.buying && !this.wiped) this.pf.gameplayStart(); else this.pf.gameplayStop();
+    if (this.screen === "board" && !this.win?.isOpen && !this.inDialog && !document.hidden && !this.ads?.busy && !this.buying && !this.wiped && !this.hush.has("platform")) this.pf.gameplayStart(); else this.pf.gameplayStop();
   }
   private ghosts = { at: 0, fresh() {} };
   private bindSystem() {
     this.hit.addEventListener("pointerdown", () => { this.cardLock = 0; this.undoLock = 0; this.holdUntil = 0; });
-    const input = () => { if (this.cloudOk && !this.slept()) this.away(); this.lastInput = performance.now(); this.quiet("blur", false); this.audio.unlock(); this.board.stopHint(); this.orders.root.classList.remove("nudge"); };
+    const input = (e: Event) => {
+      // Палец дошёл до самой игры — значит, рекламы над ней уже нет, даже если площадка забыла это сказать.
+      if (this.hush.has("platform") && e.type === "pointerdown" && this.frame.contains(e.target as Node)) this.pf.touched();
+      if (this.cloudOk && !this.slept()) this.away(); this.lastInput = performance.now(); this.quiet("blur", false); this.audio.unlock(); this.board.stopHint(); this.orders.root.classList.remove("nudge");
+    };
     addEventListener("pointerdown", input, true); addEventListener("keydown", input, true);
     this.ghosts = dropGhosts();
     addEventListener("pointermove", (e) => { if (e.buttons) this.lastInput = performance.now(); }, true);
     const pause = (why: string) => { this.quiet(why, true); this.board.abortDrag(); };
-    this.pf.onPause(() => pause("platform")); this.pf.onResume(() => this.quiet("platform", false));
+    // Реклама или окно оплаты поверх игры: звук молчит, анимации, сцены и сообщения стоят и продолжатся с того же места.
+    this.pf.onPause(() => { pause("platform"); this.st.frozen = true; this.playState(); });
+    this.pf.onResume(() => { this.quiet("platform", false); this.st.frozen = false; this.playState(); });
+    addEventListener("online", () => this.online());
     if (document.hidden) this.quiet("hidden", true);
     addEventListener("storage", (e) => { if (e.key === OWNER && e.newValue && e.newValue !== this.tab) this.retire(); });
     document.addEventListener("visibilitychange", () => {

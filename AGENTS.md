@@ -34,8 +34,8 @@ npm run play                      # сквозные сценарии в бра�
 ```
 
 Один сценарий: `node tests/e2e/play.mjs abuse` (имена: `ftue guide restart rotate abuse taps
-fingers touchwin greedy pace edges feel board tabs cloud money devices leave windows energy screens desk timers room
-undo coach answers ads finale after talk warm restore perf`). Длинный делится на независимые части: `talk:1/2`, `talk:2/2`.
+fingers touchwin greedy pace edges feel board tabs cloud money devices leave net windows energy screens desk timers room
+undo coach answers ads adfail finale after talk warm restore perf`). Длинный делится на независимые части: `talk:1/2`, `talk:2/2`.
 Другой браузер: `ENGINE=webkit npm run play` (Safari) или `ENGINE=firefox`, сначала `npx playwright install webkit firefox`.
 Проверки идут без звука: под управлением теста игра молчит сама. Открываете её руками, чтобы что-то проверить, — добавьте
 `&mute`: `http://127.0.0.1:5180/?debug=1&mute`.
@@ -72,6 +72,8 @@ undo coach answers ads finale after talk warm restore perf`). Длинный д�
 8. **Реклама только по желанию игрока или между делами**, никогда посреди хода. Покупка выдаётся
    ровно один раз: проверка по номеру покупки в `applyPurchase`. Подтверждать её площадке можно только
    после записи в облако (`settle` в `src/app.ts`).
+   Площадке на слово не верим: показ идёт через `runAd` (`src/platform/base.ts`), награда — через `give` в `watch`. Она
+   приходит один раз, даже если ролик открылся поздно или о закрытии никто не сказал.
 9. **Площадки.** Код SDK живёт только в `src/platform/`. Сторонних скриптов, счётчиков и ссылок
    наружу в игре нет.
 10. **Секретов в репозитории нет**: он открытый. Ключи, личные данные и почты не коммитить.

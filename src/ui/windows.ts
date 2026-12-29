@@ -6,7 +6,8 @@ import { el, holding, icon, item, portrait, tappedAt } from "./dom";
 import { MOOD } from "./hud";
 
 export interface WinHooks {
-  ad(placement: string): Promise<boolean>;
+  /** give — награда за ролик; приходит один раз и только после полного просмотра. */
+  ad(placement: string, give: () => void): Promise<void>;
   adsAvailable(): boolean;
   /** Игрок попросил ролик, площадка его ещё открывает. */
   adWaits(): boolean;
@@ -122,7 +123,7 @@ export class Windows {
   }
   private adBtn(placement: string, label: string, act: () => void, disabled = false, cls = "") { // act помнит, что было до ролика
     const wait = this.h.adWaits();
-    return this.btn([icon("video"), wait ? t("ad.wait") : label], () => { void this.h.ad(placement).then((ok) => { if (ok) act(); this.refresh(); }); }, `ad ${cls}`, disabled || wait);
+    return this.btn([icon("video"), wait ? t("ad.wait") : label], () => { void this.h.ad(placement, act).then(() => this.refresh()); }, `ad ${cls}`, disabled || wait);
   }
   private rewards(r: Reward) { return rewards(r, this.g.guestsOpen()); }
 
@@ -297,7 +298,11 @@ export class Windows {
  */
 export function itemCard(g: Game, i: number, act: { do(name: string, e: Event): void; ads: boolean; wait?: boolean; ask?: boolean; gap?: boolean }): (Node | null)[] {
   const c = g.cell(i), p = c?.p, undo = g.undoLeft > 0, slot = undo || !!act.gap;
-  const b = (name: string, label: string, ic?: string, n?: number, cls = "") => el("button", { class: `mini ${cls}`, disabled: cls === "ad" && act.wait, onclick: (e) => act.do(name, e) }, el("span", {}, cls === "ad" && act.wait ? t("ad.wait") : label), ic ? el("span", { class: "cost" }, icon(ic), n ? String(n) : null) : null);
+  const b = (name: string, label: string, ic?: string, n?: number, cls = "") => {
+    // Ролик открывается: кнопка мерцает, как «Усадьба» и «Починить», а слова не меняет — «Открываем…» шире, и в узкой карточке оно съело бы время и название.
+    const wait = cls === "ad" && act.wait;
+    return el("button", { class: `mini ${cls}`, disabled: wait, "aria-busy": wait ? "true" : undefined, "aria-label": wait ? t("ad.wait") : undefined, onclick: (e) => act.do(name, e) }, el("span", {}, label), ic ? el("span", { class: "cost" }, icon(ic), n ? String(n) : null) : null);
+  };
   // Рядом с «Вернуть» на телефоне стоя подсказке нет места: soft её прячет.
   if (!p || c.s === 3 || c.s === 2) return [el("span", { class: slot ? "hint grow soft" : "hint grow" }, t(c?.s === 3 ? "toast.locked" : c?.s === 2 ? "toast.crate" : "card.empty")), undo ? el("span", { class: "btns" }, b("undo", t("card.undo"), "back", undefined, "undo")) : null];
   const now = g.now;

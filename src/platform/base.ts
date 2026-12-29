@@ -7,6 +7,8 @@ export const INIT_TIMEOUT_MS = 5000;
 export const CALL_TIMEOUT_MS = 8000;
 /** Сколько ждать начала рекламы, прежде чем считать, что SDK не ответил. */
 export const AD_START_TIMEOUT_MS = 30_000;
+/** Касания в первые полторы секунды паузы не в счёт: это ещё второе касание той кнопки, что открыла рекламу. */
+const AD_SETTLE_MS = 1500;
 
 export function warn(what: string, error?: unknown): void {
   console.warn(`[platform] ${what}`, error ?? "");
@@ -95,6 +97,12 @@ export class PauseHub {
   private readonly pauseListeners: Array<() => void> = [];
   private readonly resumeListeners: Array<() => void> = [];
   private readonly reasons = new Set<string>();
+  /** Когда игру в последний раз остановили. */
+  since = 0;
+
+  get paused(): boolean {
+    return this.reasons.size > 0;
+  }
 
   onPause(cb: () => void): void {
     this.pauseListeners.push(cb);
@@ -106,6 +114,7 @@ export class PauseHub {
 
   pause(reason: string): void {
     const first = this.reasons.size === 0;
+    this.since = performance.now();
     this.reasons.add(reason);
     if (first) for (const cb of this.pauseListeners) safe("onPause listener", cb);
   }
@@ -114,6 +123,24 @@ export class PauseHub {
     if (!this.reasons.delete(reason) || this.reasons.size > 0) return;
     for (const cb of this.resumeListeners) safe("onResume listener", cb);
   }
+
+  /** Снять все причины: площадка забыла сказать, что пауза кончилась. */
+  clear(): void {
+    for (const reason of [...this.reasons]) this.resume(reason);
+  }
+}
+
+/** Один показ рекламы и чем он может кончиться. */
+export interface AdPlan<R> {
+  /** Реклама не открылась. */
+  failed: R;
+  /** Показана целиком. Если игра её уже не ждала, вместо ответа зовётся late. */
+  done: R;
+  late?: () => void;
+  /** Закрылась, а площадка об этом не сказала. */
+  gone(): R;
+  /** Попросить площадку. open и close зовут её обработчики. */
+  show(open: () => void, close: (result: R) => void): void;
 }
 
 /** Поведение «площадка этого не умеет»; адаптеры переопределяют нужное. */
@@ -150,12 +177,62 @@ export abstract class BaseAdapter implements PlatformAdapter {
     return false;
   }
 
-  showRewarded(_placement: string): Promise<"rewarded" | "closed" | "error"> {
+  showRewarded(_placement: string, _late?: () => void): Promise<"rewarded" | "closed" | "error"> {
     return Promise.resolve("error");
   }
 
-  showInterstitial(_placement: string): Promise<"shown" | "skipped" | "error"> {
+  showInterstitial(_placement: string, _late?: () => void): Promise<"shown" | "skipped" | "error"> {
     return Promise.resolve("skipped");
+  }
+
+  private adNo = 0;
+  /** Номер показа, ответа на который ждёт игра; 0 — никакого. */
+  private adNow = 0;
+  /** Чем кончить показы, которые сейчас на экране. */
+  private readonly adsOpen = new Map<number, () => void>();
+
+  /**
+   * Показать рекламу. Верить площадке до конца нельзя: она может промолчать, открыть ролик, когда игра его уже не ждёт,
+   * или не сказать, что он закрылся. Поэтому игра ждёт начала не дольше AD_START_TIMEOUT_MS; ролик, открывшийся позже,
+   * всё равно ставит её на паузу и приносит награду через late; а закрытие, о котором не сказали, видно по касанию
+   * самой игры — см. touched().
+   */
+  protected runAd<R>(plan: AdPlan<R>): Promise<R> {
+    if (this.adNow) return Promise.resolve(plan.failed);
+    const id = (this.adNow = ++this.adNo), why = `ad${id}`;
+    return new Promise<R>((resolve) => {
+      let told = false, given = false;
+      const close = (result: R): void => {
+        clearTimeout(timer);
+        this.adsOpen.delete(id);
+        if (this.adNow === id) this.adNow = 0;
+        const news = told && !given && result === plan.done;
+        given ||= result === plan.done;
+        if (!told) resolve(result);
+        told = true;
+        this.hub.resume(why);
+        if (news) safe("late ad", () => plan.late?.());
+      };
+      const timer = setTimeout(() => close(plan.failed), AD_START_TIMEOUT_MS);
+      const open = (): void => {
+        clearTimeout(timer);
+        if (!this.adNow) this.adNow = id;
+        this.adsOpen.set(id, () => close(plan.gone()));
+        this.hub.pause(why);
+      };
+      try {
+        plan.show(open, close);
+      } catch (error) {
+        warn("ad call failed", error);
+        close(plan.failed);
+      }
+    });
+  }
+
+  touched(): void {
+    if (!this.hub.paused || performance.now() - this.hub.since < AD_SETTLE_MS) return;
+    for (const end of [...this.adsOpen.values()]) end();
+    this.hub.clear();
   }
 
   supportsPurchases(): boolean {
