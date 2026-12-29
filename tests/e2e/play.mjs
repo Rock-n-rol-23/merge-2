@@ -388,6 +388,12 @@ const tests = {
     await p.waitForFunction(() => window.__game.board.hintPair.length, null, { timeout: 9000 * K }); await p.setViewportSize({ width: 667, height: 375 }); await p.waitForTimeout(5200); ok(await S(p, () => { const h = window.__game.board.hintPair; return h.length && h.every((v) => !v.destroyed); }), "подсказка вернулась после поворота"); await p.context().close();
   },
   async abuse() {
+    // Проверки идут молча: всё, что игра подключает к выходу звука, стоит на нуле. В обычном браузере громкость полная.
+    for (const own of [true, false]) {
+      const ctx = await browser.newContext({ viewport: { width: 375, height: 667 }, locale: "ru-RU" }); await ctx.addInitScript((own) => { if (!own) Object.defineProperty(navigator, "webdriver", { get: () => false }); const c = AudioNode.prototype.connect; window.__out = [];
+        AudioNode.prototype.connect = function (to, ...r) { if (!(to instanceof AudioDestinationNode)) return c.call(this, to, ...r); window.__out.push(this.gain ? this.gain.value : 1); return to; }; }, own);
+      const q = await open({ ctx }); await q.mouse.click(180, 300); await q.waitForTimeout(150); const out = await S(q, () => window.__out); ok(out.length === 1 && out[0] === (own ? 0 : 1), `${own ? "под тестом игра молчит" : "у игрока звук есть"}: громкость на выходе ${out}`); await q.context().close();
+    }
     const p = await open(); await grow(p, 6);
     await S(p, () => { const g = window.__game.g; g.s.board.forEach((c, i) => { if (c.s === 0 && !c.p) c.p = { uid: ++g.s.uidSeq, id: ["sea.1", "garden.3", "kitchen.2"][i % 3] }; }); g.s.board.forEach((c) => { if (c.s === 2) c.s = 0; }); window.__game.refresh(); });
     const e = (await state(p)).wallet.energy, gi = await gen(p); for (let i = 0; i < 8; i++) await tap(p, gi); await p.waitForTimeout(200);

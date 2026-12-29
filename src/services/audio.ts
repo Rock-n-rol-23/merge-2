@@ -28,7 +28,9 @@ export class GameAudio {
     const ctx = this.ctx = new Ctx();
     const master = ctx.createDynamicsCompressor();
     master.threshold.value = -14; master.ratio.value = 4;
-    master.connect(ctx.destination);
+    // Проверки играют молча: браузер под управлением теста звучал бы через колонки, даже когда окна не видно. Руками — ?mute.
+    const out = ctx.createGain(); out.gain.value = navigator.webdriver || new URLSearchParams(location.search).has("mute") ? 0 : 1;
+    master.connect(out).connect(ctx.destination);
     this.sfx = ctx.createGain(); this.sfx.connect(master);
     this.music = ctx.createGain(); this.music.connect(master);
     const len = ctx.sampleRate * 2;

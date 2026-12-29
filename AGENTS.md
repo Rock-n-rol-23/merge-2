@@ -37,6 +37,8 @@ npm run play                      # сквозные сценарии в бра�
 fingers touchwin greedy pace edges feel board tabs cloud money windows energy screens desk timers room undo
 coach answers ads finale after talk warm restore perf`). Длинный делится на независимые части: `talk:1/2`, `talk:2/2`.
 Другой браузер: `ENGINE=webkit npm run play` (Safari) или `ENGINE=firefox`, сначала `npx playwright install webkit firefox`.
+Проверки идут без звука: под управлением теста игра молчит сама. Открываете её руками, чтобы что-то проверить, — добавьте
+`&mute`: `http://127.0.0.1:5180/?debug=1&mute`.
 Снимки экранов ложатся в `art/tmp/shots/`. То же самое GitHub запускает на каждый PR; видеокарты там
 нет, поэтому скорость кадров проверяется только на компьютере.
 
