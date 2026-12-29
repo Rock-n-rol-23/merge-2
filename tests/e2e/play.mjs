@@ -24,6 +24,15 @@ const K = soft ? 6 : 1;
 // SLOW=2 ещё и замедляет процессор страницы вдвое (только Chromium): так ищут проверки, которые ждут миллисекунды вместо события.
 // Сам SOFT=1 на компьютере идёт с той же скоростью, что сервер GitHub: timers 101 и 87 с, restore 134 и 105 с. SLOW — запас сверх того.
 const SLOW = Number(process.env.SLOW) || 0;
+// LAG=300: опаздывает сама проверка. Каждое её ожидание, касание и клавиша приходят позже на случайные 0–300 мс, как с занятого
+// сервера GitHub. Игра при этом быстрая, поэтому упавшее почти всегда ошибка проверки: она мерила миллисекунды сервера, а не игру.
+const LAG = Number(process.env.LAG) || 0;
+if (LAG) {
+  const p = await browser.newPage({ hasTouch: true });
+  for (const [o, names] of [[p, ["waitForTimeout"]], [p.mouse, ["click", "dblclick", "down", "up"]], [p.touchscreen, ["tap"]], [p.keyboard, ["press"]], [p.locator("body"), ["click", "dblclick", "focus"]]])
+    for (const n of names) { const proto = Object.getPrototypeOf(o), was = proto[n]; proto[n] = async function (...a) { await new Promise((f) => setTimeout(f, Math.random() * LAG)); return was.apply(this, a); }; }
+  await p.close();
+}
 const ok = (c, msg) => { checks++; if (!c) { fails++; console.error("  ✗ " + msg); } };
 
 /** toasts — запоминать каждое сообщение, которое появлялось на экране, хоть на миг: window.__toasts. */
@@ -49,14 +58,16 @@ const pos = (p, i) => S(p, (k) => { const g = window.__game, q = g.board.global(
 async function drag(p, a, b, steps = 6) { const A = await pos(p, a), B = await pos(p, b); await p.mouse.move(A.x, A.y); await p.mouse.down(); await p.mouse.move(B.x, B.y + 6, { steps }); await p.mouse.up(); await p.waitForTimeout(60); }
 const tap = async (p, i) => { const A = await pos(p, i); await p.mouse.click(A.x, A.y); };
 /**
- * Два касания подряд. Отправляем, не дожидаясь ответа страницы: между ними ровно gap мс и на медленном сервере. busy — сколько
- * миллисекунд страница занята сразу после первого касания, как слабый телефон: второе касание это время ждёт в очереди.
+ * Два касания подряд, между ними ровно gap мс. busy — сколько миллисекунд страница занята сразу после первого касания, как
+ * слабый телефон: второе касание это время ждёт в очереди. В Chromium время касания называем сами, как экран телефона: занятый
+ * сервер шлёт второе позже, чем просили, а игра считает по метке касания. В других браузерах метку не задать, там время настоящее.
  * Касание в движке Safari здесь создаёт сама страница, уже когда освободится, поэтому там нажимаем мышью: её момент настоящий.
- * Возвращает, сколько прошло между касаниями на самом деле: загруженный сервер шлёт второе и позже, чем просили.
+ * Возвращает, сколько прошло между касаниями на самом деле.
  */
 const tapTwice = async (p, x, y, gap, busy = 0) => {
   if (busy) await S(p, (ms) => addEventListener("click", () => setTimeout(() => { const t = performance.now(); while (performance.now() - t < ms); }), { once: true, capture: true }), busy);
-  const hit = () => (ENGINE === "webkit" ? p.mouse.click(x, y) : p.touchscreen.tap(x, y)), first = hit(); await p.waitForTimeout(gap); await Promise.all([first, hit()]); return S(p, () => window.__downs.at(-1) - window.__downs.at(-2));
+  const cdp = ENGINE === "chromium" && (p.cdp ??= await p.context().newCDPSession(p)), t0 = Date.now(), touch = (type, timestamp) => cdp.send("Input.dispatchTouchEvent", { type, timestamp, touchPoints: type === "touchStart" ? [{ x, y }] : [] });
+  const hit = (ms) => (cdp ? Promise.all([touch("touchStart", (t0 + ms) / 1000), touch("touchEnd", (t0 + ms) / 1000)]) : ENGINE === "webkit" ? p.mouse.click(x, y) : p.touchscreen.tap(x, y)), first = hit(0); await p.waitForTimeout(gap); await Promise.all([first, hit(gap)]); return S(p, () => window.__downs.at(-1) - window.__downs.at(-2));
 };
 /** То же, но если второе касание опоздало, игра не при чём: возвращаем всё как было (again) и пробуем ещё, до пяти раз. */
 const tapPair = async (p, at, gap, again) => { for (let k = 0; ; k++) { const q = await at(), real = await tapTwice(p, ...q, gap); if (real < gap + 60 || k > 3) return q; await again(); } };
@@ -602,7 +613,7 @@ const tests = {
     const room = async ({ w = 375, h = 667, faces = "on" } = {}) => {
       const net = { mode: "on", slow: 0, seen: [], faces, atlas: [] }, ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: w > 1000 ? 1 : 2, locale: "ru-RU" });
       ctx.on("request", (r) => { if (r.url().includes("/atlas/")) net.atlas.push(r.url().split("/atlas/")[1]); });
-      await ctx.route(/\/zones\//, async (r) => { const { mode, slow } = net; net.seen.push([mode, r.request().url().split("/zones/")[1]]); if (mode === "off") return r.abort(); if (mode === "hang") return; if (slow) await new Promise((f) => setTimeout(f, slow)); if (net.junk?.(r)) return r.fulfill({ status: 200, contentType: "image/webp", body: "битый файл" }); await r.continue().catch(() => {}); });
+      await ctx.route(/\/zones\//, async (r) => { const { mode, slow } = net; net.seen.push([mode, r.request().url().split("/zones/")[1]]); if (mode === "off") return r.abort(); if (mode === "hang") return; await net.gate; if (slow) await new Promise((f) => setTimeout(f, slow)); if (net.junk?.(r)) return r.fulfill({ status: 200, contentType: "image/webp", body: "битый файл" }); await r.continue().catch(() => {}); });
       await ctx.route(/\/portraits\//, (r) => { net.asked = (net.asked ?? 0) + 1; const plain = !r.request().url().includes("?"); return net.faces === "off" ? r.abort() : net.faces === "hang" || (net.faces === "stuck" && plain) ? undefined : net.faces === "junk" && plain ? r.fulfill({ status: 200, contentType: "image/webp", body: "битый файл" }) : r.continue().catch(() => {}); });
       const p = await open({ ctx, toasts: true }); p.net = net; return p;
     };
@@ -644,7 +655,7 @@ const tests = {
         const p = await room(); await grow(p, 6); const cut = () => S(p, () => { const a = window.__game; a.g.s.story.seen = a.g.s.story.seen.filter((x) => x !== "porch.flowers"); a.persist(); }), back = async () => { await p.reload(); await p.waitForFunction(() => window.__game?.hud, null, { timeout: 20000 * K }); };
         await cut(); await back(); await p.waitForSelector(".dialog:visible", { timeout: 8000 * K }); let v = await look(p); ok(v.screen === "manor" && at(v, "porch"), `разговор продолжился на своём месте: ${JSON.stringify(v)}`); await endTalk(p); await soon(p, () => window.__game.manor.shown === "kitchen", null, 4000); v = await look(p); ok(at(v, "kitchen"), `после разговора открылось место следующего ремонта: ${JSON.stringify(v)}`);
         // Медленная сеть, игрок сам нажал «Усадьба» раньше, чем начался разговор: поверх поля он не идёт.
-        await p.addInitScript(() => { window.__over = 0; const f = () => { const d = document.querySelector(".dialog"); if (d && !d.hidden && window.__game?.screen !== "manor") window.__over++; requestAnimationFrame(f); }; f(); }); await cut(); p.net.slow = 1500; await back(); await p.locator(".n-manor").click();
+        await p.addInitScript(() => { window.__over = 0; const f = () => { const d = document.querySelector(".dialog"); if (d && !d.hidden && window.__game?.screen !== "manor") window.__over++; requestAnimationFrame(f); }; f(); }); await cut(); let open; p.net.gate = new Promise((f) => { open = f; }); await back(); await p.locator(".n-manor").click(); await p.waitForTimeout(700); open(); // картинка едет, пока «Усадьбу» не нажмут
         const talk = await p.waitForSelector(".dialog:visible", { timeout: 9000 * K }).then(() => true, () => false); v = await look(p); const over = await S(p, () => window.__over); ok(talk && !over && v.screen === "manor" && at(v, "porch"), `«Усадьба» нажата раньше разговора: он идёт в усадьбе, а не поверх поля (${over} кадров): ${JSON.stringify(v)}`); await p.context().close();
       }
       if (what === "tiles") {
@@ -1297,7 +1308,7 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       const p = await (await browser.newContext({ viewport: { width: 375, height: 667 }, locale: "ru-RU" })).newPage(), net = { slow: 0 }; p.errors = []; p.setDefaultTimeout(8000 * K); p.on("pageerror", (e) => p.errors.push(String(e)));
       await p.addInitScript((delay) => { window.__ad = { delay, calls: 0, opened: [] }; }, delay);
       // Начала рекламы игра ждёт 30 с. Здесь этот срок сжат до 0,9 с, остальные таймеры прежние.
-      if (what === "adfail") await p.addInitScript(() => { const set = window.setTimeout; window.setTimeout = (f, ms, ...a) => set(f, ms === 30000 ? 900 : ms, ...a); });
+      if (what === "adfail") await p.addInitScript(() => { const set = window.setTimeout; window.setTimeout = (f, ms, ...a) => set(f, ms === 30000 ? window.__ad?.patience ?? 900 : ms, ...a); });
       await p.route("**/assets/zones/**", async (r) => { if (net.slow) await new Promise((s) => setTimeout(s, net.slow)); await r.continue().catch(() => {}); });
       await p.route("**/sdk.js", (r) => r.fulfill({ contentType: "text/javascript", body: `window.YaGames={init:async()=>({features:{},environment:{i18n:{lang:"ru"}},serverTime:()=>Date.now(),getPlayer:async()=>({getData:async()=>({}),setData:async()=>{}}),getPayments:async()=>{throw new Error("нет")},
         adv:{showRewardedVideo:({callbacks:c})=>{const w=window.__ad;w.asked=(w.asked??0)+1;if(w.steps){let t=0,d;for(const[e,ms]of w.steps)setTimeout(()=>{if(e==="open"){d=cover();c.onOpen()}if(e==="pop")window.__game.g.s.board.forEach(x=>{if(x.p?.bubbleUntil)x.p.bubbleUntil=window.__game.g.now});if(e==="reward")c.onRewarded();if(e==="close"){d&&d.remove();c.onClose()}},t+=ms);return}if(w.video<0){setTimeout(()=>c.onError&&c.onError("нет роликов"),-w.video);return}const play=()=>{const d=w.long&&cover(),fin=()=>{d&&d.remove();c.onRewarded&&c.onRewarded();if(w.lost!==true)setTimeout(()=>c.onClose&&c.onClose(),w.lost??0)};c.onOpen&&c.onOpen();if(w.long==="hand")w.end=fin;else setTimeout(fin,w.long??200)};if(w.hand)w.go=play;else setTimeout(play,w.video??0)},showFullscreenAdv:({callbacks:c})=>{const w=window.__ad,a=window.__game;w.calls++;if(w.delay<0)return;const show=()=>{const d=cover();w.opened.push({screen:a.screen,drag:!!a.board.dragging,talk:a.inDialog,win:a.win.isOpen});c.onOpen&&c.onOpen();setTimeout(()=>{d.remove();if(w.lost!==true)setTimeout(()=>c.onClose&&c.onClose(true),w.lost??0)},w.long??500)};if(w.hand)w.go=show;else setTimeout(show,w.delay)}}})};const cover=()=>{const d=document.createElement("div");d.id="ad";d.style.cssText="position:fixed;inset:0;z-index:99999;background:#123";document.body.append(d);return d}` }));
@@ -1355,8 +1366,8 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
         // Магазин с клавиатуры. Пока ролик открывается, идёт и сразу после него, пробел и Enter ничего не покупают: фокус не уходит на платный товар, а под роликом клавиши молчат.
         const p = await start({ delay: -1 }); await seen(p); await S(p, () => { const a = window.__game, g = a.g; g.s.ftue = { step: 7, done: true }; Object.assign(g.s.wallet, { gems: 500, coins: 5000, energy: 20 }); g.tick(); g.claimBox(); g.s.daily.shopRefreshes = 1; a.refresh(); a.open("shop"); }); await p.waitForTimeout(450); // соседняя кнопка — «Обновить» за монеты
         const purse = () => S(p, () => { const s = window.__game.g.s; return { gems: s.wallet.gems, coins: s.wallet.coins, sold: s.daily.offers.filter((o) => o.sold).length, win: window.__game.win.kind ?? "", on: document.activeElement.className }; }), same = (a, b) => a.gems === b.gems && a.coins === b.coins && a.sold === b.sold, press = async (...keys) => { for (const k of keys) { await p.keyboard.press(k); await p.waitForTimeout(90); } };
-        const was = await purse(), e0 = (await v(p)).energy; await plan(p, { video: 1500, long: "hand" }); await p.locator(".w-shop .btn.ad").first().focus(); await press("Enter"); await p.waitForTimeout(700); await press("Enter", "Space"); const wait = await purse(); ok(same(was, wait) && /ad/.test(wait.on) && (await S(p, () => window.__ad.asked)) === 1, `ролик открывается, жмут Enter и пробел: ${JSON.stringify(wait)}`);
-        await p.waitForFunction(() => window.__ad.end, null, { timeout: 5000 * K }); await p.waitForTimeout(100); await press("Space", "Tab", "Enter", "Space", "Escape"); const under = await purse(); ok(same(was, under) && under.win === "shop", `под роликом клавиши молчат: ${JSON.stringify(under)}`);
+        const was = await purse(), e0 = (await v(p)).energy; await plan(p, { patience: 30000, hand: true, long: "hand" }); await p.locator(".w-shop .btn.ad").first().focus(); await press("Enter"); await p.waitForTimeout(700); await press("Enter", "Space"); const wait = await purse(); ok(same(was, wait) && /ad/.test(wait.on) && (await S(p, () => window.__ad.asked)) === 1, `ролик открывается, жмут Enter и пробел: ${JSON.stringify(wait)}`);
+        await S(p, () => window.__ad.go()); await p.waitForFunction(() => window.__ad.end, null, { timeout: 5000 * K }); await p.waitForTimeout(100); await press("Space", "Tab", "Enter", "Space", "Escape"); const under = await purse(); ok(same(was, under) && under.win === "shop", `под роликом клавиши молчат: ${JSON.stringify(under)}`);
         await S(p, () => window.__ad.end()); await over(p); await until(async () => quiet(await v(p)), 2500); await p.waitForTimeout(700); await press("Space", "Enter"); const now = await purse(); ok(now.sold === was.sold && now.gems >= was.gems && now.coins >= was.coins && now.win === "shop" && (await v(p)).energy > e0, `ролик кончился, лишний пробел ничего не купил: ${JSON.stringify(now)}, энергии ${e0} → ${(await v(p)).energy}`); ok(!p.errors.length, "ошибки: " + p.errors.join("; ")); await p.context().close();
       }, async () => {
         // Пузырь лопнул, а ролик за него всё-таки досмотрен: площадка сказала «закрыто» раньше, чем «засчитано», или открыла ролик поздно. Предмет приходит, и один раз.
