@@ -30,7 +30,8 @@ class Counter {
     cancelAnimationFrame(this.raf);
     if (reduced || v < this.shown) { this.shown = v; this.paint(); return; }
     const from = this.shown, t0 = performance.now();
-    const step = (now: number) => { const k = Math.min(1, (now - t0) / 320); this.shown = from + (v - from) * k; this.paint(); if (k < 1) this.raf = requestAnimationFrame(step); };
+    // На занятом телефоне метка кадра бывает раньше t0: без нижней границы число на миг уходит в минус.
+    const step = (now: number) => { const k = Math.max(0, Math.min(1, (now - t0) / 320)); this.shown = from + (v - from) * k; this.paint(); if (k < 1) this.raf = requestAnimationFrame(step); };
     this.raf = requestAnimationFrame(step);
   }
 }

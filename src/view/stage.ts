@@ -101,7 +101,7 @@ export class Stage {
     this.ring = this.shape(new Graphics().circle(64, 64, 56).stroke({ width: 9, color: 0xffffff }));
     const loop = (t: number) => {
       requestAnimationFrame(loop);
-      const dt = t - this.last; this.last = t;
+      const dt = Math.max(0, t - this.last); this.last = t;
       let moving = advance(dt);
       for (const h of this.hooks) moving = h(Math.min(dt, 50)) || moving;
       if (moving || this.dirty > 0) {
