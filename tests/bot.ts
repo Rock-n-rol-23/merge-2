@@ -1,5 +1,5 @@
 import { balance as B, isChainItem, isChest, isGenerator, parseItem } from "../src/core/config";
-import type { Game } from "../src/core/game";
+import { Game } from "../src/core/game";
 import { CellState, type GameEvent, type Order } from "../src/core/types";
 import type { Clock } from "./helpers";
 
@@ -7,6 +7,8 @@ import type { Clock } from "./helpers";
 export const ACTION_SEC = 1.2;
 /** Сколько игровых дней бот играет после финала, когда считает запас контента (MECH-03). */
 export const RESERVE_DAYS = 30;
+/** За сколько первых дней считается доход. До финала проходит от трёх до десяти дней, и среднее за такой срок гуляло бы сильнее. */
+export const INCOME_DAYS = 7;
 
 /** Метрики одного прохождения (MECH-05). Все числа считаются из публичного состояния игры и её событий. */
 export interface BotMetrics {
@@ -65,6 +67,9 @@ export interface BotMetrics {
   energyShortPerDay: number;
   /** Доля таких нехваток, когда заказ со звёздами можно собрать за одну порцию энергии за ролик. */
   nearGoalShare: number;
+  /** За первую неделю: сколько монет в день приносят заказы и сколько раз в день на заработанные кристаллы можно купить энергию. */
+  orderCoinsPerDay: number;
+  energyBuysPerDay: number;
 }
 
 /**
@@ -100,9 +105,12 @@ export function playToEnd(g: Game, clock: Clock, opts = { maxDays: 60, sessionsP
     finaleDay: -1, contentReserveDays: 0, energyShortPerDay: 0, nearGoalShare: 0,
     reservePlayedDays: 0, guestOrders: 0, guestLevel: 0, guestGapDays: 0, races: 0, racePlaces: B.race.rivals.map(() => 0).concat(0),
     albumChains: 0, albumDone: false, reserveFullBoard: 0, reserveSoldWanted: 0,
+    orderCoinsPerDay: 0, energyBuysPerDay: 0,
   };
   const lengths: number[] = [];
   let noGenSec = 0, playSec = 0, shortages = 0, near = 0;
+  /** Монеты за заказы и все кристаллы за первые INCOME_DAYS дней. */
+  let coins = 0, gems = 0;
   /** Целей выполнено за текущий день после финала и когда взят прошлый уровень гостеприимства. */
   let goals = 0, levelAt = -1;
   /** Идёт игра после финала: прежние метрики считаются только до него, чтобы сравниваться с базой. */
@@ -113,6 +121,7 @@ export function playToEnd(g: Game, clock: Clock, opts = { maxDays: 60, sessionsP
     if (e.t === "guests") { if (levelAt >= 0) m.guestGapDays = Math.max(m.guestGapDays, (sec() - levelAt) / 86400); levelAt = sec(); }
     if (e.t === "race" && e.phase === "claim") { m.races++; m.racePlaces[e.place! - 1]!++; }
     if (e.t === "album") { if (e.chain) m.albumChains++; else m.albumDone = true; }
+    if (e.t === "wallet" && e.delta > 0 && sec() < INCOME_DAYS * 86400) { if (e.cur === "gems") gems += e.delta; else if (e.cur === "coins" && e.reason === "order") coins += e.delta; }
     if (e.t === "task") {
       const n = g.s.manor.done.length;
       if (n === 1) { m.actionsToFirstRepair = acts(); m.ordersToFirstRepair = g.s.stats.orders; }
@@ -212,6 +221,9 @@ export function playToEnd(g: Game, clock: Clock, opts = { maxDays: 60, sessionsP
   m.deadlocks = fullStuck;
   m.energyShortPerDay = days ? shortages / days : 0;
   m.nearGoalShare = shortages ? near / shortages : 0;
+  const week = Math.min(INCOME_DAYS, sec() / 86400) || 1; // 1 — бот не сыграл ни дня: делить не на что
+  m.orderCoinsPerDay = coins / week;
+  m.energyBuysPerDay = energyBuys(gems / week, clock);
   return { days, done: g.s.manor.done.length, chapterStart: perStars, fullStuck, metrics: m };
 
   function session(day: number) {
@@ -331,6 +343,17 @@ export function missingUnits(g: Game, o: Order): number {
     miss += Math.max(0, n.units - have);
   }
   return miss;
+}
+/**
+ * Сколько раз за день можно купить энергию на столько кристаллов. Покупки настоящие, в отдельной игре: цена растёт
+ * с каждой. Та, на которую не хватило, считается долей, чтобы число не прыгало из-за одного кристалла.
+ */
+function energyBuys(gems: number, clock: Clock): number {
+  const g = new Game(null, clock.now), w = g.s.wallet;
+  w.gems = gems; w.energy = 0;
+  let n = 0;
+  for (; n < 100 && g.buyEnergy(); n++) w.energy = 0;
+  return n + w.gems / g.energyGemPrice();
 }
 /** Цель близко: заказ со звёздами (после финала — с огоньками) собирается за одну порцию энергии за ролик. */
 function nearGoal(g: Game): boolean {

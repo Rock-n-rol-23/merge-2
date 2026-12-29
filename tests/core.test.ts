@@ -21,6 +21,12 @@ const QUIET_SEC = 90;
  * Меньшие сдвиги — шум от числа сессий: после MECH-01 было 0,3 % → 0,4 % без единой правки генераторов.
  */
 const SHARE_STEP = 0.01;
+/**
+ * Монеты за заказы и покупки энергии сравниваются с базой в среднем по сидам и в обе стороны: молча не должно стать ни
+ * строже, ни щедрее. Запас 15 %: среднее пяти случайных сидов отходит от базы не больше чем на 13 % (замер на 300 сидах),
+ * а плата или цены, вдвое другие, сдвигают его на 35 % и больше.
+ */
+const INCOME_STEP = 0.15;
 const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
 const f1 = (n: number) => n.toFixed(1), pct = (n: number) => `${Math.round(n * 100)} %`;
 /** Строки таблицы метрик (MECH-05): название и как показать значение одного прохождения. */
@@ -45,6 +51,8 @@ const METRICS: [string, (m: BotMetrics) => string][] = [
   ["После финала: поле полно, раз (продано нужного)", (m) => after(m, () => `${m.reserveFullBoard} (${m.reserveSoldWanted})`)],
   ["Нет энергии при готовом генераторе, раз в день", (m) => f1(m.energyShortPerDay)],
   ["Из них заказ со звёздами близко", (m) => pct(m.nearGoalShare)],
+  ["Первая неделя: монет в день за заказы", (m) => `${Math.round(m.orderCoinsPerDay)}`],
+  ["Первая неделя: покупок энергии в день на заработанные кристаллы", (m) => f1(m.energyBuysPerDay)],
 ];
 /** Строки про игру после финала: в базе, снятой до MECH-03, этих чисел ещё нет. */
 function after(m: BotMetrics, show: () => string): string { return m.reservePlayedDays === undefined ? "—" : show(); }
@@ -245,6 +253,14 @@ describe("генератор и энергия", () => {
     clock.add(198 * 60); g.tick(); expect(g.s.wallet.energy).toBe(100);
     clock.add(86400); g.tick(); expect(g.s.wallet.energy).toBe(100);
   });
+  it("кто часто заглядывает в игру, копит столько же энергии: начатая единица не пропадает", () => {
+    const { g, clock } = empty(), sec = B.energy.regenSec, visit = sec * 1.5; // единица за две минуты, заходы каждые три
+    g.s.wallet.energy = 0; g.s.energyAt = clock.t;
+    clock.add(visit); g.tick();
+    expect(g.s.wallet.energy).toBe(1); expect(g.energyNextIn()).toBe((sec / 2) * 1000); // половина второй уже есть: ждать минуту, а не две
+    for (let t = visit; t < B.energy.cap * sec; t += visit) { clock.add(visit); g.tick(); }
+    expect(g.s.wallet.energy).toBe(B.energy.cap); // полный запас за те же 200 минут
+  });
   it("окно энергии называет близкий заказ: сколько предметов первого уровня до него осталось", () => {
     const { g } = empty();
     const order = (id: number, who: "mark" | "vera", items: string[]) => ({ id, slot: id, who, items, diff: "easy" as const, coins: 5, xp: 1, stars: 1 });
@@ -288,6 +304,23 @@ describe("генератор и энергия", () => {
     clock.add(-5 * 3600); g.tick();
     expect(g.s.wallet.energy).toBe(10);
     expect(Math.abs(g.energyNextIn() - left)).toBeLessThan(2000);
+  });
+  it("перевод часов назад не удлиняет ожидание: генератор, сундук, пузырь и срочный заказ — в свой срок", () => {
+    const urgent = (g: Game) => g.s.orders.some((o) => o.slot === B.orders.slots), R = B.orders.bonus;
+    /** Чего ждём, сколько секунд, как началось и что видно, когда срок вышел. */
+    const waits: [string, number, (g: Game) => void, (g: Game) => boolean][] = [
+      ["генератор наполнился", B.generators.toolbox!.rechargeSec, (g) => { put(g, 30, "gen:toolbox", { charges: 1 }); g.tapGenerator(30); }, (g) => g.tapGenerator(30)],
+      ["сундук открылся", B.chests.gold!.openSec, (g) => { put(g, 30, "chest:gold"); g.openChest(30); }, (g) => g.openChest(30) === "opened"],
+      ["пузырь лопнул", B.bubble.lifeSec, (g) => put(g, 30, "tools.4", { bubbleUntil: g.now + B.bubble.lifeSec * 1000 }), (g) => g.s.board[30]!.p!.id === B.bubble.popItem],
+      ["срочный заказ пришёл", R.firstAfterSec, (g) => { g.s.ftue.done = true; }, urgent],
+      ["срочный заказ истёк", R.lifeSec, (g) => g.s.orders.push({ ...g.s.orders[0]!, id: 99, slot: B.orders.slots, expiresAt: g.now + R.lifeSec * 1000 }), (g) => !urgent(g)],
+    ];
+    for (const [name, sec, start, over] of waits) {
+      const { g, clock } = empty();
+      start(g); clock.add(20); g.tick(); clock.add(-5 * 3600); g.tick();
+      clock.add(sec - 21); g.tick(); expect(over(g), `${name} раньше срока`).toBe(false);
+      clock.add(1); g.tick(); expect(over(g), `${name} в срок`).toBe(true);
+    }
   });
   it("ускорение за кристаллы дешевеет вместе с остатком времени, списывается цена на момент нажатия", () => {
     const { g, clock } = empty();
@@ -412,6 +445,18 @@ describe("заказы и ремонт", () => {
     expect(g.s.orders.some((o) => o.slot === 3)).toBe(true);
     clock.add(1801); g.tick();
     expect(g.s.orders.some((o) => o.slot === 3)).toBe(false);
+  });
+  it("срочных заказов в день ровно столько, сколько в balance.json, и каждый платит больше любого обычного той же сложности", () => {
+    const { g, clock } = game(), came: Record<string, number> = {}; let last = 0;
+    g.s.manor.done.push("porch.steps"); g.s.ftue.done = true;
+    for (let t = 0; t < 3 * 86400; t += 600) { // трое суток с девяти утра, взгляд на панель каждые десять минут
+      clock.add(600); g.tick();
+      const o = g.s.orders.find((x) => x.slot === B.orders.slots);
+      if (!o || o.id === last) continue;
+      last = o.id; came[g.s.daily.day] = (came[g.s.daily.day] ?? 0) + 1;
+      expect(o.coins).toBeGreaterThan(B.orders[o.diff].coins[1]!);
+    }
+    expect(Object.values(came)).toEqual(Array(4).fill(B.orders.bonus.perDay)); // назавтра счёт начинается заново
   });
 });
 
@@ -628,11 +673,30 @@ describe("пузырь, хранилище, сундук, покупки", () =>
     expect(g.doubleBox()).toBe(false); expect(g.doubleBox(day)).toBe(true);
     expect(g.s.wallet.gems).toBe(gems + (B.dailyBox.gems ?? 0)); expect(g.s.daily.boxClaimed).toBe(false);
   });
+  it("подарок дня удваивается за ролик один раз: второй ролик в тот же день ничего не даёт", () => {
+    const { g, clock } = empty();
+    expect(g.doubleBox()).toBe(false); // подарок ещё не взят: удваивать нечего
+    for (const day of [1, 2]) {
+      expect(g.claimBox()).toBe(true); expect(g.doubleBox()).toBe(true);
+      expect([g.doubleBox(), g.doubleBox(g.s.daily.day)]).toEqual([false, false]);
+      expect(g.s.wallet.coins, `монет к концу дня ${day}`).toBe(2 * day * B.dailyBox.coins);
+      clock.add(86400);
+    }
+  });
   it("пузырь не лопается, пока за него смотрят ролик", () => {
     const { g, clock } = empty();
     put(g, 4, "tools.4", { bubbleUntil: clock.t + 2500 }); const uid = g.s.board[4]!.p!.uid;
     g.held = uid; clock.add(30); g.tick(); g.held = 0;
     expect(g.buyBubble(4, "ad", uid)).toBe(true); expect(g.s.board[4]!.p!.id).toBe("tools.4");
+  });
+  it("выкупается только тот пузырь, за который нажали: если на его клетке уже другой, кристаллы на месте", () => {
+    const { g, clock } = empty(), price = B.bubble.gemPrices[7]!; g.s.wallet.gems = 100;
+    const bubble = (id: string) => { put(g, 4, id, { bubbleUntil: g.now + B.bubble.lifeSec * 1000 }); return g.s.board[4]!.p!.uid; };
+    const first = bubble("tools.4"); clock.add(B.bubble.lifeSec); g.tick(); expect(g.collect(4)).toBe(true); // лопнул, монетку забрали
+    const next = bubble("sea.8"); // на том же месте новый, и он дороже
+    for (const how of ["ad", "gems"] as const) { expect(g.buyBubble(4, how, first), how).toBe(false); expect(g.bubblePrice(4), how).toBe(price); }
+    expect(g.s.wallet.gems).toBe(100);
+    expect(g.buyBubble(4, "gems", next)).toBe(true); expect(g.s.wallet.gems).toBe(100 - price);
   });
   it("часы вперёд и обратно: ежедневное снова доступно на следующий день", () => {
     const { g, clock } = empty();
@@ -646,6 +710,15 @@ describe("пузырь, хранилище, сундук, покупки", () =>
     expect(g.claimCalendar()).toBeNull();
     for (let i = 0; i < 9; i++) { clock.add(86400); g.claimCalendar(); }
     expect(g.s.calendar.claimed).toBe(7);
+  });
+  it("лавка: полки наполняются за ролик один раз в день, дальше — за монеты", () => {
+    const { g, clock } = empty(), left = () => g.s.daily.offers.filter((o) => !o.sold).length;
+    const buyAll = () => { g.s.wallet.coins = g.s.wallet.gems = 500; g.s.daily.offers.forEach((_, k) => expect(g.buyOffer(k)).toBe(true)); expect(left()).toBe(0); };
+    buyAll(); expect(g.refreshOffers("ad")).toBe(true); expect(left()).toBe(B.shop.offers);
+    buyAll(); expect(g.refreshOffers("ad")).toBe(false); expect(left()).toBe(0); // второй ролик в тот же день полки не наполняет
+    g.s.wallet.coins = B.shop.refreshCoins; expect(g.refreshOffers("coins")).toBe(true); expect(left()).toBe(B.shop.offers);
+    expect(g.s.wallet.coins).toBe(0); expect(g.refreshOffers("coins")).toBe(false); // снова за монеты, а их больше нет
+    clock.add(86400); g.tick(); expect(g.refreshOffers("ad")).toBe(true); // назавтра ролик опять доступен
   });
 });
 
@@ -669,6 +742,14 @@ describe("сохранение", () => {
     expect(s.wallet).toEqual({ energy: 100, coins: 0, gems: 0, stars: 0, lights: 0 });
     expect(s.manor.done).toEqual([]);
     expect(() => new Game(s, clock.now).tick()).not.toThrow();
+  });
+  it("паутина, под которой пропал предмет, после загрузки — свободная клетка: слить там нечего, сама она не открылась бы", () => {
+    const { g, clock } = game(3), web = g.s.board.findIndex((c) => c.s === CellState.Web);
+    for (const lost of [null, "?", { uid: 5, id: "tools.99" }]) {
+      const raw = JSON.parse(JSON.stringify(g.s)); raw.board[web].p = lost;
+      const again = new Game(sanitizeSave(raw, clock.t)!, clock.now);
+      expect(again.drop(30, web), JSON.stringify(lost)).toBe("move"); expect(again.s.board[web]!.p!.id).toBe("tools.1");
+    }
   });
   it("испорчено любое одно поле: сохранение чинится, игра идёт дальше, генераторы оживают", () => {
     // Настоящие сохранения посреди игры и после финала. Каждое поле по очереди заменяется мусором; в списках хватает одной записи каждого вида.
@@ -1733,6 +1814,11 @@ describe("прохождение", () => {
     const slower: Record<string, BotMetrics> = {};
     for (const seed of SEEDS) slower[seed] = { ...runs[seed]!, actionsToDoor: BASE[seed]!.actionsToDoor + ONE_ORDER };
     expect(() => checkRuns(slower, BASE)).toThrow(/в среднем/);
+    // Доход и цены сравниваются только в среднем: у одного сида такой сдвиг бывает и сам по себе.
+    for (const [key, caught] of [["orderCoinsPerDay", /монет в день за заказы/], ["energyBuysPerDay", /покупок энергии/]] as const) for (const k of [1 - 1.5 * INCOME_STEP, 1 + 1.5 * INCOME_STEP]) {
+      const off = Object.fromEntries(SEEDS.map((s) => [s, { ...runs[s]!, [key]: BASE[s]![key] * k }]));
+      expect(() => checkRuns(off, BASE), `${key} × ${k}: не поймано`).toThrow(caught);
+    }
     // Базы нет — проверка не проходит молча.
     expect(() => checkRuns(runs, { ...BASE, 3: undefined })).toThrow(/нет базы/);
   }, 60000);
@@ -1788,4 +1874,9 @@ function checkRuns(runs: Record<string, BotMetrics>, base: Record<string, BotMet
   // по сидам путь до porch.door не должен вырасти больше чем на один заказ по средней цене заказа в базе.
   const was = SEEDS.map((s) => base[s]!), usual = mean(was.map((b) => b.actionsToDoor)) / mean(was.map((b) => b.ordersToDoor));
   expect(mean(SEEDS.map((s) => runs[s]!.actionsToDoor)), "в среднем по сидам до porch.door больше чем на один обычный заказ дольше").toBeLessThanOrEqual(mean(was.map((b) => b.actionsToDoor)) + usual);
+  // Доход и цены: ходов бота они не меняют, поэтому вдвое меньшую плату за заказ или вдвое большую цену другие метрики не видят.
+  for (const [key, name] of [["orderCoinsPerDay", "монет в день за заказы"], ["energyBuysPerDay", "покупок энергии в день на заработанные кристаллы"]] as const) {
+    const now = mean(SEEDS.map((s) => runs[s]![key])), before = mean(was.map((b) => b[key]));
+    expect(Math.abs(now / before - 1), `первая неделя, в среднем по сидам: ${name} ${f1(now)}, а в базе ${f1(before)}`).toBeLessThanOrEqual(INCOME_STEP);
+  }
 }
