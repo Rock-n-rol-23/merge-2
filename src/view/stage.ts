@@ -5,8 +5,12 @@ export interface AtlasJson { image: string; fallback: string; cell: number; cols
 export const ASSET = (p: string) => new URL(`assets/${p}`, document.baseURI).href;
 
 /** Атлас нужен дважды: текстурами для Pixi и фоном для иконок в DOM. */
+/** Насколько свет верхних уровней выходит за предмет, в долях его клетки. */
+export const GLOW_PAD = 0.2;
+
 export class Atlas {
   private cache = new Map<string, Texture>();
+  private lights = new Map<string, Texture>();
   private constructor(readonly json: AtlasJson, private base: Texture, readonly url: string) {}
   static async load(name: string): Promise<Atlas> {
     const json = (await (await fetch(ASSET(`atlas/${name}.json`))).json()) as AtlasJson;
@@ -21,6 +25,23 @@ export class Atlas {
       const f = this.json.frames[frame], c = this.json.cell;
       t = f ? new Texture({ source: this.base.source, frame: new Rectangle(f[0] * c, f[1] * c, c, c) }) : Texture.WHITE;
       this.cache.set(frame, t);
+    }
+    return t;
+  }
+  /**
+   * Мягкий свет по силуэту предмета, белый: цвет и силу задаёт спрайт. Считается из самой картинки один раз. Полоса
+   * света не шире GLOW_PAD клетки, поэтому сторона картинки — клетка и по GLOW_PAD с каждого края.
+   */
+  glow(frame: string): Texture {
+    let t = this.lights.get(frame);
+    if (!t) {
+      const f = this.json.frames[frame], c = this.json.cell, n = 96, m = Math.round(n * GLOW_PAD), size = n + m * 2, k = document.createElement("canvas");
+      k.width = k.height = size;
+      const x = k.getContext("2d")!;
+      // Сам предмет рисуем за краем холста, а на холст падает только его размытая тень. Три раза — чтобы у контура свет был плотным.
+      x.shadowColor = "#fff"; x.shadowBlur = n * 0.15; x.shadowOffsetX = size * 2;
+      if (f) for (let i = 0; i < 3; i++) x.drawImage(this.base.source.resource as CanvasImageSource, f[0] * c, f[1] * c, c, c, m - size * 2, m, n, n);
+      this.lights.set(frame, (t = Texture.from(k)));
     }
     return t;
   }

@@ -409,9 +409,11 @@ export class App {
     if (e.delta <= 0 || e.reason === "regen" || !this.hud) return;
     const from = e.at !== undefined ? this.board.global(e.at) : this.rewardFrom ?? { x: this.L.frame.w / 2, y: this.L.frame.h * 0.5 };
     const star = e.cur === "stars", target = star ? (this.screen === "board" ? this.manorBtn : this.head) : this.hud.counters[e.cur as "coins"].root;
+    // Звезда летит в счётчик звёзд, а не в середину кнопки: на большом экране кнопка усадьбы — целая картинка.
+    const goal = (star && target.querySelector(".stars")) || target;
     if (!star) this.hud.counters[e.cur as "coins"].expect(); else this.flights++;
     const n = this.reduced ? 1 : star ? e.delta : Math.min(7, Math.max(3, Math.round(Math.sqrt(e.delta) + 1)));
-    this.fx.fly(this.st.ui.tex(CUR_ICON[e.cur]), from, center(target, this.frame), n, star ? 40 : 28, (_, last) => {
+    this.fx.fly(this.st.ui.tex(CUR_ICON[e.cur]), from, center(goal, this.frame), n, star ? 40 : 28, (_, last) => {
       this.audio.ding(e.cur);
       // Каждая долетевшая иконка — короткий отклик счётчика или кнопки усадьбы, в ритме звона: не чаще раза в DING_MS.
       if (star) pulse(target, this.reduced, 1.12, 160, DING_MS); else this.hud.counters[e.cur as "coins"].hit(this.reduced, DING_MS);

@@ -1,9 +1,9 @@
-import { CanvasTextMetrics, Container, Graphics, Sprite, Text, TextStyle } from "pixi.js";
-import { isChainItem, isChest, isGenerator, parseItem } from "../core/config";
+import { CanvasTextMetrics, Container, Graphics, RenderLayer, Sprite, Text, TextStyle } from "pixi.js";
+import { isChainItem, isChest, isGenerator, isTopPiece, parseItem } from "../core/config";
 import type { Game } from "../core/game";
 import { CELLS, COLS, CellState, ROWS, type GameEvent, type Piece } from "../core/types";
 import type { Fx, Pt } from "./fx";
-import type { Stage } from "./stage";
+import { GLOW_PAD, type Stage } from "./stage";
 import { ease, lerp, tween, type Tween } from "./tween";
 
 type Layout = { x: number; y: number; cell: number; pad: number; w: number; h: number };
@@ -43,13 +43,10 @@ class PieceView extends Container {
     this.shadow = st.sprite(st.shadow, 1);
     this.shadow.width = cell * (gen ? 0.95 : 0.8); this.shadow.height = cell * 0.34; this.shadow.position.set(cell * 0.03, cell * 0.33);
     this.icon = st.sprite(st.items.tex(piece.id), cell * (gen ? 1.06 : chest ? 0.98 : 0.94));
-    if (!gen && !chest) {
-      const { level } = parseItem(piece.id);
-      if (level >= 7) {
-        // Верх цепочки: мягкое свечение не шире 20 % клетки и не ярче 40 %.
-        this.glow = st.sprite(st.dot, cell * 1.35); this.glow.tint = 0xffd27a; this.glow.alpha = 0.4;
-        this.body.addChild(this.glow);
-      }
+    if (isTopPiece(piece.id)) {
+      // Верх цепочки: мягкий золотой свет по силуэту, не шире пятой части клетки и не ярче 40 %. Он стоит на месте.
+      this.glow = st.sprite(st.items.glow(piece.id), cell * 0.94 * (1 + GLOW_PAD * 2)); this.glow.tint = 0xffae1f; this.glow.alpha = 0.4;
+      this.body.addChild(this.glow);
     }
     this.body.addChild(this.icon, this.extra);
     this.addChild(this.shadow, this.body);
@@ -72,6 +69,8 @@ export class BoardView {
   private locks = new Container();
   private marks = new Graphics();
   private halo: Sprite;
+  /** Свет верхних уровней: рисуется под всеми предметами, чтобы не падать на соседей и их галочки. */
+  private glows = new RenderLayer();
   private pieces = new Container();
   private over = new Container();
   /** Вуаль обучения лежит над замками, ящиками и паутиной; предмет в руке — над ней. */
@@ -103,7 +102,7 @@ export class BoardView {
     this.halo = st.sprite(st.ring, 10); this.halo.tint = 0xf2b84b; this.halo.visible = false;
     this.hand = st.sprite(st.items.tex("hand"), 10); this.hand.visible = false; this.hand.anchor.set(0.22, 0.12);
     this.light = st.sprite(st.soft, 10); this.light.tint = 0xfff3d0; this.light.visible = false;
-    this.root.addChild(this.tiles, this.light, this.locks, this.marks, this.halo, this.pieces, this.over, this.veil, this.deny, this.held);
+    this.root.addChild(this.tiles, this.light, this.locks, this.marks, this.halo, this.glows, this.pieces, this.over, this.veil, this.deny, this.held);
     st.board.addChild(this.root);
     st.fx.addChild(this.hand);
     hit.addEventListener("pointerdown", this.down);
@@ -163,6 +162,7 @@ export class BoardView {
       }
       v.icon.tint = c.s === CellState.Web ? 0x9d958c : v.piece.readyAt || (v.piece.opensAt ?? 0) > this.g.now ? 0xa39c94 : 0xffffff;
       v.shadow.visible = c.s !== CellState.Web;
+      if (v.glow) v.glow.visible = c.s === CellState.Open && !v.piece.bubbleUntil; // под паутиной и в пузыре предмет ещё не ваш
       v.icon.alpha = c.s === CellState.Web ? 0.72 : 1;
     });
     for (const [uid, v] of this.views) if (!seen.has(uid)) { this.views.delete(uid); this.stop(v); v.destroy({ children: true }); }
@@ -175,7 +175,7 @@ export class BoardView {
     const v = new PieceView(p, this.st, this.L.cell), at = this.at(i);
     v.position.set(at.x, at.y); v.index = i;
     if (p.bubbleUntil) this.addBubble(v);
-    this.pieces.addChild(v); this.views.set(p.uid, v);
+    this.lay(v); this.views.set(p.uid, v);
     return v;
   }
   private addBubble(v: PieceView) {
@@ -191,9 +191,13 @@ export class BoardView {
     const x = v.x, y = v.y;
     return (v.move = tween(ms, (k) => { v.position.set(lerp(x, to.x, k), lerp(y, to.y, k)); }, e));
   }
+  /** Предмет лежит на поле, выше остальных: его свет — в общем слое под всеми. */
+  private lay(v: PieceView) { this.pieces.addChild(v); if (v.glow) this.glows.attach(v.glow); }
+  /** Предмет в руке: над полем, и свет идёт вместе с ним. */
+  private raise(v: PieceView) { this.held.addChild(v); if (v.glow) this.glows.detach(v.glow); }
   /** Предмет из руки долетел: возвращается в общий слой, под ящики и паутину. */
   private land(v: PieceView, t: Tween) {
-    void t.done.then(() => { if (!v.destroyed && v.parent === this.held && this.drag?.v !== v) this.pieces.addChild(v); });
+    void t.done.then(() => { if (!v.destroyed && v.parent === this.held && this.drag?.v !== v) this.lay(v); });
   }
 
   private drawTiles() {
@@ -312,7 +316,7 @@ export class BoardView {
         if (e.t === "spawn") { const gv = [...this.views.values()].find((x) => x.index === e.from); if (gv) this.kick(gv); }
         const h = e.t === "spawn" || e.how === "chest" ? cell * 0.9 : 0;
         v.position.set(from.x, from.y);
-        this.pieces.addChild(v);
+        this.lay(v);
         if (this.st.reduced) { this.appear(v, p); break; }
         v.move = tween(250, (k) => {
           const a = Math.min(1, k / 0.72), land = k > 0.72 ? (k - 0.72) / 0.28 : 0;
@@ -410,7 +414,7 @@ export class BoardView {
     if (!v) return;
     this.hit.setPointerCapture(e.pointerId);
     v.move?.finish(); v.pulse?.finish();
-    this.pieces.addChild(v);
+    this.lay(v);
     this.drag = { i, v, sx: p.x, sy: p.y, moved: false, lift: e.pointerType === "mouse" ? 6 : 40, target: -1, out: false, id: e.pointerId };
     this.select(i);
     // Нажатие: лёгкое сжатие и возврат за 90 мс. Доигрывает само, даже если палец уже убрали.
@@ -423,11 +427,13 @@ export class BoardView {
       return;
     }
     if (e.pointerId !== d.id) return;
+    // Пока предмет в руке, подсветки под курсором нет, но место курсора помним: иначе после броска светилась бы старая клетка.
+    if (e.pointerType === "mouse") this.hover = this.indexAt(p.x, p.y);
     if (!d.moved) {
       if (Math.hypot(p.x - d.sx, p.y - d.sy) < 7) return;
       if (d.v.piece.bubbleUntil) return;
       d.moved = true;
-      this.held.addChild(d.v);
+      this.raise(d.v);
       this.hooks.pick();
       d.v.pulse?.finish();
       const v = d.v;

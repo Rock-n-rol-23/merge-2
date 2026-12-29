@@ -95,6 +95,12 @@ export function parseItem(id: string): { chain: string; level: number } {
   const i = id.lastIndexOf(".");
   return { chain: id.slice(0, i), level: Number(id.slice(i + 1)) };
 }
+/** Верх цепочки: последний и предпоследний уровень, какой бы длины она ни была. */
+export function isTopPiece(id: string): boolean {
+  if (!isChainItem(id)) return false;
+  const { chain, level } = parseItem(id);
+  return level >= balance.chains[chain]!.levels - 1;
+}
 export function isKnownPiece(id: unknown): id is string {
   if (typeof id !== "string") return false;
   if (isGenerator(id)) return id.slice(4) in balance.generators;

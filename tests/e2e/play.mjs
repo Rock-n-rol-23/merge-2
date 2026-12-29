@@ -1,5 +1,5 @@
 // Сквозные прогоны в настоящем браузере, мышью и касаниями: npm run play [-- имя ...]
-// Имена: ftue guide restart rotate abuse fingers tabs touchwin greedy pace edges feel cloud money windows energy screens desk timers room undo finale talk warm restore perf. Снимки — в art/tmp/shots (в git не идут).
+// Имена: ftue guide restart rotate abuse fingers tabs touchwin greedy pace edges feel board cloud money windows energy screens desk timers room undo finale talk warm restore perf. Снимки — в art/tmp/shots (в git не идут).
 import { chromium } from "playwright";
 import { createServer } from "vite";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -591,6 +591,48 @@ const tests = {
       ok(calm ? hint.pull.every((x) => x === 0) && hint.sway === 0 && hint.scale === 1 && hint.dim >= 0.5 && hint.dim <= 0.7 : hint.toward && hint.pull.every((x) => x > 2.999 && x < 5.001) && hint.sway > 0.02 && hint.dim === 1, `${at}: ${calm ? "только мягкая прозрачность" : "пара тянется друг к другу на 3–5 px"}: ${JSON.stringify(hint)}`);
       console.log(`  ${at}: ${calm ? "нажатие без сжатия" : `нажатие до ${press.min.toFixed(2)} за ${press.ms} мс`}; возврат ${back.ms} мс, отскок ${back.over.toFixed(1)} px, издалека ${no.over.toFixed(1)} px (клетка ${c.cell.toFixed(0)} px); отказ ${no.ms} мс; подсказка ${hint.pull[0].toFixed(1)} px; свечение ${lit.glow} мс; откликов счётчика на 11 монет — ${coin.n}`);
       ok(p.errors.length === 0, `${at}: ошибки ${p.errors.join("; ")}`); await p.context().close();
+    }
+  },
+  /** DES-03 и DES-06: верх цепочек светится, галочка на нём читается; подсветка под курсором не мешает тащить; звезда летит в счётчик. */
+  async board() {
+    const { chains } = JSON.parse(readFileSync(new URL("../../src/config/balance.json", import.meta.url), "utf8")), all = Object.entries(chains).flatMap(([id, c]) => Array.from({ length: c.levels }, (_, i) => [`${id}.${i + 1}`, i + 2 >= c.levels]));
+    for (const [w, h] of [[375, 667], [360, 640], [1440, 900]]) {
+      const p = await open({ w, h }), at = `${w}×${h}`; await hush(p);
+      const cells = await S(p, (ids) => { const a = window.__game, g = a.g; g.s.ftue.done = true; g.s.board.forEach((c) => { c.s = 0; c.p = null; }); ids.forEach((id, i) => { g.s.board[i].p = { uid: ++g.s.uidSeq, id }; });
+        g.s.orders = [{ id: 901, slot: 0, who: "mark", items: ["tools.8", "sea.8"], diff: "hard", coins: 9, xp: 9, stars: 2 }, { id: 902, slot: 1, who: "vera", items: ["garden.8", "coins.5"], diff: "hard", coins: 9, xp: 9, stars: 2 }, { id: 903, slot: 2, who: "alice", items: ["kitchen.7", "gems.4", "light.6"], diff: "hard", coins: 9, xp: 9, stars: 2 }];
+        a.refresh(); a.board.select(-1); a.board.stopHint?.(); return ids.length; }, all.map(([id]) => id));
+      await p.waitForTimeout(500); await S(p, () => { const b = window.__game.board; b.stopHand(); b.stopHint(); });
+      const glow = await S(p, () => [...window.__game.board.views.values()].map((v) => [v.piece.id, !!v.glow?.visible, v.glow ? v.glow.width / v.icon.width : 0, v.glow?.alpha ?? 0]));
+      const wrong = all.filter(([id, top]) => glow.find(([g]) => g === id)?.[1] !== top).map(([id]) => id); ok(cells === 53 && !wrong.length, `${at}: светятся два верхних уровня каждой цепочки и только они, не так: ${wrong.join(" ")}`);
+      ok(glow.every(([, on, size, a]) => !on || (size <= 1.401 && a <= 0.401)), `${at}: свет не шире пятой части клетки и не ярче 40 %`);
+      // Один и тот же кадр со светом и без него: свет виден у края предмета, гаснет в пределах пятой части клетки, галочку и сам предмет не трогает.
+      const shotOf = async (on) => { await S(p, (on) => { const a = window.__game; for (const v of a.board.views.values()) if (v.glow) v.glow.visible = on; a.st.touch(); }, on); await frames2(p); await p.waitForTimeout(60); return (await p.screenshot({ type: "png" })).toString("base64"); };
+      const A = await shotOf(true), B = await shotOf(false); await shotOf(true); await shot(p, `board-tops-${at}`);
+      const d = await S(p, async ([A, B, vw]) => { const px = async (b) => { const u = Uint8Array.from(atob(b), (c) => c.charCodeAt(0)), im = await createImageBitmap(new Blob([u], { type: "image/png" })), c = new OffscreenCanvas(im.width, im.height), x = c.getContext("2d"); x.drawImage(im, 0, 0); return x.getImageData(0, 0, im.width, im.height); };
+        const a = await px(A), b = await px(B), g = window.__game, f = document.querySelector(".frame").getBoundingClientRect(), z = g.L.scale, k = a.width / vw, cell = g.L.board.cell * z * k, out = [];
+        const diff = (x, y) => { const i = (Math.round(y) * a.width + Math.round(x)) * 4; return Math.abs(a.data[i] - b.data[i]) + Math.abs(a.data[i + 1] - b.data[i + 1]) + Math.abs(a.data[i + 2] - b.data[i + 2]); };
+        for (const v of g.board.views.values()) { if (!v.glow) continue; const q = g.board.global(v.index), cx = (f.left + q.x * z) * k, cy = (f.top + q.y * z) * k; let near = 0, check = 0; const has = !!v.extra.getChildByLabel("check");
+          for (let y = -cell * 0.5; y <= cell * 0.5; y += 1.5) for (let x = -cell * 0.5; x <= cell * 0.5; x += 1.5) near = Math.max(near, diff(cx + x, cy + y));
+          for (let y = -0.14; y <= 0.14; y += 0.02) for (let x = -0.14; x <= 0.14; x += 0.02) if (Math.hypot(x, y) <= 0.14) check = Math.max(check, diff(cx + (0.31 + x) * cell, cy + (0.31 + y) * cell)); // галочка — круг радиусом 0,15 клетки
+          out.push({ id: v.piece.id, near, check: has ? check : -1 }); }
+        return out; }, [A, B, w]);
+      ok(d.length === 16 && d.every((x) => x.near >= 24), `${at}: свет виден у каждого верхнего уровня: ${d.filter((x) => x.near < 24).map((x) => x.id + " " + x.near).join(", ")}`);
+      const marks = d.filter((x) => x.check >= 0); ok(marks.length === 7 && marks.every((x) => x.check <= 3), `${at}: галочка на светящихся предметах та же, что без света: ${marks.map((x) => x.id + " " + x.check).join(", ")}`);
+      if (w === 1440) {
+        // Подсветка клетки под курсором: есть при наведении, нет в руке, после броска — на новом месте; закрытые клетки не светятся.
+        const lit = () => S(p, () => { const b = window.__game.board; return { hover: b.hover, drag: b.dragging }; }), P = (i) => pos(p, i);
+        const free = await S(p, () => window.__game.g.s.board.map((c, i) => (c.s === 0 && !c.p ? i : -1)).filter((i) => i >= 0)), from = 8, to = free.at(-1), a = await P(from), b = await P(to);
+        const spot = async (i) => { const q = await P(i), c = 6; return lum(p, { x: q.x - 22, y: q.y - 34, width: c, height: c }); };
+        await p.mouse.move(5, 5); await p.waitForTimeout(80); const dark = await spot(to); await p.mouse.move(b.x, b.y); await p.waitForTimeout(80); const light = await spot(to); ok((await lit()).hover === to && light > dark + 0.01, `${at}: клетка под курсором светлее: ${dark.toFixed(3)} → ${light.toFixed(3)}`);
+        const id = await S(p, (i) => window.__game.g.s.board[i].p.id, from); await p.mouse.move(a.x, a.y); await p.mouse.down(); await p.mouse.move((a.x + b.x) / 2, (a.y + b.y) / 2, { steps: 5 }); await p.mouse.move(b.x, b.y + 6, { steps: 5 }); const held = await lit(); await p.mouse.up(); await p.waitForTimeout(350);
+        const got = await S(p, (i) => window.__game.g.s.board[i].p?.id, to), after = await lit(); ok(held.drag && got === id && after.hover === to, `${at}: предмет с подсветкой под курсором перетащен: ${id} → ${got}, подсветка на клетке ${after.hover}, ждали ${to}`);
+        await S(p, () => { const a = window.__game; a.g.s.board[62].s = 3; a.refresh(); }); await p.mouse.move(5, 5); const l0 = await spot(62), c = await P(62); await p.mouse.move(c.x, c.y); await p.waitForTimeout(80); ok(Math.abs((await spot(62)) - l0) < 0.005, `${at}: закрытая клетка под курсором не светится`);
+      }
+      // Звезда за заказ летит в счётчик звёзд на кнопке «Усадьба», а не в середину кнопки.
+      await S(p, () => { const a = window.__game, fly = a.fx.fly.bind(a.fx); a.fx.fly = (tex, from, to, ...rest) => { if (rest[0] && a.g.s.wallet) (window.__to ??= []).push(to); return fly(tex, from, to, ...rest); }; window.__to = []; a.g.earn("stars", 1, "test"); });
+      const miss = await S(p, () => { const f = document.querySelector(".frame").getBoundingClientRect(), r = document.querySelector(".n-manor .stars").getBoundingClientRect(), z = window.__game.L.scale, to = window.__to[0]; return to ? Math.hypot(to.x * z + f.left - r.x - r.width / 2, to.y * z + f.top - r.y - r.height / 2) : 999; });
+      ok(miss < 4, `${at}: звезда летит в счётчик, промах ${miss.toFixed(1)} px`);
+      ok(!p.errors.length, `${at}: ошибки ${p.errors.slice(0, 3).join(" | ")}`); await p.context().close();
     }
   },
   async tabs() {
