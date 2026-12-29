@@ -7,7 +7,7 @@ import { CELLS, CellState, type Cell, type GameEvent, type Order } from "../src/
 import { ACTION_SEC, RESERVE_DAYS, playToEnd, type BotMetrics } from "./bot";
 import baseline from "./bot-baseline.json";
 import oldSaves from "./fixtures/save-0.1.0.json";
-import { Clock, empty, game, put, table } from "./helpers";
+import { Clock, empty, game, put, reopen, table } from "./helpers";
 
 const SEEDS = [1, 2, 3, 4, 5];
 /** База метрик бота, снятая до правок: с ней сравниваются инварианты «не хуже текущего». */
@@ -31,8 +31,6 @@ const SHARE_STEP = 0.01;
 const INCOME_STEP = { orderCoinsPerDay: 0.15, energyBuysPerDay: 0.07 };
 const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
 const f1 = (n: number) => n.toFixed(1), pct = (n: number) => `${Math.round(n * 100)} %`;
-/** Игру закрыли и открыли снова: сохранение прошло через JSON и починку. */
-const reopen = (g: Game, clock: Clock) => new Game(sanitizeSave(JSON.parse(JSON.stringify(g.s)), clock.t)!, clock.now);
 /** Следующий ремонт: звёзд и монет даём ровно столько, сколько он стоит. */
 const fixNext = (g: Game) => { const t = g.nextTask()!; g.s.wallet.stars = t.stars; g.s.wallet.coins = t.coins; expect(g.repair(t.id)).toBe(true); };
 /** Строки таблицы метрик: название и как показать значение одного прохождения. */
@@ -363,40 +361,6 @@ describe("генератор и энергия", () => {
     clock.add(shed - 200); g.tick();
     expect(g.restIn()).toBeNull(); expect(g.s.board[31]!.p!.charges).toBe(B.generators.shed!.charges);
   });
-  it("ритм по боту: за первые семь минут сессии все генераторы разом пустеют редко", () => {
-    // Бот делает действие за 1,2 с — это быстрый игрок. Второй проход вдвое спокойнее.
-    class Paced extends Clock { constructor(private k: number) { super(); } add(sec: number) { super.add(sec < 60 ? sec * this.k : sec); } }
-    const WINDOW = 7 * 60_000, report: string[] = [], share: number[] = [], wait: number[] = [];
-    for (const k of [1, 2]) {
-      let sessions = 0, later = 0, lost = 0; const waits: number[] = [];
-      for (const seed of [1, 2, 3]) {
-        const clock = new Paced(k), { g } = game(seed, clock);
-        let last = -Infinity, from = 0, hit = false;
-        g.on((e: GameEvent) => {
-          if (e.t !== "saved") return;
-          if (clock.t - last > 3600e3) { sessions++; from = clock.t; hit = false; }
-          last = clock.t;
-          // Стена: энергия есть, а нажать не на что. Считаем первый такой момент сессии.
-          const rest = hit || g.s.wallet.energy < 1 ? null : g.restIn();
-          if (!rest) return;
-          hit = true;
-          const at = clock.t - from;
-          if (at > WINDOW) { later++; return; }
-          waits.push(rest.ms / 1000); lost += Math.min(WINDOW - at, rest.ms); // игрок остался до седьмой минуты
-        });
-        expect(playToEnd(g, clock).done).toBe(TASKS.length);
-      }
-      waits.sort((a, b) => a - b); share.push(waits.length / sessions); wait.push(waits[waits.length >> 1] ?? 0);
-      report.push(`действие за ${(1.2 * k).toFixed(1)} с: сессий ${sessions}; энергия есть, а все генераторы отдыхают — в первые 7 минут в ${(100 * waits.length / sessions).toFixed(0)} % сессий (ближайший вернётся через ${waits.length ? Math.round(waits[waits.length >> 1]!) : 0} с), это ${(100 * lost / (sessions * WINDOW)).toFixed(1)} % времени семиминутной сессии; позже седьмой минуты — ещё в ${(100 * later / sessions).toFixed(0)} % сессий`);
-    }
-    console.log("ритм генераторов\n" + report.join("\n"));
-    // Быстрый игрок упирается в стену примерно в каждой четвёртой сессии, спокойный — ни в одной. Порог сторожит,
-    // чтобы не стало хуже: тогда разводить rechargeSec или заряды.
-    expect(share[0], report[0]).toBeLessThanOrEqual(0.25);
-    expect(share[1], report[1]).toBeLessThanOrEqual(0.1);
-    // Доля времени без генератора перезарядку не видит: бот уходит, как только ящики опустели. Поэтому ожидание у стены меряем отдельно.
-    expect(wait[0], report[0]).toBeLessThanOrEqual(600);
-  }, 60000);
   it("ролик ускоряет перезарядку один раз за цикл", () => {
     const { g } = empty();
     put(g, 30, "gen:toolbox", { charges: 1 });

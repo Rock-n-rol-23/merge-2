@@ -22,6 +22,6 @@ export default defineConfig(({ mode }) => {
     // silent: false — таблицу метрик бота видно и там, где vitest по умолчанию прячет вывод прошедших тестов.
     // TZ: игровой день сменяется в местную полночь, поэтому без общего пояса бот на разных машинах играл бы по-разному.
     // testTimeout: на загруженной машине один из тестов шёл 6,2 с при обычном пределе 5 с и упал из-за нагрузки, а не из-за игры.
-    test: { environment: "node", include: ["tests/**/*.test.ts"], silent: false, testTimeout: 30_000, env: { TZ: "UTC" } },
+    test: { environment: "node", include: ["tests/**/*.test.ts"], silent: false, testTimeout: 30_000, env: { TZ: process.env.TZ || "UTC" } },
   };
 });

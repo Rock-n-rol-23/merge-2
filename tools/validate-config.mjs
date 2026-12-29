@@ -101,6 +101,8 @@ need(b.race.power[1] * b.race.follow < 1, "race: power × follow должно б
 need(b.chapters.some((c) => c.id === b.race.afterChapter), `race.afterChapter: нет главы ${b.race.afterChapter}`);
 // Задания дня: замена после финала называет задание из набора и не совпадает с ним.
 const daily = b.dailyTasks.pool.map((d) => d.id);
+need(b.dailyTasks.perDay <= daily.length, `dailyTasks.perDay: заданий на день ${b.dailyTasks.perDay}, а придумано ${daily.length}`);
+b.dailyTasks.milestones.forEach((m) => need(m.at <= b.dailyTasks.perDay, `dailyTasks.milestones: награда за ${m.at} заданий, а в день их ${b.dailyTasks.perDay}: получить её нельзя`));
 for (const [from, to] of Object.entries(b.dailyTasks.afterFinale)) need(daily.includes(from) && !daily.includes(to.id), `dailyTasks.afterFinale: ${from} → ${to.id}: первого нет в наборе или второе в нём уже есть`);
 need(b.dailyTasks.afterFinale.repair, "dailyTasks.afterFinale: после финала задание на ремонт должно на что-то заменяться");
 
