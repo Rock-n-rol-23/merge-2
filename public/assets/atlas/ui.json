@@ -3,7 +3,7 @@
  "fallback": "ui.png",
  "cell": 128,
  "cols": 5,
- "rows": 4,
+ "rows": 5,
  "frames": {
   "energy": [
    0,
@@ -84,6 +84,22 @@
   "back": [
    4,
    3
+  ],
+  "lights": [
+   0,
+   4
+  ],
+  "cup": [
+   1,
+   4
+  ],
+  "flag": [
+   2,
+   4
+  ],
+  "rosette": [
+   3,
+   4
   ]
  }
 }

@@ -1,7 +1,7 @@
 import type { Lang, Product, Purchase, PurchaseResult, SaveData } from "../core/types";
 
-/** Ответ облака. ok: false — прочитать не удалось; писать поверх такого облака нельзя. */
-export type CloudLoad = { ok: true; save: SaveData | null } | { ok: false };
+/** Ответ облака. ok: false — прочитать не удалось; писать поверх такого облака нельзя. none — облака у площадки нет вовсе. */
+export type CloudLoad = { ok: true; save: SaveData | null; none?: true } | { ok: false };
 
 export type PlatformId = "yandex" | "crazygames" | "poki" | "standalone";
 
@@ -15,7 +15,7 @@ export type PlatformId = "yandex" | "crazygames" | "poki" | "standalone";
  *    "error" / null / false / пустой список и пишется в console.warn;
  *  - init() не должен висеть вечно: таймаут 5 с, после него работа без SDK
  *    (сохранения в localStorage, без рекламы и покупок);
- *  - showRewarded() возвращает "rewarded" только после полного просмотра;
+ *  - награду за ролик приносит give, и только после полного просмотра; ответ showRewarded() говорит, что ролик кончился;
  *  - на время рекламы адаптер сам вызывает onPause/onResume-подписчиков.
  */
 export interface PlatformAdapter {
@@ -30,8 +30,18 @@ export interface PlatformAdapter {
   getLanguage(): Lang;
   /** Есть ли на площадке rewarded-реклама (false на CrazyGames Basic Launch без рекламы). */
   hasRewarded(): boolean;
-  showRewarded(placement: string): Promise<"rewarded" | "closed" | "error">;
-  showInterstitial(placement: string): Promise<"shown" | "skipped" | "error">;
+  /**
+   * give — награда. Зовётся не больше одного раза, как только площадка подтвердила просмотр: ролик может быть ещё на экране,
+   * уже закрыт или открыться, когда игра его не ждала.
+   */
+  showRewarded(placement: string, give: () => void): Promise<"rewarded" | "closed" | "error">;
+  /** seen — реклама показана: до ответа или после него, но один раз. */
+  showInterstitial(placement: string, seen: () => void): Promise<"shown" | "skipped" | "error">;
+  /**
+   * Во время паузы игрок коснулся самой игры: рекламы на экране уже нет, даже если площадка забыла это сказать.
+   * key — нажал клавишу: она доходит до игры и под рекламой, поэтому слушаем её не сразу.
+   */
+  touched(key?: boolean): void;
   supportsPurchases(): boolean;
   getCatalog(): Promise<Product[]>;
   purchase(productId: string): Promise<PurchaseResult>;

@@ -1,4 +1,4 @@
-import { Sprite, Text, type Texture } from "pixi.js";
+import { Sprite, Text, Texture } from "pixi.js";
 import type { Stage } from "./stage";
 import { ease, lerp, tween } from "./tween";
 
@@ -16,6 +16,17 @@ const CHAIN_FX: Record<string, { tex: "spark" | "petal" | "dot"; colors: number[
   coins: { tex: "spark", colors: [0xf2b84b, 0xffe9a8, 0xffffff] },
   gems: { tex: "spark", colors: [0xc6adf5, 0x8e6bd1, 0xffffff] },
 };
+
+let haloTex: Texture | null = null;
+/** Мягкое кольцо света: прозрачная середина, тёплая полоса у края. */
+export function halo(): Texture {
+  if (haloTex) return haloTex;
+  const size = 128, c = document.createElement("canvas"); c.width = c.height = size;
+  const x = c.getContext("2d")!, g = x.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  for (const [o, a] of [[0, 0], [0.6, 0], [0.76, 0.4], [0.83, 1], [0.9, 0.4], [1, 0]] as const) g.addColorStop(o, `rgba(255,255,255,${a})`);
+  x.fillStyle = g; x.fillRect(0, 0, size, size);
+  return (haloTex = Texture.from(c));
+}
 
 export class Fx {
   private pool: Sprite[] = [];
@@ -84,6 +95,18 @@ export class Fx {
     const s = this.take(this.st.dot); s.position.set(at.x, at.y); s.tint = 0xffdf9a; s.blendMode = "add"; s.alpha = 0;
     tween(520, (v) => { s.width = rx * lerp(1.6, 4.4, v); s.height = ry * lerp(1.6, 4.4, v); s.alpha = Math.sin(Math.PI * Math.min(1, v * 1.02)) * 0.95; }).done.then(() => this.give(s));
   }
+  /** Обычный ремонт: восемь тёплых искр поднимаются от обновлённого. Конфетти — только за целое место. */
+  sparks(at: Pt, rx: number, ry: number, area: { x: number; y: number; w: number; h: number }) {
+    if (this.st.reduced) return;
+    const n = 8, colors = [0xffe2a0, 0xfff1cf, 0xf2b84b];
+    for (let i = 0; i < n && this.live.length < 220; i++) {
+      const s = this.take(this.st.spark), a = (i / n) * Math.PI * 2 + Math.random() * 0.5, r = 0.55 + Math.random() * 0.4, size = 11 + Math.random() * 6;
+      // искры рождаются внутри картинки места, даже если то, что чинили, стоит у её края
+      s.position.set(Math.min(area.x + area.w - 10, Math.max(area.x + 10, at.x + Math.cos(a) * rx * r)), Math.min(area.y + area.h - 10, Math.max(area.y + 24, at.y + Math.sin(a) * ry * r)));
+      s.tint = colors[i % 3]!; s.width = s.height = size;
+      this.live.push({ s, vx: Math.cos(a) * 14, vy: -26 - Math.random() * 22, g: -18, life: 0.6 + Math.random() * 0.25, age: 0, spin: (Math.random() - 0.5) * 2.4, size });
+    }
+  }
   confetti(area: { x: number; y: number; w: number; h: number }) {
     const n = this.st.reduced ? 8 : 34, colors = [0xf2b84b, 0xe8745b, 0x5fa8a3, 0xfff1cf, 0xf39ab0];
     for (let i = 0; i < n && this.live.length < 220; i++) {
@@ -100,6 +123,7 @@ export class Fx {
       return;
     }
     const count = Math.max(1, Math.min(7, n));
+    let landed = 0; // полёты разной длины: последней считаем ту иконку, что долетела последней, а не вылетела последней
     for (let i = 0; i < count; i++) {
       const s = this.take(tex); s.position.set(from.x, from.y); s.alpha = 0;
       const sx = from.x + (Math.random() - 0.5) * 34, sy = from.y + (Math.random() - 0.5) * 26;
@@ -108,7 +132,7 @@ export class Fx {
         const u = 1 - t;
         s.position.set(u * u * sx + 2 * u * t * cx + t * t * to.x, u * u * sy + 2 * u * t * cy + t * t * to.y);
         s.width = s.height = size * (t < 0.2 ? 0.6 + t * 2.5 : 1.1 - 0.35 * t); s.alpha = Math.min(1, t * 8);
-      }, ease.inOut, i * 50).done.then(() => { this.give(s); onHit(i, i === count - 1); });
+      }, ease.inOut, i * 50).done.then(() => { this.give(s); onHit(i, ++landed === count); });
     }
   }
   /** Предмет летит в карточку заказа, хранилище или книгу. */

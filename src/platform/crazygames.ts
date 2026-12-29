@@ -1,7 +1,6 @@
 // CrazyGames SDK v3. Типы сверены с https://sdk.crazygames.com/crazygames-sdk-v3.d.ts
 import type { Lang, SaveData } from "../core/types";
 import {
-  AD_START_TIMEOUT_MS,
   BaseAdapter,
   INIT_TIMEOUT_MS,
   loadScript,
@@ -44,15 +43,12 @@ function crazySdk(): CrazySdk | undefined {
   return (window as unknown as { CrazyGames?: { SDK?: CrazySdk } }).CrazyGames?.SDK;
 }
 
-type AdOutcome = { finished: true } | { finished: false; code: string };
-
 export class CrazyGamesAdapter extends BaseAdapter {
   readonly id = "crazygames" as const;
   /** null и тогда, когда SDK выключен (чужой домен): обращение к модулям там бросает. */
   private sdk: CrazySdk | null = null;
   private muted = false;
   private adsDisabled = false;
-  private adBusy = false;
 
   async init(): Promise<void> {
     const sdk = await withTimeout(this.connect(), INIT_TIMEOUT_MS, null);
@@ -113,56 +109,43 @@ export class CrazyGamesAdapter extends BaseAdapter {
     return this.sdk !== null && !this.adsDisabled;
   }
 
-  override async showRewarded(_placement: string): Promise<"rewarded" | "closed" | "error"> {
-    const outcome = await this.requestAd("rewarded");
+  override showRewarded(_placement: string, give: () => void): Promise<"rewarded" | "closed" | "error"> {
     // Отдельного «закрыл раньше времени» в SDK v3 нет: всё, кроме adFinished, — ошибка.
-    return outcome.finished ? "rewarded" : "error";
+    return this.requestAd<"rewarded" | "closed" | "error">("rewarded", "rewarded", () => "error", "closed", give);
   }
 
-  override async showInterstitial(_placement: string): Promise<"shown" | "skipped" | "error"> {
-    const outcome = await this.requestAd("midgame");
-    if (outcome.finished) return "shown";
-    return ["adsDisabled", "adCooldown", "unfilled"].includes(outcome.code) ? "skipped" : "error";
+  override showInterstitial(_placement: string, seen: () => void): Promise<"shown" | "skipped" | "error"> {
+    const why = (code: string) => (["adsDisabled", "adCooldown", "unfilled"].includes(code) ? "skipped" : "error");
+    return this.requestAd<"shown" | "skipped" | "error">("midgame", "shown", why, "shown", seen);
   }
 
   // https://docs.crazygames.com/sdk/video-ads/
-  private requestAd(type: AdType): Promise<AdOutcome> {
+  private requestAd<R>(type: AdType, done: R, fail: (code: string) => R, gone: R, counted: () => void): Promise<R> {
     const sdk = this.sdk;
-    if (!sdk || this.adBusy) return Promise.resolve({ finished: false, code: "other" });
-    this.adBusy = true;
-    return new Promise<AdOutcome>((resolve) => {
-      const done = (outcome: AdOutcome): void => {
-        clearTimeout(timer);
-        this.adBusy = false;
-        this.hub.resume("ad");
-        resolve(outcome);
-      };
-      const timer = setTimeout(() => done({ finished: false, code: "other" }), AD_START_TIMEOUT_MS);
-      try {
+    if (!sdk) return Promise.resolve(fail("other"));
+    return this.runAd<R>({
+      failed: fail("other"),
+      done,
+      gone,
+      counted,
+      show: ({ open, close }) =>
         sdk.ad.requestAd(type, {
-          adStarted: () => {
-            clearTimeout(timer);
-            this.hub.pause("ad");
-          },
-          adFinished: () => done({ finished: true }),
+          adStarted: open,
+          adFinished: () => close(done),
           adError: (error) => {
             warn(`${type} ad error`, error);
             const code = (error as { code?: unknown } | null)?.code;
             if (code === "adsDisabled") this.adsDisabled = true;
-            done({ finished: false, code: typeof code === "string" ? code : "other" });
+            close(fail(typeof code === "string" ? code : "other"));
           },
-        });
-      } catch (error) {
-        warn("requestAd failed", error);
-        done({ finished: false, code: "other" });
-      }
+        }),
     });
   }
 
   // https://docs.crazygames.com/sdk/data/
   override loadSave(): Promise<CloudLoad> {
     const sdk = this.sdk;
-    if (!sdk) return Promise.resolve({ ok: true, save: null });
+    if (!sdk) return Promise.resolve({ ok: true, save: null, none: true });
     const raw = safe("data.getItem", () => sdk.data.getItem(SAVE_KEY));
     if (raw === undefined) return Promise.resolve({ ok: false });
     const save = raw ? safe("save parse", () => parseSave(JSON.parse(raw) as unknown)) : null;

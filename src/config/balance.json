@@ -41,15 +41,18 @@
   "energy": {
     "cap": 100, "hardCap": 200, "regenSec": 120,
     "rewardedAmount": 25, "rewardedPerDay": 5,
-    "gemAmount": 100, "gemPrices": [10, 20, 40]
+    "gemAmount": 100, "gemPrices": [10, 20, 40],
+    "nearGoal": 3
   },
-  "start": { "energy": 100, "coins": 0, "gems": 10, "stars": 0 },
+  "start": { "energy": 100, "coins": 0, "gems": 10, "stars": 0, "lights": 0 },
   "levels": {
     "xpBase": 40, "xpGrowth": 1.27, "max": 40,
     "gems": [5, 10], "energy": 50
   },
   "orders": {
+    "comment": "slotUnlock — сколько слотов обычных заказов открыто после названного ремонта. До первой ступени на панели только обучающие заказы из ftue.orders. Последняя ступень равна slots; срочный заказ сверх них приходит после конца обучения.",
     "slots": 3,
+    "slotUnlock": [{ "after": "porch.steps", "slots": 2 }, { "after": "porch.door", "slots": 3 }],
     "mix": { "easy": 0.5, "medium": 0.35, "hard": 0.15 },
     "easy": { "items": [1, 1], "levels": [2, 4], "coins": [5, 12], "xp": [4, 8], "stars": [0, 0] },
     "medium": { "items": [2, 2], "levels": [4, 6], "coins": [15, 30], "xp": [12, 22], "stars": [0, 0] },
@@ -66,7 +69,12 @@
     "coinPrices": [50, 80, 130, 210, 330, 520, 800],
     "gemPrices": [20, 26, 34, 44, 57, 74, 95, 120]
   },
-  "collection": { "gems": [1, 1, 1, 1, 2, 2, 3, 3] },
+  "collection": {
+    "comment": "Альбом. gems — кристаллы за каждый новый предмет по уровням. chain — награда за цепочку, собранную целиком, album — за все цепочки; каждая выдаётся один раз.",
+    "gems": [1, 1, 1, 1, 2, 2, 3, 3],
+    "chain": { "chest": "wood", "energy": 20 },
+    "album": { "chest": "gold", "gems": 20, "energy": 50 }
+  },
   "chests": {
     "wood": { "openSec": 0, "drops": 4, "table": [{ "item": "coins.1", "p": 0.4 }, { "item": "coins.2", "p": 0.35 }, { "item": "coins.3", "p": 0.15 }, { "item": "gems.1", "p": 0.1 }] },
     "gold": { "openSec": 1800, "drops": 6, "table": [{ "item": "coins.2", "p": 0.4 }, { "item": "coins.3", "p": 0.3 }, { "item": "gems.1", "p": 0.22 }, { "item": "gems.2", "p": 0.08 }] }
@@ -91,6 +99,7 @@
       { "id": "repair", "goal": 1 },
       { "id": "collect", "goal": 3 }
     ],
+    "afterFinale": { "repair": { "id": "guests", "goal": 3 } },
     "reward": { "coins": 12 },
     "milestones": [
       { "at": 2, "reward": { "energy": 20 } },
@@ -124,8 +133,32 @@
         { "id": "lighthouse", "tasks": [["door", 4], ["windows", 4], ["stairs", 4], ["walls", 5], ["gallery", 5], ["lamp", 6]] }
       ],
       "reward": { "gems": 25, "energy": 100, "chest": "gold" }
+    },
+    {
+      "id": 4,
+      "draft": true,
+      "comment": "Место под главу 4. Пока draft: true, глава в игру не входит. Место, задачи, цены и награда ниже — заготовка формы, а не содержание: их решает владелец. Что добавить перед включением, покажет node tools/validate-config.mjs --drafts.",
+      "zones": [
+        { "id": "chapter4", "tasks": [["first", 6], ["second", 6, 200]] }
+      ],
+      "reward": { "gems": 25, "energy": 100, "chest": "gold" }
     }
   ],
+  "guests": {
+    "comment": "«Маяк принимает гостей»: режим открыт, когда ремонтов не осталось. Заказы вместо звёзд дают огоньки (lights, по сложности) и просят предметы на levelUp уровней выше обычного, но не выше длины цепочки и только из цепочек открытых генераторов. Огоньки тратятся на уровень гостеприимства: цена price.base + price.step за каждый взятый уровень, не выше price.cap; награды rewards идут по кругу, уровней сколько угодно.",
+    "lights": { "easy": 1, "medium": 2, "hard": 3 },
+    "levelUp": 1,
+    "price": { "base": 8, "step": 2, "cap": 40 },
+    "rewards": [{ "energy": 30 }, { "coins": 150 }, { "gems": 5 }, { "chest": "wood" }, { "energy": 50 }, { "coins": 250 }, { "gems": 8 }, { "chest": "gold" }]
+  },
+  "race": {
+    "comment": "Гонка заказов: игрок и соседи-персонажи (rivals — их прозвища, тексты race.rival.*). Длится hours часов, новая начинается через everyDays дней после старта прошлой, первая — после конца главы afterChapter и конца обучения. Очки points — за сданный заказ по сложности. Сила соседа — случайная из power, выдаётся при старте. Сам сосед набирает к концу гонки сила × норма очков. Норма первой гонки — par.first; дальше норма — очки игрока в прошлой гонке, умноженные на parShare, в пределах от par.min до par.max: соседи идут в темпе самого игрока. Если игрок ушёл вперёд, сосед держит follow × сила от его очков; впереди игрока сосед не больше чем на lead очков. При равных очках игрок выше соседа. rewards — награды за 1-е, 2-е и 3-е место.",
+    "hours": 48, "everyDays": 4, "afterChapter": 1,
+    "points": { "easy": 1, "medium": 2, "hard": 3 },
+    "rivals": ["bosun", "gull", "skipper", "shell"],
+    "power": [0.6, 1.1], "par": { "first": 24, "min": 12, "max": 120 }, "parShare": 1, "follow": 0.9, "lead": 3,
+    "rewards": [{ "gems": 12, "chest": "gold" }, { "gems": 6, "chest": "wood" }, { "gems": 3 }]
+  },
   "taskXp": 10,
   "board": {
     "comment": "Стартовое поле 7×9. '.' открытая, 'w' паутина, 'c' ящик, цифра 1-4 — закрытая зона, открывается задачей из zoneUnlocks.",
@@ -160,7 +193,7 @@
   "shop": {
     "refreshCoins": 40, "offers": 3, "offerLevels": [2, 5], "offerCoinsPerLevel": [0, 12, 26, 55, 0], "offerGems": [0, 0, 0, 0, 8],
     "products": {
-      "starter": { "fallback": { "ru": "149 ₽", "en": "$1.99" }, "gives": { "energy": 200, "gems": 80, "chest": "gold", "noAds": true }, "offerHours": 48 },
+      "starter": { "fallback": { "ru": "149 ₽", "en": "$1.99" }, "gives": { "energy": 200, "gems": 80, "chest": "gold", "noAds": true }, "offerHours": 48, "offerAfterHours": 24 },
       "noads": { "fallback": { "ru": "249 ₽", "en": "$2.99" }, "gives": { "noAds": true } },
       "gems1": { "fallback": { "ru": "79 ₽", "en": "$0.99" }, "gives": { "gems": 50 } },
       "gems2": { "fallback": { "ru": "249 ₽", "en": "$2.99" }, "gives": { "gems": 160 } },

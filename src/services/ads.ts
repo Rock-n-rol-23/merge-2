@@ -7,24 +7,34 @@ import { track } from "./analytics";
 export class Ads {
   private sessionStart = performance.now();
   private lastInterstitial = -Infinity;
+  /** Реклама запрошена или идёт. */
   busy = false;
+  /** Её попросил сам игрок: он ждёт ролика. */
+  asked = false;
   /** after — вернуть площадке верное состояние игры: после ролика может быть открыто окно. */
   constructor(private platform: PlatformAdapter, private game: Game, private isBusy: () => boolean, private after: () => void) {}
 
   get available() { return this.platform.hasRewarded(); }
 
-  /** true — ролик досмотрен. Двойное нажатие второй ролик не запускает. */
-  async rewarded(placement: string): Promise<"rewarded" | "closed" | "error"> {
-    if (this.busy) return "closed";
-    this.busy = true;
-    track("ad_start", { type: "rewarded", placement });
+  /**
+   * Двойное нажатие второй ролик не запускает. ready — чего ждём перед показом; false — показывать уже незачем.
+   * give — награда: один раз, как только площадка засчитала просмотр. Ответ — когда ролик кончился или не открылся.
+   */
+  async rewarded(placement: string, give: () => void, ready?: Promise<boolean>): Promise<"rewarded" | "closed" | "error"> {
+    // Площадка ещё ищет рекламу между делами: ролик сейчас недоступен, и игрок об этом узнаёт.
+    if (this.busy) return this.asked ? "closed" : "error";
+    this.busy = this.asked = true;
     this.platform.gameplayStop();
     try {
-      const r = await this.platform.showRewarded(placement);
+      if (ready && !(await ready)) return "closed";
+      track("ad_start", { type: "rewarded", placement });
+      let told = false;
+      const r = await this.platform.showRewarded(placement, () => { if (told) track("ad_complete", { type: "rewarded", placement, result: "late" }); give(); });
+      told = true;
       track(r === "error" ? "ad_error" : "ad_complete", { type: "rewarded", placement, result: r });
       return r;
     } finally {
-      this.busy = false;
+      this.busy = this.asked = false;
       this.after();
     }
   }
@@ -41,9 +51,8 @@ export class Ads {
     this.busy = true;
     this.platform.gameplayStop();
     try {
-      const r = await this.platform.showInterstitial(placement);
+      const r = await this.platform.showInterstitial(placement, () => { this.lastInterstitial = performance.now(); this.game.s.stats.interstitials++; });
       track(r === "error" ? "ad_error" : "ad_complete", { type: "interstitial", placement, result: r });
-      if (r === "shown") { this.lastInterstitial = performance.now(); this.game.s.stats.interstitials++; }
     } finally {
       this.busy = false;
       this.after();

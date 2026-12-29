@@ -2,9 +2,13 @@
 type Wave = OscillatorType;
 const PENTA = [0, 2, 4, 7, 9, 12, 14, 16]; // C D E G A C D E
 const hz = (semi: number, base = 523.25) => base * 2 ** (semi / 12);
+/** Звон прилёта награды — не чаще 8 раз в секунду. Отклик счётчика идёт в том же ритме. */
+export const DING_MS = 125;
 
 export class GameAudio {
-  private ctx: AudioContext | null = null;
+  private ctx: BaseAudioContext | null = null;
+  /** Он же, когда звук настоящий. Под тестом его нет. */
+  private live: AudioContext | null = null;
   private sfx!: GainNode;
   private music!: GainNode;
   private noise!: AudioBuffer;
@@ -20,10 +24,14 @@ export class GameAudio {
 
   /** Вызывать из обработчика касания: до него браузеры звук не дают. */
   unlock() {
-    if (this.ctx) { if (!this.paused && this.ctx.state !== "running") void this.ctx.resume(); return; }
+    if (this.ctx) { if (!this.paused && this.live && this.live.state !== "running") void this.live.resume(); return; }
     const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctx) return;
-    const ctx = this.ctx = new Ctx();
+    // Проверки играют молча: браузер под управлением теста звучал бы через колонки, даже когда окна не видно. Руками — ?mute.
+    // Офлайновый контекст проходит тот же код, но звуковую карту не открывает.
+    const quiet = navigator.webdriver || new URLSearchParams(location.search).has("mute");
+    const ctx: BaseAudioContext = quiet ? new OfflineAudioContext(1, 1, 44100) : (this.live = new Ctx());
+    this.ctx = ctx;
     const master = ctx.createDynamicsCompressor();
     master.threshold.value = -14; master.ratio.value = 4;
     master.connect(ctx.destination);
@@ -35,7 +43,7 @@ export class GameAudio {
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
     this.apply();
     this.startAmbience();
-    if (this.paused) void ctx.suspend();
+    if (this.paused) void this.live?.suspend();
   }
   apply() {
     if (!this.ctx) return;
@@ -45,8 +53,8 @@ export class GameAudio {
     this.sfx.gain.setValueAtTime(this.sfxOn && !mute ? 0.55 : 0, t);
     this.music.gain.setValueAtTime(this.musicOn && !mute ? 0.2 : 0, t);
   }
-  pause() { this.paused = true; void this.ctx?.suspend(); }
-  resume() { this.paused = false; void this.ctx?.resume(); }
+  pause() { this.paused = true; void this.live?.suspend(); }
+  resume() { this.paused = false; void this.live?.resume(); }
 
   private tone(f: number, dur: number, vol: number, wave: Wave = "sine", at = 0, out = this.sfx, attack = 0.004) {
     const c = this.ctx; if (!c) return;
@@ -92,7 +100,7 @@ export class GameAudio {
   /** Прилёт награды: не чаще 8 раз в секунду. */
   ding(kind: "coins" | "gems" | "stars" | "energy") {
     const t = performance.now();
-    if (t - this.lastDing < 125) return;
+    if (t - this.lastDing < DING_MS) return;
     this.lastDing = t;
     const s = { coins: 16, gems: 21, stars: 19, energy: 12 }[kind];
     this.tone(hz(s), 0.22, 0.13); this.tone(hz(s + 12), 0.12, 0.05);
@@ -119,7 +127,7 @@ export class GameAudio {
   }
   private schedule() {
     const c = this.ctx;
-    if (!c || c.state !== "running" || !this.musicOn) { if (c) this.nextBar = Math.max(this.nextBar, c.currentTime + 0.2); return; }
+    if (!c || (this.live && this.live.state !== "running") || !this.musicOn) { if (c) this.nextBar = Math.max(this.nextBar, c.currentTime + 0.2); return; }
     const BAR = 3.6; // ~67 ударов в минуту
     // F — C/E — Dm — Bb, вторая половина с Am: мягкий круг без напряжённых аккордов.
     const chords = [[-7, 0, 5, 9], [-8, 0, 4, 7], [-10, -3, 2, 5], [-14, -2, 2, 5], [-7, 0, 5, 9], [-15, -3, 0, 4], [-14, -2, 2, 5], [-12, 0, 4, 7]];
@@ -147,5 +155,5 @@ export class GameAudio {
       o.connect(g).connect(this.music); o.start(t); o.stop(t + 0.3);
     }
   }
-  dispose() { clearInterval(this.musicTimer); void this.ctx?.close(); }
+  dispose() { clearInterval(this.musicTimer); void this.live?.close(); }
 }

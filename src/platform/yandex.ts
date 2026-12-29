@@ -1,7 +1,6 @@
 // Yandex Games SDK.
 import type { Lang, Product, Purchase, PurchaseResult, SaveData } from "../core/types";
 import {
-  AD_START_TIMEOUT_MS,
   BaseAdapter,
   CALL_TIMEOUT_MS,
   INIT_TIMEOUT_MS,
@@ -79,7 +78,6 @@ export class YandexAdapter extends BaseAdapter {
   private sdk: YaSdk | null = null;
   private payments: YaPayments | null = null;
   private player: Promise<YaPlayer | null> | null = null;
-  private adBusy = false;
   private lastSaveAt = 0;
   private queuedSave: SaveData | null = null;
   private queuedAt = 0;
@@ -142,63 +140,49 @@ export class YandexAdapter extends BaseAdapter {
   }
 
   // https://yandex.ru/dev/games/doc/ru/sdk/sdk-adv
-  override showRewarded(_placement: string): Promise<"rewarded" | "closed" | "error"> {
-    let rewarded = false;
-    return this.showAd<"rewarded" | "closed" | "error">("error", (sdk, open, close) => {
-      sdk.adv.showRewardedVideo({
-        callbacks: {
-          onOpen: open,
-          onRewarded: () => {
-            rewarded = true;
+  override showRewarded(_placement: string, give: () => void): Promise<"rewarded" | "closed" | "error"> {
+    const sdk = this.sdk;
+    if (!sdk) return Promise.resolve("error");
+    return this.runAd<"rewarded" | "closed" | "error">({
+      failed: "error",
+      done: "rewarded",
+      gone: "closed",
+      counted: give,
+      show: ({ open, count, close }) =>
+        sdk.adv.showRewardedVideo({
+          callbacks: {
+            onOpen: open,
+            onRewarded: count,
+            onClose: () => close("closed"),
+            onError: (error) => {
+              warn("rewarded error", error);
+              close("error");
+            },
           },
-          onClose: () => close(rewarded ? "rewarded" : "closed"),
-          onError: (error) => {
-            warn("rewarded error", error);
-            close(rewarded ? "rewarded" : "error");
-          },
-        },
-      });
+        }),
     });
   }
 
   // https://yandex.ru/dev/games/doc/ru/sdk/sdk-adv
-  override showInterstitial(_placement: string): Promise<"shown" | "skipped" | "error"> {
-    return this.showAd<"shown" | "skipped" | "error">("error", (sdk, open, close) => {
-      sdk.adv.showFullscreenAdv({
-        callbacks: {
-          onOpen: open,
-          onClose: (wasShown) => close(wasShown ? "shown" : "skipped"),
-          onError: (error) => {
-            warn("interstitial error", error);
-            close("error");
-          },
-        },
-      });
-    });
-  }
-
-  private showAd<R>(failed: R, show: (sdk: YaSdk, open: () => void, close: (result: R) => void) => void): Promise<R> {
+  override showInterstitial(_placement: string, seen: () => void): Promise<"shown" | "skipped" | "error"> {
     const sdk = this.sdk;
-    if (!sdk || this.adBusy) return Promise.resolve(failed);
-    this.adBusy = true;
-    return new Promise<R>((resolve) => {
-      const close = (result: R): void => {
-        clearTimeout(timer);
-        this.adBusy = false;
-        this.hub.resume("ad");
-        resolve(result);
-      };
-      const timer = setTimeout(() => close(failed), AD_START_TIMEOUT_MS);
-      const open = (): void => {
-        clearTimeout(timer);
-        this.hub.pause("ad");
-      };
-      try {
-        show(sdk, open, close);
-      } catch (error) {
-        warn("ad call failed", error);
-        close(failed);
-      }
+    if (!sdk) return Promise.resolve("error");
+    return this.runAd<"shown" | "skipped" | "error">({
+      failed: "error",
+      done: "shown",
+      gone: "shown",
+      counted: seen,
+      show: ({ open, close }) =>
+        sdk.adv.showFullscreenAdv({
+          callbacks: {
+            onOpen: open,
+            onClose: (wasShown) => close(wasShown ? "shown" : "skipped"),
+            onError: (error) => {
+              warn("interstitial error", error);
+              close("error");
+            },
+          },
+        }),
     });
   }
 
@@ -277,7 +261,7 @@ export class YandexAdapter extends BaseAdapter {
 
   // https://yandex.ru/dev/games/doc/ru/sdk/sdk-player
   override async loadSave(): Promise<CloudLoad> {
-    if (!this.sdk) return { ok: true, save: null };
+    if (!this.sdk) return { ok: true, save: null, none: true };
     try {
       const player = await this.getPlayer();
       const data = player && (await withTimeout<Record<string, unknown> | null>(player.getData(), INIT_TIMEOUT_MS, null));
@@ -308,7 +292,7 @@ export class YandexAdapter extends BaseAdapter {
       }
       this.saveTimer ??= setTimeout(
         () => void this.flushSave(),
-        Math.max(0, this.lastSaveAt + SAVE_INTERVAL_MS - Date.now()),
+        Math.min(SAVE_INTERVAL_MS, Math.max(0, this.lastSaveAt + SAVE_INTERVAL_MS - Date.now())), // часы могли перевести назад
       );
     });
   }

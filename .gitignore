@@ -11,3 +11,6 @@ docs/
 art/raw/
 art/tmp/
 .claude/settings.local.json
+
+# рабочие копии исполнителей
+.claude/worktrees/

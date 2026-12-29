@@ -2,10 +2,12 @@
 """Zones, portraits and backgrounds: art/raw/*.png -> public/assets/{zones,portraits,bg}/*.webp
 
 Run:  motion-python tools/art/build_scenes.py
-Needs Python 3.12 with numpy, scipy, pillow. Deterministic: every random choice is seeded by name.
+Needs Python 3.12 with numpy, scipy, pillow, and swiftc on macOS for the double-size backgrounds. Deterministic: every random choice is seeded by name.
 Also writes check sheets into art/checks/. A missing source is reported and skipped (exit code 1).
 """
+import subprocess
 import sys
+import tempfile
 import zlib
 from pathlib import Path
 
@@ -24,6 +26,8 @@ MOODS = {
     "gleb": ["smug", "annoyed", "confused"],
 }
 ZONE_PX, PORTRAIT_PX = 768, 384
+# Места для большого экрана: сцена там до 1200 px, поэтому картинка идёт в размере исходника.
+ZONE_HD_PX = 1254
 
 # Webs hanging in the picture corners: (x, y, start angle, sweep, radius), angles clockwise from +x.
 CORNER_WEBS = [(0, 0, 0, 90, .30), (1, 0, 90, 90, .27), (0, 1, 270, 90, .20), (1, 1, 180, 90, .22)]
@@ -156,6 +160,11 @@ def build_zones():
         old = neglect(new, z)
         save(new, OUT / f"zones/{z}_new.webp", 82)
         save(old, OUT / f"zones/{z}_old.webp", 82)
+        big = src.crop((l, t, l + side, t + side))
+        if side != ZONE_HD_PX:
+            big = big.resize((ZONE_HD_PX, ZONE_HD_PX), Image.LANCZOS)
+        save(big, OUT / f"zones/hd/{z}_new.webp", 82)
+        save(neglect(big, z), OUT / f"zones/hd/{z}_old.webp", 82)
         rows.append([im.resize((375, 375), Image.LANCZOS) for im in (old, new)])
     if rows:
         cols = 2 if len(rows) > 4 else 1
@@ -230,19 +239,64 @@ def build_portraits():
         sheet.save(CHECKS / "portraits.jpg", quality=86)
 
 
+def fine(im, name, q=78):
+    """Картина вдвое крупнее, <name>2x.webp: для больших экранов с высокой плотностью (src/app.ts, fine)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tool, a, b = Path(tmp) / "upscale", Path(tmp) / "a.png", Path(tmp) / "b.png"
+        subprocess.run(["swiftc", "-O", str(Path(__file__).with_name("upscale.swift")), "-o", str(tool)], check=True)
+        im.convert("RGB").save(a)
+        subprocess.run([str(tool), str(a), str(b), "2"], check=True, stdout=subprocess.DEVNULL)
+        up = Image.open(b).convert("RGB")
+    # Резким остаётся только рисунок. Ровное небо и луч чуть сглаживаем: иначе вместе с краями проступает зерно.
+    g = np.asarray(up.convert("L").filter(ImageFilter.GaussianBlur(1.2))).astype(float)
+    edge = np.clip((np.hypot(np.gradient(g, axis=1), np.gradient(g, axis=0)) - 1) / 2.5, 0, 1)
+    mask = Image.fromarray((edge * 255).astype("uint8")).filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(2))
+    save(Image.composite(up, up.filter(ImageFilter.GaussianBlur(1.6)), mask), OUT / f"bg/{name}2x.webp", q)
+
+
 def build_bg():
     coast = load("bg_coast")
     if coast is not None:
         coast = coast.resize((1536, round(coast.height * 1536 / coast.width)), Image.LANCZOS)
-        save(coast, OUT / "bg/coast.webp", 78)
-        save(neglect(coast, "coast", sat=.60, bright=.84, lamps=.12, grimy=False, webs=False), OUT / "bg/coast_old.webp", 78)
+        save(coast, OUT / "bg/coast.webp", 86)
+        fine(coast, "coast")
+    # Боковые картины для больших экранов: усадьба слева, маяк справа. У них общий горизонт:
+    # правая нарисована на 5 px ниже, сводим кадрированием.
+    for name, out, top in (("bg_side_left", "side_l", 0), ("bg_side_right", "side_r", 5)):
+        side = load(name)
+        if side is not None:
+            side = side.crop((0, top, side.width, top + side.height - 5))
+            save(side, OUT / f"bg/{out}.webp", 88)
+            fine(side, out)
+    # Значок вкладки: фонарь маяка с правой картины, со скруглёнными углами.
+    light = load("bg_side_right")
+    if light is not None:
+        x, y, s = 588, 138, 400
+        tile = light.crop((x, y, x + s, y + s)).convert("RGBA")
+        for px in (64, 180):
+            big = px * 4
+            mask = Image.new("L", (big, big), 0)
+            ImageDraw.Draw(mask).rounded_rectangle((0, 0, big - 1, big - 1), radius=big * 0.22, fill=255)
+            icon = tile.resize((px, px), Image.LANCZOS)
+            icon.putalpha(mask.resize((px, px), Image.LANCZOS))
+            name = "favicon.png" if px == 64 else "apple-touch-icon.png"
+            icon.save(ROOT / "public" / name, optimize=True)
+            print(f"public/{name}  {px}x{px}")
     night = load("bg_night")
     if night is not None:
         # crop to exact 2:3 around the centre, then scale
         w = min(night.width, night.height * 2 // 3)
         h = w * 3 // 2
         l, t = (night.width - w) // 2, (night.height - h) // 2
-        save(night.crop((l, t, l + w, t + h)).resize((768, 1152), Image.LANCZOS), OUT / "bg/night.webp", 80)
+        night = night.crop((l, t, l + w, t + h)).resize((1024, 1536), Image.LANCZOS)
+        save(night, OUT / "bg/night.webp", 84)
+        fine(night, "night")
+    # Та же ночь для широкого экрана: вертикальную картину там пришлось бы растянуть и срезать фонарь с лучом.
+    wide = load("bg_night_wide")
+    if wide is not None:
+        wide = wide.resize((1536, 1024), Image.LANCZOS)
+        save(wide, OUT / "bg/night_wide.webp", 90)
+        fine(wide, "night_wide")
 
 
 if __name__ == "__main__":

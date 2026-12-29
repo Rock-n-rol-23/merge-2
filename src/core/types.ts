@@ -63,6 +63,8 @@ export interface Order {
   coins: number;
   xp: number;
   stars: number;
+  /** Заказ гостей маяка (после финала): огоньки вместо звёзд. У обычных заказов поля нет. */
+  lights?: number;
   /** Бонусный заказ: время (мс), когда исчезнет. */
   expiresAt?: number;
 }
@@ -74,8 +76,52 @@ export interface Wallet {
   coins: number;
   gems: number;
   stars: number;
+  /** Огоньки маяка: валюта после финала, тратится на уровни гостеприимства. В шапке её нет. */
+  lights: number;
 }
-export type Currency = keyof Wallet;
+/** Валюты шапки: об их изменении сообщает событие wallet. Огоньки идут отдельным событием lights. */
+export type Currency = Exclude<keyof Wallet, "lights">;
+
+/** Награда: что выдаётся за задание, уровень, место в гонке, цепочку альбома. */
+export interface Reward {
+  energy?: number;
+  coins?: number;
+  gems?: number;
+  stars?: number;
+  chest?: string;
+  noAds?: boolean;
+}
+
+/** Сосед в гонке заказов: персонаж игры, а не живой игрок. Его счёт показывает Game.raceTable(). */
+export interface RaceRival {
+  /** Прозвище: ключ текста race.rival.<id>. */
+  id: string;
+  /** Сила: доля от нормы гонки, которую сосед набирает сам к её концу. Выдаётся при старте. */
+  power: number;
+  /** На сколько очков сосед может быть впереди игрока. */
+  lead: number;
+  /** Последний показанный счёт: ниже него счёт не опускается. */
+  pts: number;
+}
+/** Гонка заказов. Сервера нет: всё состояние лежит в сохранении. */
+export interface RaceState {
+  /** Номер гонки, с 1; 0 — гонок ещё не было. */
+  n: number;
+  /** Начало и конец текущей или последней гонки, мс; 0 — гонки нет. */
+  startAt: number;
+  endAt: number;
+  /** Когда можно начать следующую, мс. */
+  nextAt: number;
+  /** Норма: сколько очков набирает за гонку сосед с силой 1. Задаётся при старте: по очкам игрока в прошлой гонке. */
+  par: number;
+  /** Очки игрока. */
+  points: number;
+  rivals: RaceRival[];
+  /** Итог последней гонки показан и награда выдана. */
+  claimed: boolean;
+}
+export type RacePhase = "none" | "run" | "over";
+export interface RaceRow { id: string; me: boolean; points: number; place: number }
 
 export interface DailyTaskState {
   id: string;
@@ -94,8 +140,10 @@ export interface ShopOffer {
 export interface SaveData {
   /** Версия схемы сохранения. */
   v: number;
-  /** Время последнего изменения, мс. */
+  /** Время последнего хода игрока, мс. То, что случилось само (новый день, срочный заказ, гонка), его не двигает. */
   savedAt: number;
+  /** Сколько ходов игрок сделал за всю игру. То, что случилось само, не в счёт. */
+  turns: number;
   uidSeq: number;
   orderSeq: number;
   seed: number;
@@ -113,7 +161,17 @@ export interface SaveData {
   orderCycle: number;
   manor: { done: string[] };
   story: { seen: string[] };
-  collection: { found: string[]; claimed: string[] };
+  collection: {
+    found: string[];
+    claimed: string[];
+    /** Цепочки, за которые награда альбома уже выдана. */
+    chains: string[];
+    /** Награда за весь альбом выдана. */
+    album: boolean;
+  };
+  /** «Маяк принимает гостей»: сколько уровней гостеприимства взято. */
+  guests: { level: number };
+  race: RaceState;
   daily: {
     day: string;
     boxClaimed: boolean;
@@ -133,14 +191,20 @@ export interface SaveData {
     /** Журнал выданного: по нему купленное переносится, если победила другая копия сохранения. */
     log: Purchase[] };
   stats: {
+    /** Когда игру начали. У всех её копий одно и то же: по нему видно, что на телефоне и на компьютере одна игра. */
     firstSeenAt: number;
     sessions: number;
     merges: number;
+    /** Сколько паутин снято и ящиков открыто: первое открытие края поле подчёркивает. */
+    webs: number;
+    crates: number;
     taps: number;
     orders: number;
     playSec: number;
     interstitials: number;
     energyEmpty: number;
+    /** Сколько сундуков открыто: пока ни одного, новый сундук приходит с подсказкой. */
+    chests: number;
   };
   settings: { music: boolean; sfx: boolean; lang?: Lang; reducedMotion?: boolean };
 }
@@ -152,18 +216,28 @@ export type GameEvent =
   | { t: "move"; from: number; to: number }
   | { t: "swap"; a: number; b: number }
   | { t: "reject"; from: number; reason: "locked" | "same" | "max" | "web" | "bubble" | "generator" }
-  | { t: "cell"; index: number; how: "web" | "crate" | "zone" }
-  | { t: "remove"; index: number; how: "sell" | "collect" | "order" | "store" | "pop" | "open" }
+  | { t: "cell"; index: number; how: "web" | "crate" | "zone"; first?: boolean }
+  | { t: "remove"; index: number; how: "sell" | "collect" | "order" | "store" | "pop" | "open"; needed?: boolean }
+  /** Игра переспрашивает: предмет ждёт заказ, продать его можно только с подтверждением. */
+  | { t: "ask"; what: "sell"; index: number }
   | { t: "place"; index: number; piece: Piece; how: "undo" | "storage" | "pending" | "chest" | "bubble" | "pop" }
   | { t: "bubble"; index: number; piece: Piece }
   | { t: "gen"; index: number; piece: Piece; state: "empty" | "ready" | "noEnergy" | "full" }
   | { t: "wallet"; cur: Currency; delta: number; reason: string; at?: number }
   | { t: "orders" }
   | { t: "order"; order: Order; cells: number[] }
-  | { t: "level"; level: number; gems: number }
+  | { t: "level"; level: number; gems: number; energy: number }
   | { t: "xp" }
   | { t: "task"; taskId: string; zoneId: string; chapter: number; zoneDone: boolean; chapterDone: boolean }
-  | { t: "unlock"; what: "generator" | "zone" | "shop"; id: string }
+  | { t: "unlock"; what: "generator" | "zone" | "shop" | "guests"; id: string }
+  /** Огоньки маяка изменились: delta > 0 — получены (reason "order" или "daily_milestone"), < 0 — потрачены ("guests"). */
+  | { t: "lights"; delta: number; reason: string }
+  /** Взят уровень гостеприимства: level — новый уровень, reward уже выдана. */
+  | { t: "guests"; level: number; reward: Reward }
+  /** Гонка заказов: началась, изменился счёт, закончилась (place — место игрока), итог забран. */
+  | { t: "race"; phase: "start" | "score" | "end" | "claim"; place?: number; reward?: Reward | null }
+  /** Награда альбома выдана: chain — цепочка, null — весь альбом. */
+  | { t: "album"; chain: string | null; reward: Reward }
   | { t: "storage" }
   | { t: "pending" }
   | { t: "collection"; id: string }
@@ -171,7 +245,8 @@ export type GameEvent =
   | { t: "toast"; key: string; vars?: Record<string, string | number> }
   | { t: "undo"; available: boolean }
   | { t: "ftue"; step: number }
-  | { t: "saved" };
+  /** Состояние изменилось. mine — это сделал игрок; иначе само: новый день, срочный заказ, гонка. */
+  | { t: "saved"; mine: boolean };
 
 export interface Product {
   id: string;

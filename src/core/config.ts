@@ -1,14 +1,7 @@
 import raw from "../config/balance.json";
-import type { CharacterId, Difficulty } from "./types";
+import type { CharacterId, Difficulty, Reward } from "./types";
 
-export interface Reward {
-  energy?: number;
-  coins?: number;
-  gems?: number;
-  stars?: number;
-  chest?: string;
-  noAds?: boolean;
-}
+export type { Reward };
 export interface Drop { item: string; p: number }
 export interface ChainCfg {
   generator: string | null;
@@ -28,6 +21,8 @@ export interface OrderCfg {
 export type TaskCfg = [id: string, stars: number, coins?: number];
 export interface ChapterCfg {
   id: number;
+  /** Заготовка будущей главы: пока стоит true, глава в игру не входит. */
+  draft?: boolean;
   zones: { id: string; tasks: TaskCfg[] }[];
   reward: Reward;
 }
@@ -35,25 +30,67 @@ export interface ProductCfg {
   fallback: { ru: string; en: string };
   gives: Reward;
   offerHours?: number;
+  /** Сколько часов от первого запуска набор не предлагается вовсе. */
+  offerAfterHours?: number;
 }
 
 type Raw = typeof raw;
-export interface Balance extends Omit<Raw, "chains" | "generators" | "orders" | "chapters" | "calendar" | "ftue" | "shop" | "dailyTasks" | "chests" | "board" | "generatorLevels"> {
+export interface Balance extends Omit<Raw, "chains" | "generators" | "orders" | "chapters" | "calendar" | "ftue" | "shop" | "dailyTasks" | "chests" | "board" | "generatorLevels" | "collection" | "guests" | "race"> {
   chains: Record<string, ChainCfg>;
   generators: Record<string, GeneratorCfg>;
   generatorLevels: { max: number; extraCharges: number; shift: number[]; gifts: Record<string, string> };
   orders: {
     slots: number;
+    /** Ступени открытия слотов: после ремонта after обычных заказов становится slots. */
+    slotUnlock: { after: string; slots: number }[];
     mix: Record<Difficulty, number>;
     storyStars: number[];
     bonus: { perDay: number; lifeSec: number; minGapSec: number; firstAfterSec: number; multiplier: number };
   } & Record<Difficulty, OrderCfg>;
+  /** Главы, которые входят в игру: заготовки (draft) сюда не попадают. */
   chapters: ChapterCfg[];
+  /** Альбом: кристаллы за предмет по уровням, награда за цепочку целиком и за все цепочки. */
+  collection: { gems: number[]; chain: Reward; album: Reward };
+  /** «Маяк принимает гостей»: режим после последнего ремонта. */
+  guests: {
+    /** Огоньки за заказ по сложности. */
+    lights: Record<Difficulty, number>;
+    /** На сколько уровней заказы гостей выше обычных. */
+    levelUp: number;
+    /** Цена уровня гостеприимства: base + step за каждый взятый уровень, не выше cap. */
+    price: { base: number; step: number; cap: number };
+    /** Награды за уровни, идут по кругу. */
+    rewards: Reward[];
+  };
+  /** Гонка заказов: игрок и соседи-персонажи. */
+  race: {
+    hours: number;
+    /** От старта одной гонки до старта следующей. */
+    everyDays: number;
+    /** Первая гонка — после конца этой главы и конца обучения. */
+    afterChapter: number;
+    points: Record<Difficulty, number>;
+    /** Прозвища соседей: тексты race.rival.<id>. */
+    rivals: string[];
+    /** Сила соседа: от и до. */
+    power: number[];
+    /** Норма гонки (очки соседа с силой 1): в первой гонке first, дальше — очки игрока в прошлой × parShare, от min до max. */
+    par: { first: number; min: number; max: number };
+    parShare: number;
+    /** Когда игрок впереди, сосед держит эту долю своей силы от очков игрока. */
+    follow: number;
+    /** Сосед впереди игрока не больше чем на столько очков. */
+    lead: number;
+    /** Награды за 1-е, 2-е, 3-е место. */
+    rewards: Reward[];
+  };
   calendar: Reward[];
   chests: Record<string, { openSec: number; drops: number; table: Drop[] }>;
   dailyTasks: {
     perDay: number;
     pool: { id: string; goal: number }[];
+    /** Когда ремонтов не осталось, задание с этим id заменяется названным. */
+    afterFinale: Record<string, { id: string; goal: number }>;
     reward: Reward;
     milestones: { at: number; reward: Reward }[];
   };
@@ -73,7 +110,11 @@ export interface Balance extends Omit<Raw, "chains" | "generators" | "orders" | 
   };
 }
 
-export const balance = raw as unknown as Balance;
+/**
+ * Глава с "draft": true — место под будущую главу: в игру она не входит, пока выключатель не снят
+ * в balance.json. Остальной код видит только balance.chapters и TASKS и про заготовки не знает.
+ */
+export const balance = { ...raw, chapters: (raw.chapters as unknown as ChapterCfg[]).filter((c) => !c.draft) } as unknown as Balance;
 
 export interface FlatTask { id: string; zone: string; chapter: number; stars: number; coins: number }
 /** Все задачи ремонта в порядке сюжета. */
@@ -90,6 +131,12 @@ export const isChainItem = (id: string) => !isGenerator(id) && !isChest(id);
 export function parseItem(id: string): { chain: string; level: number } {
   const i = id.lastIndexOf(".");
   return { chain: id.slice(0, i), level: Number(id.slice(i + 1)) };
+}
+/** Верх цепочки: последний и предпоследний уровень, какой бы длины она ни была. */
+export function isTopPiece(id: string): boolean {
+  if (!isChainItem(id)) return false;
+  const { chain, level } = parseItem(id);
+  return level >= balance.chains[chain]!.levels - 1;
 }
 export function isKnownPiece(id: unknown): id is string {
   if (typeof id !== "string") return false;

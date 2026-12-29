@@ -1,12 +1,30 @@
-import { Container, Graphics, Sprite } from "pixi.js";
-import { isChainItem, isChest, isGenerator, parseItem, balance as B } from "../core/config";
+import { CanvasTextMetrics, Container, Graphics, RenderLayer, Sprite, Text, TextStyle } from "pixi.js";
+import { isChainItem, isChest, isGenerator, isTopPiece, parseItem } from "../core/config";
 import type { Game } from "../core/game";
 import { CELLS, COLS, CellState, ROWS, type GameEvent, type Piece } from "../core/types";
+import { tappedAt } from "../ui/dom";
 import type { Fx, Pt } from "./fx";
-import type { Stage } from "./stage";
+import { GLOW_PAD, type Stage } from "./stage";
 import { ease, lerp, tween, type Tween } from "./tween";
 
 type Layout = { x: number; y: number; cell: number; pad: number; w: number; h: number };
+/** Обучение: всё закрытое на VEIL ближе к цвету поля, чтобы взгляд держался на центре; потом контраст возвращается за VEIL_OUT_MS. */
+const VEIL = 0.22, VEIL_OUT_MS = 350, VEIL_WAIT_MS = 420, SAND = 0xd3bb95;
+/** Первое открытие края: один тёплый свет под предметом, столько длится и настолько ярок. */
+const REVEAL_MS = 450, REVEAL_ALPHA = 0.8;
+/** Отклик предмета: сжатие при нажатии, возврат с мягким отскоком, отметка клетки, куда нельзя, и сближение пары в подсказке. */
+const PRESS_MS = 90, PRESS = 0.06, BACK_MS = 180, BACK_OVER = 0.22, DENY_MS = 260, DENY = 0xa8432e, HINT_PULL = 0.08;
+/**
+ * Возврат с отскоком: ease.back, ослабленный так, чтобы предмет перелетал своё место не дальше cap px, как бы далеко его ни унесли.
+ * У кривой 1 + (s + 1)(t − 1)³ + s(t − 1)² перелёт равен 4s³ / 27(s + 1)² пути; s = 1,4 — это ease.back.
+ */
+const backWithin = (dist: number, cap: number) => {
+  const over = (s: number) => (4 * s ** 3) / (27 * (s + 1) ** 2);
+  if (over(1.4) * dist <= cap) return ease.back;
+  let lo = 0, hi = 1.4;
+  for (let i = 0; i < 16; i++) { const s = (lo + hi) / 2; if (over(s) * dist < cap) lo = s; else hi = s; }
+  return (t: number) => 1 + (lo + 1) * (t - 1) ** 3 + lo * (t - 1) ** 2;
+};
 
 class PieceView extends Container {
   body = new Container();
@@ -17,20 +35,19 @@ class PieceView extends Container {
   index = -1;
   move?: Tween;
   pulse?: Tween;
-  timer?: Graphics;
+  /** Плашка таймера и цифры на ней. */
+  timer?: Container;
+  clock?: Text;
   constructor(readonly piece: Piece, st: Stage, public cell: number) {
     super();
     const gen = isGenerator(piece.id), chest = isChest(piece.id);
     this.shadow = st.sprite(st.shadow, 1);
     this.shadow.width = cell * (gen ? 0.95 : 0.8); this.shadow.height = cell * 0.34; this.shadow.position.set(cell * 0.03, cell * 0.33);
     this.icon = st.sprite(st.items.tex(piece.id), cell * (gen ? 1.06 : chest ? 0.98 : 0.94));
-    if (!gen && !chest) {
-      const { level } = parseItem(piece.id);
-      if (level >= 7) {
-        // Верх цепочки: мягкое свечение не шире 20 % клетки и не ярче 40 %.
-        this.glow = st.sprite(st.dot, cell * 1.35); this.glow.tint = 0xffd27a; this.glow.alpha = 0.4;
-        this.body.addChild(this.glow);
-      }
+    if (isTopPiece(piece.id)) {
+      // Верх цепочки: мягкий золотой свет по силуэту, не шире пятой части клетки и не ярче 40 %. Он стоит на месте.
+      this.glow = st.sprite(st.items.glow(piece.id), cell * 0.94 * (1 + GLOW_PAD * 2)); this.glow.tint = 0xffae1f; this.glow.alpha = 0.4;
+      this.body.addChild(this.glow);
     }
     this.body.addChild(this.icon, this.extra);
     this.addChild(this.shadow, this.body);
@@ -53,8 +70,23 @@ export class BoardView {
   private locks = new Container();
   private marks = new Graphics();
   private halo: Sprite;
+  /** Свет верхних уровней: рисуется под всеми предметами, чтобы не падать на соседей и их галочки. */
+  private glows = new RenderLayer();
   private pieces = new Container();
   private over = new Container();
+  /** Вуаль обучения лежит над замками, ящиками и паутиной; предмет в руке — над ней. */
+  private veil = new Graphics();
+  private held = new Container();
+  private veilKey = "";
+  private calm: boolean | null = null;
+  private calmTween?: Tween;
+  private light: Sprite;
+  private lightTween?: Tween;
+  /** Отметка «сюда нельзя» лежит над ящиками и вуалью, иначе на закрытой клетке её не видно. */
+  private deny = new Graphics();
+  private denyTween?: Tween;
+  /** Сколько раз поле подчеркнуло первое открытие края. */
+  reveals = 0;
   private views = new Map<number, PieceView>();
   private covers = new Map<number, Sprite>();
   private L: Layout = { x: 0, y: 0, cell: 50, pad: 5, w: 0, h: 0 };
@@ -70,7 +102,8 @@ export class BoardView {
   constructor(private st: Stage, private fx: Fx, private g: Game, private hit: HTMLElement, private hooks: BoardHooks) {
     this.halo = st.sprite(st.ring, 10); this.halo.tint = 0xf2b84b; this.halo.visible = false;
     this.hand = st.sprite(st.items.tex("hand"), 10); this.hand.visible = false; this.hand.anchor.set(0.22, 0.12);
-    this.root.addChild(this.tiles, this.locks, this.marks, this.halo, this.pieces, this.over);
+    this.light = st.sprite(st.soft, 10); this.light.tint = 0xfff3d0; this.light.visible = false;
+    this.root.addChild(this.tiles, this.light, this.locks, this.marks, this.halo, this.glows, this.pieces, this.over, this.veil, this.deny, this.held);
     st.board.addChild(this.root);
     st.fx.addChild(this.hand);
     hit.addEventListener("pointerdown", this.down);
@@ -84,6 +117,8 @@ export class BoardView {
 
   layout(l: Layout) {
     this.abortDrag(); this.stopHint();
+    this.lightTween?.cancel(); this.light.visible = false;
+    this.denyTween?.cancel(); this.deny.visible = false;
     this.L = l;
     this.root.position.set(l.x, l.y);
     for (const v of this.views.values()) { this.stop(v); v.destroy({ children: true }); }
@@ -108,6 +143,7 @@ export class BoardView {
   sync() {
     const { cell } = this.L, seen = new Set<number>();
     this.drawTiles();
+    this.drawVeil();
     this.g.s.board.forEach((c, i) => {
       const cover = this.covers.get(i);
       const want = c.s === CellState.Crate ? "crate" : c.s === CellState.Web ? "web" : "";
@@ -127,6 +163,7 @@ export class BoardView {
       }
       v.icon.tint = c.s === CellState.Web ? 0x9d958c : v.piece.readyAt || (v.piece.opensAt ?? 0) > this.g.now ? 0xa39c94 : 0xffffff;
       v.shadow.visible = c.s !== CellState.Web;
+      if (v.glow) v.glow.visible = c.s === CellState.Open && !v.piece.bubbleUntil; // под паутиной и в пузыре предмет ещё не ваш
       v.icon.alpha = c.s === CellState.Web ? 0.72 : 1;
     });
     for (const [uid, v] of this.views) if (!seen.has(uid)) { this.views.delete(uid); this.stop(v); v.destroy({ children: true }); }
@@ -139,14 +176,15 @@ export class BoardView {
     const v = new PieceView(p, this.st, this.L.cell), at = this.at(i);
     v.position.set(at.x, at.y); v.index = i;
     if (p.bubbleUntil) this.addBubble(v);
-    this.pieces.addChild(v); this.views.set(p.uid, v);
+    this.lay(v); this.views.set(p.uid, v);
     return v;
   }
   private addBubble(v: PieceView) {
     const r = this.L.cell * 0.47, g = new Graphics();
     g.circle(0, 0, r).fill({ color: 0xd9c8ff, alpha: 0.28 }).stroke({ width: 1.5, color: 0xffffff, alpha: 0.85 });
     g.ellipse(-r * 0.4, -r * 0.48, r * 0.26, r * 0.14).fill({ color: 0xffffff, alpha: 0.85 });
-    g.arc(0, 0, r * 0.84, 0.5, 1.5).stroke({ width: 2, color: 0x9fe0dc, alpha: 0.7 });
+    // Дуга блика начинается со своей точки: без moveTo от центра пузыря к ней шла бы прямая черта.
+    g.moveTo(r * 0.84 * Math.cos(0.5), r * 0.84 * Math.sin(0.5)).arc(0, 0, r * 0.84, 0.5, 1.5).stroke({ width: 2, color: 0x9fe0dc, alpha: 0.7 });
     v.icon.scale.set(v.icon.scale.x * 0.78); v.shadow.visible = false;
     v.extra.addChild(g);
   }
@@ -154,6 +192,14 @@ export class BoardView {
     v.move?.cancel(); v.alpha = 1;
     const x = v.x, y = v.y;
     return (v.move = tween(ms, (k) => { v.position.set(lerp(x, to.x, k), lerp(y, to.y, k)); }, e));
+  }
+  /** Предмет лежит на поле, выше остальных: его свет — в общем слое под всеми. */
+  private lay(v: PieceView) { this.pieces.addChild(v); if (v.glow) this.glows.attach(v.glow); }
+  /** Предмет в руке: над полем, и свет идёт вместе с ним. */
+  private raise(v: PieceView) { this.held.addChild(v); if (v.glow) this.glows.detach(v.glow); }
+  /** Предмет из руки долетел: возвращается в общий слой, под ящики и паутину. */
+  private land(v: PieceView, t: Tween) {
+    void t.done.then(() => { if (!v.destroyed && v.parent === this.held && this.drag?.v !== v) this.lay(v); });
   }
 
   private drawTiles() {
@@ -186,6 +232,27 @@ export class BoardView {
     }
   }
 
+  /**
+   * Пока идёт обучение, закрытые зоны, ящики и паутина приглушены: одна вуаль цвета поля, замки под ней читаются.
+   * Обучение кончилось — контраст возвращается плавно и только когда поле на экране, иначе игрок этого не увидит.
+   */
+  private drawVeil() {
+    const { cell, pad } = this.L, b = this.g.s.board, on = !this.g.s.ftue.done, v = this.veil;
+    if (on || this.calm === null) { this.calmTween?.cancel(); this.calm = on; v.alpha = on ? VEIL : 0; v.visible = on; }
+    else if (this.calm && this.st.board.visible) {
+      this.calm = false;
+      this.calmTween = tween(VEIL_OUT_MS, (k) => { v.alpha = VEIL * (1 - k); v.visible = k < 1; }, ease.inOut, VEIL_WAIT_MS);
+    }
+    const key = v.visible ? cell + ":" + b.map((c) => (c.s === CellState.Open ? "-" : "x")).join("") : "";
+    if (key === this.veilKey) return;
+    this.veilKey = key;
+    v.clear();
+    if (!key.includes("x")) return;
+    b.forEach((c, i) => { if (c.s !== CellState.Open) v.rect(pad + (i % COLS) * cell, pad + Math.floor(i / COLS) * cell, cell, cell); });
+    v.fill(SAND);
+    this.st.touch();
+  }
+
   drawMarks() {
     const g = this.marks.clear(), { cell, pad } = this.L, b = this.g.s.board;
     const box = (i: number) => [pad + (i % COLS) * cell + 1.5, pad + Math.floor(i / COLS) * cell + 1.5, cell - 3, cell - 3, 7] as const;
@@ -203,21 +270,37 @@ export class BoardView {
     this.st.touch();
   }
 
-  /** Кольца перезарядки, сундуков и пузырей. Вызывается раз в секунду. */
+  /** Сколько осталось, словами игры: приложение подставляет свой формат. */
+  timeText: (ms: number) => string = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+  /**
+   * Таймеры перезарядки, сундуков и пузырей: цифры на плашке у нижнего края клетки. Вызывается раз в
+   * секунду. Цифры не мельче 14 px; ширина плашки считается по нулям, чтобы она не дёргалась каждую секунду.
+   */
   tickTimers() {
-    const now = this.g.now, r = this.L.cell * 0.2;
+    const now = this.g.now, { cell } = this.L, size = Math.round(Math.max(14, Math.min(22, cell * 0.28)));
     for (const v of this.views.values()) {
       const p = v.piece;
-      let left = 0, total = 1;
-      if (p.readyAt) { left = p.readyAt - now; total = B.generators[p.id.slice(4)]!.rechargeSec * 1000; }
-      else if (p.opensAt && p.opensAt > now) { left = p.opensAt - now; total = B.chests[p.id.slice(6)]!.openSec * 1000; }
-      else if (p.bubbleUntil) { left = p.bubbleUntil - now; total = B.bubble.lifeSec * 1000; }
-      if (left <= 0) { if (v.timer) { v.timer.destroy(); v.timer = undefined; this.st.touch(); } continue; }
-      const t = (v.timer ??= v.extra.addChild(new Graphics())), k = Math.min(1, left / total);
-      t.clear();
-      t.position.set(this.L.cell * 0.28, -this.L.cell * 0.28);
-      t.circle(0, 0, r).fill(0xfff8ec).stroke({ width: 1.5, color: 0x4a3326 });
-      t.moveTo(0, 0).arc(0, 0, r * 0.72, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (1 - k)).closePath().fill(p.bubbleUntil ? 0x8e6bd1 : 0x4caf6a);
+      const left = p.readyAt ? p.readyAt - now : (p.opensAt ?? 0) > now ? p.opensAt! - now : p.bubbleUntil ? p.bubbleUntil - now : 0;
+      if (left <= 0) { if (v.timer) { v.timer.destroy({ children: true }); v.timer = v.clock = undefined; this.st.touch(); } continue; }
+      const text = this.timeText(left);
+      if (v.clock?.text === text) continue;
+      const long = v.clock?.text.length !== text.length;
+      if (!v.timer || !v.clock) {
+        v.timer = v.extra.addChild(new Container()); v.timer.label = "timer";
+        v.timer.addChild(new Graphics());
+        v.clock = v.timer.addChild(new Text({ text, resolution: 3, style: new TextStyle({ fontFamily: "Nunito Variable, Nunito, sans-serif", fontWeight: "900", fontSize: size, fill: 0x3b2a1e }) }));
+        v.clock.anchor.set(0.5);
+      }
+      v.clock.text = text;
+      if (long) {
+        // На мелкой клетке «12:34» шире самой клетки: буквы и поля ставим теснее.
+        const tight = text.length > 4 && cell < 56;
+        v.clock.style.letterSpacing = tight ? -1 : 0;
+        const w = CanvasTextMetrics.measureText(text.replace(/\d/g, "0"), v.clock.style).width + (tight ? 3 : 9), h = size + 4;
+        (v.timer.getChildAt(0) as Graphics).clear().roundRect(-w / 2, -h / 2, w, h, tight ? 6 : h / 2).fill({ color: 0xfff8ec, alpha: 0.96 }).stroke({ width: 1.5, color: 0x4a3326 });
+        v.timer.scale.set(Math.min(1, cell / (w + 1.5))); // запас на невозможное: часы и минуты шире клетки
+        v.timer.position.set(0, cell / 2 - h / 2 - 1);
+      }
       this.st.touch();
     }
   }
@@ -235,7 +318,7 @@ export class BoardView {
         if (e.t === "spawn") { const gv = [...this.views.values()].find((x) => x.index === e.from); if (gv) this.kick(gv); }
         const h = e.t === "spawn" || e.how === "chest" ? cell * 0.9 : 0;
         v.position.set(from.x, from.y);
-        this.pieces.addChild(v);
+        this.lay(v);
         if (this.st.reduced) { this.appear(v, p); break; }
         v.move = tween(250, (k) => {
           const a = Math.min(1, k / 0.72), land = k > 0.72 ? (k - 0.72) / 0.28 : 0;
@@ -247,6 +330,7 @@ export class BoardView {
       }
       case "merge": {
         const p = this.at(e.to), gp = this.global(e.to);
+        this.revealed = false;
         // Старые фишки доживают на слое эффектов, новая появляется следом.
         for (const v of [...this.views.values()]) if (v.index === e.from || v.index === e.to) {
           this.views.delete(v.piece.uid); this.stop(v);
@@ -267,6 +351,9 @@ export class BoardView {
       case "cell": {
         const c = this.covers.get(e.index); if (c) { c.destroy(); this.covers.delete(e.index); }
         if (e.how === "crate") this.fx.chips(this.global(e.index), cell);
+        // Поле впервые расширилось: один мягкий свет на открытой клетке. Паутина и ящик за одно слияние — один свет, не два.
+        if (e.first && !this.revealed) { this.revealed = true; this.reveal(e.index); }
+        this.drawVeil();
         break;
       }
       case "remove": {
@@ -290,6 +377,19 @@ export class BoardView {
     }
   }
   private chestAt: Pt | null = null;
+  private revealed = false;
+  /** Свет лежит на плитках под предметом и чуть шире клетки: без частиц, не на весь экран; при «меньше движения» не растёт. */
+  private reveal(i: number) {
+    const s = this.light, p = this.at(i), cell = this.L.cell;
+    this.reveals++;
+    this.lightTween?.cancel();
+    s.position.set(p.x, p.y); s.alpha = 0; s.visible = true;
+    this.lightTween = tween(REVEAL_MS, (v) => {
+      s.width = s.height = cell * (this.st.reduced ? 2.1 : lerp(1.6, 2.4, ease.out(v)));
+      s.alpha = REVEAL_ALPHA * (v < 0.15 ? v / 0.15 : 1 - (v - 0.15) / 0.85);
+      s.visible = v < 1;
+    }, ease.linear);
+  }
   newText: () => string = () => "";
   /** «Меньше движения»: предмет проявляется на своём месте, без дуги и отскока. */
   private appear(v: PieceView, p: Pt, delay = 0) {
@@ -304,7 +404,8 @@ export class BoardView {
 
   // ───────── ввод ─────────
 
-  private local(e: PointerEvent): Pt { const r = this.hit.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+  /** Точка касания в координатах поля. Фрейм бывает увеличен, поэтому делим на его масштаб. */
+  private local(e: PointerEvent): Pt { const r = this.hit.getBoundingClientRect(), k = r.width / this.hit.offsetWidth || 1; return { x: (e.clientX - r.left) / k, y: (e.clientY - r.top) / k }; }
   private down = (e: PointerEvent) => {
     if (e.button || this.drag || this.hooks.busy()) return;
     const p = this.local(e), i = this.indexAt(p.x, p.y), c = this.g.cell(i);
@@ -315,10 +416,11 @@ export class BoardView {
     if (!v) return;
     this.hit.setPointerCapture(e.pointerId);
     v.move?.finish(); v.pulse?.finish();
-    this.pieces.addChild(v);
+    this.lay(v);
     this.drag = { i, v, sx: p.x, sy: p.y, moved: false, lift: e.pointerType === "mouse" ? 6 : 40, target: -1, out: false, id: e.pointerId };
     this.select(i);
-    v.pulse = tween(90, (k) => v.body.scale.set(lerp(1, 1.05, k)), ease.out);
+    // Нажатие: лёгкое сжатие и возврат за 90 мс. Доигрывает само, даже если палец уже убрали.
+    v.pulse = this.st.reduced ? undefined : tween(PRESS_MS, (k) => v.body.scale.set(1 - PRESS * Math.sin(Math.PI * k)), ease.linear);
   };
   private move = (e: PointerEvent) => {
     const p = this.local(e), d = this.drag;
@@ -327,14 +429,17 @@ export class BoardView {
       return;
     }
     if (e.pointerId !== d.id) return;
+    // Пока предмет в руке, подсветки под курсором нет, но место курсора помним: иначе после броска светилась бы старая клетка.
+    if (e.pointerType === "mouse") this.hover = this.indexAt(p.x, p.y);
     if (!d.moved) {
       if (Math.hypot(p.x - d.sx, p.y - d.sy) < 7) return;
       if (d.v.piece.bubbleUntil) return;
       d.moved = true;
+      this.raise(d.v);
       this.hooks.pick();
       d.v.pulse?.finish();
       const v = d.v;
-      v.pulse = tween(90, (k) => { v.body.scale.set(lerp(1.05, 1.13, k)); v.shadow.alpha = lerp(1, 0.6, k); }, ease.out);
+      v.pulse = tween(90, (k) => { v.body.scale.set(lerp(1, 1.13, k)); v.shadow.alpha = lerp(1, 0.6, k); }, ease.out);
     }
     // Предмет идёт над пальцем; тень остаётся ниже и показывает высоту.
     let x = p.x, y = p.y - d.lift;
@@ -370,33 +475,53 @@ export class BoardView {
     this.drag = null;
     this.halo.visible = false;
     this.growTarget(d.target, false);
-    d.v.pulse?.cancel(); d.v.body.scale.set(1); d.v.shadow.alpha = 1; d.v.shadow.y = this.L.cell * 0.33;
     if (!d.moved) {
-      const t = performance.now(), dbl = this.lastTap.i === d.i && t - this.lastTap.t < 380;
+      const t = tappedAt(e), dbl = this.lastTap.i === d.i && t - this.lastTap.t < 380;
       this.lastTap = { i: dbl ? -1 : d.i, t };
       this.st.touch();
       this.hooks.tap(d.i, dbl);
       return;
     }
+    const lifted = d.v.body.scale.x;
+    d.v.pulse?.cancel(); d.v.body.scale.set(1); d.v.shadow.alpha = 1; d.v.shadow.y = this.L.cell * 0.33;
     this.hooks.overOutside(-1, null, false);
     if (d.out && this.hooks.dropOutside(d.i)) return;
     const merge = d.target >= 0 && this.g.canMerge(d.i, d.target);
     const r = d.target < 0 || d.target === d.i ? "reject" : this.g.drop(d.i, d.target);
     if (r === "reject") {
-      this.glide(d.v, this.at(d.i), 180, this.st.reduced ? ease.out : ease.back);
+      // Предмет вернулся: мягкий отскок за 180 мс, не дальше пятой части клетки за своё место.
+      // Клетка, куда нельзя, коротко отмечается; поле и соседи не двигаются.
+      if (d.target >= 0 && d.target !== d.i) this.refuse(d.target);
+      const home = this.at(d.i);
+      this.land(d.v, this.glide(d.v, home, BACK_MS, this.st.reduced ? ease.out : backWithin(Math.hypot(d.v.x - home.x, d.v.y - home.y), this.L.cell * BACK_OVER)));
+      this.settle(d.v, lifted, BACK_MS);
       this.hooks.back();
     } else {
-      if (!merge) { this.hooks.put(); this.glide(d.v, this.at(d.target), 110); }
+      if (!merge) { this.hooks.put(); this.land(d.v, this.glide(d.v, this.at(d.target), 110)); this.settle(d.v, lifted, 110); }
       this.select(d.target);
     }
   };
+  /** Предмет опускается из руки: размер возвращается вместе с полётом, а не скачком. */
+  private settle(v: PieceView, from: number, ms: number) {
+    if (this.st.reduced || from <= 1) return;
+    v.body.scale.set(from);
+    v.pulse = tween(ms, (k) => v.body.scale.set(lerp(from, 1, k)), ease.out);
+  }
+  /** Сюда нельзя: рамка на клетке гаснет за 260 мс. Только прозрачность, поэтому работает и при «меньше движения». */
+  private refuse(i: number) {
+    const { cell, pad } = this.L, g = this.deny.clear();
+    g.roundRect(pad + (i % COLS) * cell + 1.5, pad + Math.floor(i / COLS) * cell + 1.5, cell - 3, cell - 3, 7).fill({ color: DENY, alpha: 0.14 }).stroke({ width: 2.5, color: DENY, alpha: 0.85 });
+    this.denyTween?.cancel();
+    g.alpha = 1; g.visible = true;
+    this.denyTween = tween(DENY_MS, (k) => { g.alpha = 1 - k; g.visible = k < 1; }, ease.in);
+  }
   private cancel = (e: PointerEvent) => { if (this.drag?.id === e.pointerId) this.abortDrag(); };
   /** Поворот экрана, реклама, потеря фокуса: предмет возвращается на место. */
   abortDrag() {
     const d = this.drag; if (!d) return;
     this.drag = null; this.halo.visible = false; this.growTarget(d.target, false); this.hooks.overOutside(-1, null, false);
     d.v.pulse?.cancel(); d.v.body.scale.set(1); d.v.shadow.alpha = 1; d.v.shadow.y = this.L.cell * 0.33;
-    this.glide(d.v, this.at(d.i), 160);
+    this.land(d.v, this.glide(d.v, this.at(d.i), 160));
   }
   select(i: number) { this.selected = i; this.drawMarks(); this.hooks.select(i); }
 
@@ -406,17 +531,30 @@ export class BoardView {
     if (this.hintPair.length || this.drag) return;
     const vs = pair.map((i) => this.views.get(this.g.cell(i)?.p?.uid ?? -1)).filter((v): v is PieceView => !!v);
     this.hintPair = vs;
+    // Пара качается в такт и тянется друг к другу на 3–5 px (по размеру клетки): видно, что именно можно соединить. Тень остаётся на месте.
+    const reach = Math.min(5, Math.max(3, this.L.cell * HINT_PULL));
+    const pull = vs.map((v, i) => { const o = vs[1 - i]; if (!o) return { x: 0, y: 0 }; const dx = o.x - v.x, dy = o.y - v.y, l = Math.hypot(dx, dy) || 1; return { x: (dx / l) * reach, y: (dy / l) * reach }; });
     const beat = () => {
       if (this.hintPair !== vs) return;
       let last!: Tween;
-      for (const v of vs) if (!v.destroyed) last = v.pulse = tween(900, (k) => { if (!v.destroyed) { const s = Math.sin(Math.PI * k); v.body.scale.set(1 + 0.06 * s); v.body.rotation = this.st.reduced ? 0 : Math.sin(Math.PI * 4 * k) * 0.05 * s; } }, ease.linear);
+      vs.forEach((v, i) => {
+        if (v.destroyed) return;
+        last = v.pulse = tween(900, (k) => {
+          if (v.destroyed) return;
+          const s = Math.sin(Math.PI * k), calm = this.st.reduced;
+          // «Меньше движения»: пара остаётся на месте и мягко меняет прозрачность.
+          v.body.alpha = calm ? 1 - 0.45 * s : 1;
+          v.body.scale.set(calm ? 1 : 1 + 0.06 * s); v.body.rotation = calm ? 0 : Math.sin(Math.PI * 4 * k) * 0.05 * s;
+          v.body.position.set(calm ? 0 : pull[i]!.x * s, calm ? 0 : pull[i]!.y * s);
+        }, ease.linear);
+      });
       void last?.done.then(() => { if (this.hintPair === vs) setTimeout(beat, 500); });
     };
     beat();
   }
   stopHint() {
     const vs = this.hintPair; this.hintPair = [];
-    for (const v of vs) if (!v.destroyed) { v.pulse?.cancel(); v.body.scale.set(1); v.body.rotation = 0; }
+    for (const v of vs) if (!v.destroyed) { v.pulse?.cancel(); v.body.scale.set(1); v.body.rotation = 0; v.body.position.set(0, 0); v.body.alpha = 1; }
     this.st.touch();
   }
   /** Рука-указатель для первых шагов: ведёт от точки к точке или нажимает на месте. */

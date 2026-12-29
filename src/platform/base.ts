@@ -7,6 +7,10 @@ export const INIT_TIMEOUT_MS = 5000;
 export const CALL_TIMEOUT_MS = 8000;
 /** Сколько ждать начала рекламы, прежде чем считать, что SDK не ответил. */
 export const AD_START_TIMEOUT_MS = 30_000;
+/** Касания в первые полторы секунды паузы не в счёт: это ещё второе касание той кнопки, что открыла рекламу. */
+const AD_SETTLE_MS = 1500;
+/** Клавиши доходят до игры и под рекламой, поэтому говорят о её конце, только когда любой ролик уже кончился бы. */
+const AD_KEYS_MS = 45_000;
 
 export function warn(what: string, error?: unknown): void {
   console.warn(`[platform] ${what}`, error ?? "");
@@ -95,6 +99,12 @@ export class PauseHub {
   private readonly pauseListeners: Array<() => void> = [];
   private readonly resumeListeners: Array<() => void> = [];
   private readonly reasons = new Set<string>();
+  /** Когда игру в последний раз остановили. */
+  since = 0;
+
+  get paused(): boolean {
+    return this.reasons.size > 0;
+  }
 
   onPause(cb: () => void): void {
     this.pauseListeners.push(cb);
@@ -106,6 +116,7 @@ export class PauseHub {
 
   pause(reason: string): void {
     const first = this.reasons.size === 0;
+    this.since = performance.now();
     this.reasons.add(reason);
     if (first) for (const cb of this.pauseListeners) safe("onPause listener", cb);
   }
@@ -114,6 +125,25 @@ export class PauseHub {
     if (!this.reasons.delete(reason) || this.reasons.size > 0) return;
     for (const cb of this.resumeListeners) safe("onResume listener", cb);
   }
+
+  /** Снять все причины: площадка забыла сказать, что пауза кончилась. */
+  clear(): void {
+    for (const reason of [...this.reasons]) this.resume(reason);
+  }
+}
+
+/** Один показ рекламы и чем он может кончиться. */
+export interface AdPlan<R> {
+  /** Реклама не открылась. */
+  failed: R;
+  /** Показана целиком. */
+  done: R;
+  /** Закрылась, а площадка об этом не сказала. */
+  gone: R;
+  /** Показ засчитан. Зовётся один раз и сразу, как это стало известно: ролик ещё на экране, уже закрыт или открылся поздно. */
+  counted: () => void;
+  /** Попросить площадку. Её обработчики говорят: открылась, просмотр засчитан, закрылась. Порядок может быть любым. */
+  show(on: { open(): void; count(): void; close(result: R): void }): void;
 }
 
 /** Поведение «площадка этого не умеет»; адаптеры переопределяют нужное. */
@@ -150,12 +180,70 @@ export abstract class BaseAdapter implements PlatformAdapter {
     return false;
   }
 
-  showRewarded(_placement: string): Promise<"rewarded" | "closed" | "error"> {
+  showRewarded(_placement: string, _give: () => void): Promise<"rewarded" | "closed" | "error"> {
     return Promise.resolve("error");
   }
 
-  showInterstitial(_placement: string): Promise<"shown" | "skipped" | "error"> {
+  showInterstitial(_placement: string, _seen: () => void): Promise<"shown" | "skipped" | "error"> {
     return Promise.resolve("skipped");
+  }
+
+  private adNo = 0;
+  /** Номер показа, ответа на который ждёт игра; 0 — никакого. */
+  private adNow = 0;
+  /** Чем кончить показы, которые сейчас на экране. */
+  private readonly adsOpen = new Map<number, () => void>();
+
+  /**
+   * Показать рекламу. Верить площадке до конца нельзя: она может промолчать, открыть ролик, когда игра его уже не ждёт,
+   * или не сказать, что он закрылся. Поэтому игра ждёт начала не дольше AD_START_TIMEOUT_MS; ролик, открывшийся позже,
+   * всё равно ставит её на паузу; а закрытие, о котором не сказали, видно по касанию самой игры — см. touched().
+   * Награда от закрытия не зависит: её приносит counted, а ответ говорит только, что игру можно продолжать.
+   */
+  protected runAd<R>(plan: AdPlan<R>): Promise<R> {
+    if (this.adNow) return Promise.resolve(plan.failed);
+    const id = (this.adNow = ++this.adNo), why = `ad${id}`;
+    return new Promise<R>((resolve) => {
+      let ended = false, counted = false;
+      const give = (): void => {
+        if (counted) return;
+        counted = true;
+        safe("ad counted", plan.counted);
+      };
+      const close = (result: R): void => {
+        clearTimeout(timer);
+        ended = true;
+        this.adsOpen.delete(id);
+        if (this.adNow === id) this.adNow = 0;
+        resolve(counted ? plan.done : result); // второй ответ Promise не слышит
+        this.hub.resume(why);
+        if (result === plan.done) give();
+      };
+      const timer = setTimeout(() => close(plan.failed), AD_START_TIMEOUT_MS);
+      const open = (): void => {
+        clearTimeout(timer);
+        if (!this.adNow) this.adNow = id;
+        this.adsOpen.set(id, () => close(plan.gone));
+        this.hub.pause(why);
+      };
+      // Просмотр засчитан, а об открытии площадка не сказала: ролик на экране, и игра стоит, как под любым другим.
+      const count = (): void => {
+        if (!ended && !this.adsOpen.has(id)) open();
+        give();
+      };
+      try {
+        plan.show({ open, count, close });
+      } catch (error) {
+        warn("ad call failed", error);
+        close(plan.failed);
+      }
+    });
+  }
+
+  touched(key = false): void {
+    if (!this.hub.paused || performance.now() - this.hub.since < (key ? AD_KEYS_MS : AD_SETTLE_MS)) return;
+    for (const end of [...this.adsOpen.values()]) end();
+    this.hub.clear();
   }
 
   supportsPurchases(): boolean {
@@ -179,7 +267,7 @@ export abstract class BaseAdapter implements PlatformAdapter {
   }
 
   loadSave(): Promise<CloudLoad> {
-    return Promise.resolve({ ok: true, save: null });
+    return Promise.resolve({ ok: true, save: null, none: true });
   }
 
   saveSave(_data: SaveData, _urgent?: boolean, _leaving?: boolean): Promise<boolean> {
