@@ -40,26 +40,32 @@ const GHOST_MS = 500, GHOST_PX = 28;
  * который игрок увидел (fresh): на занятом телефоне он приходит заметно позже, а палец ещё метит в старую кнопку.
  */
 export const dropGhosts = () => {
-  const s = { at: -1e9, fresh() { s.at = Infinity; requestAnimationFrame(() => setTimeout(() => { if (s.at === Infinity) s.at = performance.now(); })); } };
-  /** on — во что попали. Ячейки хранилища перерисовываются после каждого касания, поэтому узнаём их по имени, а не по узлу. */
-  type Tap = { x: number; y: number; on: Element | "slots" };
+  let screen = 0;
+  const s = { at: -1e9, fresh() { screen++; s.at = Infinity; requestAnimationFrame(() => setTimeout(() => { if (s.at === Infinity) s.at = performance.now(); })); } };
+  type Tap = { x: number; y: number; on: Element | "slots"; screen: number };
+  /** Во что попали. Ячейки хранилища перерисовываются после каждого касания, поэтому узнаём их по имени, а не по узлу. */
+  const hit = (e: Event): Tap["on"] => { const n = e.target as Element; return n.closest?.(".slots") ? "slots" : n.closest?.(".dialog") ?? n.closest?.("button") ?? n; };
   const near = (a: Tap, e: PointerEvent) => Math.hypot(e.clientX - a.x, e.clientY - a.y) < GHOST_PX;
   /** Пальцев может быть несколько: у каждого своё касание. null — касание отброшено. */
   const downs = new Map<number, Tap | null>();
-  let last: Tap | null = null, drop = false;
+  let last: Tap | null = null, up: Tap | null | undefined; // up — касание, щелчок которого ещё не пришёл
   addEventListener("pointerdown", (e) => {
-    const n = e.target as Element, on = n.closest?.(".slots") ? "slots" : n.closest?.(".dialog") ?? n.closest?.("button") ?? n;
-    const ghost = !!last && tappedAt(e) - s.at < GHOST_MS && near(last, e) && on !== last.on;
-    downs.set(e.pointerId, ghost ? null : { x: e.clientX, y: e.clientY, on });
+    const on = hit(e), ghost = !!last && tappedAt(e) - s.at < GHOST_MS && near(last, e) && on !== last.on;
+    downs.set(e.pointerId, ghost ? null : { x: e.clientX, y: e.clientY, on, screen });
     if (ghost) e.stopImmediatePropagation();
   }, true);
   addEventListener("pointerup", (e) => {
-    const d = downs.get(e.pointerId);
-    downs.delete(e.pointerId); drop = d === null;
+    const d = up = downs.get(e.pointerId);
+    downs.delete(e.pointerId);
     if (d && near(d, e)) { last = d; if (s.at !== Infinity) s.at = tappedAt(e); } // перетаскивание касанием не считается
   }, true);
   addEventListener("pointercancel", (e) => { downs.delete(e.pointerId); }, true);
-  addEventListener("click", (e) => { if (drop && e.detail) { e.stopImmediatePropagation(); e.preventDefault(); } drop = false; }, true);
+  addEventListener("click", (e) => {
+    // Экран сменился между касанием и щелчком: щелчок пришёл в кнопку, которой под пальцем ещё не было.
+    const late = !!up && up.screen !== screen && hit(e) !== up.on;
+    if ((up === null || late) && e.detail) { e.stopImmediatePropagation(); e.preventDefault(); }
+    up = undefined;
+  }, true);
   return s;
 };
 /**

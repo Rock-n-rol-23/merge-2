@@ -23,6 +23,8 @@ const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const KEY = "lighthouse-manor.save", OWNER = "lighthouse-manor.tab";
 /** Столько игру не трогали или её вкладка была скрыта: на другом устройстве могли уйти вперёд, перечитываем облако. */
 const AWAY_MS = 30_000;
+/** Страницу закрывают, а облако ещё не перечитано: если видели его не раньше, пишем не глядя. Больше этого на другом устройстве не стереть. */
+const BLIND_MS = 120_000;
 /** Как часто пишем в облако, и через сколько пробуем снова, если запись не удалась. */
 const CLOUD_EVERY_MS = 10_000;
 /** Сколько старт ждёт облако. Не ответило — играем, сверим позже. */
@@ -95,17 +97,21 @@ export class App {
     const server = await this.pf.serverTime().catch(() => Date.now());
     this.offset = Math.abs(server - Date.now()) > 2000 ? server - Date.now() : 0;
     this.claimTab();
-    const read = this.loadCloud().then((r) => (r.ok ? r : wait(800).then(() => this.loadCloud())));
+    let readAt = 0;
+    const read = this.loadCloud().then((r) => (r.ok ? r : wait(800).then(() => this.loadCloud()))).then((r) => { readAt = Date.now(); return r; });
     // Клетка на экране крупнее 200 точек — берём атлас предметов вдвое крупнее, иначе они мутные.
     // Атлас выбирается один раз, поэтому смотрим не на окно, а на экран: окно могут развернуть позже.
     const first = computeLayout(Math.max(innerWidth, screen.availWidth || 0), Math.max(innerHeight, screen.availHeight || 0)), dots = first.scale * Math.min(2, devicePixelRatio || 1), hd = first.board.cell * dots > HD_CELL;
     this.hdScene = first.scene.w * dots > HD_SCENE;
     const [cloud] = await Promise.all([Promise.race([read, wait(CLOUD_START_MS).then((): CloudLoad => ({ ok: false }))]), this.st.init(this.frame, hd)]);
-    this.cloudOk = cloud.ok; this.readAt = performance.now();
+    this.cloudOk = this.met = cloud.ok; if (cloud.ok) this.readAt = readAt;
     // Копия из истории вкладки одноразовая: при возврате «Назад» она была бы старее облака и затёрла бы его.
     const passed = history.state as { moved?: boolean; save?: unknown } | null, carried = passed?.save;
     if (passed?.moved) history.replaceState(null, "");
-    const save = pickSave(pickSave(sanitizeSave(this.readLocal(), this.now()), sanitizeSave(carried, this.now())), sanitizeSave(cloud.ok ? cloud.save : null, this.now()));
+    const theirs = sanitizeSave(cloud.ok ? cloud.save : null, this.now()), paid = JSON.stringify(theirs?.purchases);
+    const save = pickSave(pickSave(sanitizeSave(this.readLocal(), this.now()), sanitizeSave(carried, this.now())), theirs);
+    // В облаке та же самая игра: до первого хода писать туда нечего. Пока грузились картинки, на другом устройстве могли уйти дальше.
+    if (save && theirs && rankOf(save).join() === rankOf(theirs).join() && JSON.stringify(save.purchases) === paid) this.sent = this.turn;
     const seen = save?.lastSeenAt ?? 0; // до запуска правил: они сразу двигают это время
     this.g = new Game(save, this.now, (Math.random() * 2 ** 32) >>> 0);
     this.base = rankOf(this.g.s);
@@ -117,7 +123,7 @@ export class App {
     this.fx = new Fx(this.st);
     this.build();
     this.g.on((e) => this.onEvent(e));
-    this.applySettings();
+    this.applySettings(false);
     this.resize();
     this.refresh();
     track("session_start", { session: s.stats.sessions, returning: !!save });
@@ -286,14 +292,15 @@ export class App {
     this.hit.inert = m; this.dialog.inert = win;
   }
   private get reduced() { return this.st.reduced; }
-  private applySettings() {
+  /** mine — настройку сменил игрок. При запуске её только применяют: ходом это не считается. */
+  private applySettings(mine = true) {
     const s = this.g.s.settings;
     if (s.reducedMotion === undefined && matchMedia("(prefers-reduced-motion: reduce)").matches) s.reducedMotion = true;
     this.st.reduced = !!s.reducedMotion;
     document.documentElement.classList.toggle("calm", this.st.reduced);
     this.audio.musicOn = s.music; this.audio.sfxOn = s.sfx; this.audio.forceMute = () => this.pf.isMuted();
     this.audio.apply();
-    this.turn++; this.persist();
+    if (mine) { this.turn++; this.persist(); }
   }
 
   // ───────── обновление ─────────
@@ -618,9 +625,10 @@ export class App {
     this.drawCard();
   }
   private async watch(placement: string): Promise<boolean> {
-    const ad = this.ads.rewarded(placement);
+    const ad = this.ads.rewarded(placement, this.settled());
     this.refresh(); // кнопка показывает, что ролик открывается
     const r = await ad;
+    if (this.moving) this.win.close(); // окно закрыто — игра с другого устройства откроется сразу
     this.refresh();
     if (r === "error") this.toast(t("toast.adError"));
     this.playState();
@@ -903,9 +911,12 @@ export class App {
 
   // ───────── площадка: покупки, пауза, сохранения ─────────
 
-  /** Пока облако не прочитано, не продаём: покупка попала бы в игру, которую облако заменит. */
+  /**
+   * Пока облако ни разу не прочитано, не продаём: покупка попала бы в игру, которую облако заменит. Когда его
+   * перечитывают после паузы, витрина остаётся на месте: оплаченное в эту секунду подождёт в held.
+   */
   private canBuy(id: string) {
-    return this.pf.supportsPurchases() && this.cloudOk && (this.pf.id === "standalone" || this.catalog.some((p) => p.id === id));
+    return this.pf.supportsPurchases() && this.met && (this.pf.id === "standalone" || this.catalog.some((p) => p.id === id));
   }
   private settling = false; private checked = false;
   /** Оплачено, но выдавать пока нельзя: облако не сверено. */
@@ -973,14 +984,14 @@ export class App {
         this.hiddenAt = Date.now(); this.cloudWas = this.cloudOk; this.doubt();
         track("session_end", { sec: Math.round((Date.now() - this.sessionAt) / 1000) });
       } else {
-        if (this.cloudWas && Date.now() - this.hiddenAt < AWAY_MS) { this.cloudOk = true; void this.persist(); void this.purchasesInit(true); } else { this.pf.dropSave(); void this.syncCloud(); }
+        if (this.cloudWas && Date.now() - this.hiddenAt < AWAY_MS) { this.cloudOk = true; void this.persist(); void this.purchasesInit(true); } else this.recheck();
         this.beat = Date.now();
         this.g.tick(); this.quiet("hidden", false); this.refresh();
       }
       this.playState();
     });
     addEventListener("blur", () => pause("blur")); addEventListener("focus", () => this.quiet("blur", false));
-    addEventListener("pagehide", () => this.persist("leaving"));
+    addEventListener("pagehide", () => this.persist("closing"));
     addEventListener("resize", this.resize); addEventListener("orientationchange", () => setTimeout(this.resize, 120));
     for (const ev of ["contextmenu", "selectstart", "dragstart", "gesturestart"]) document.addEventListener(ev, (e) => e.preventDefault());
     addEventListener("wheel", (e) => { if (!(e.target as Element).closest?.(".scroll")) e.preventDefault(); }, { passive: false });
@@ -1013,8 +1024,12 @@ export class App {
   private cloudOk = false; private cloudWas = false; private hiddenAt = 0; private syncing = false;
   /** Ходов игрока с начала сессии и сколько из них уже в облаке. Равны — писать нечего. */
   private turn = 1; private sent = 0;
-  /** Когда облако прочитано в последний раз. */
+  /** Когда в последний раз знали, что лежит в облаке: прочитали его или записали. */
   private readAt = 0;
+  /** met — облако хоть раз сверено. moving — в нём ушли дальше, и эта игра сейчас сменится. */
+  private met = false; private moving = false;
+  /** Повтор неудачного чтения: он один, сколько бы раз игру ни сворачивали. */
+  private retry = 0; private fails = 0;
   /** Какой была игра, когда облако перестало быть сверенным: до первого касания после паузы или при запуске. */
   private base!: Rank;
   /** Облако снова не сверено: пока его не перечитали, писать туда нельзя. */
@@ -1023,14 +1038,23 @@ export class App {
   /** Сверить облако с игрой на экране. В облаке ушли дальше — продолжаем оттуда. */
   private async syncCloud(): Promise<void> {
     if (this.syncing || this.wiped) return;
+    clearTimeout(this.retry); this.retry = 0;
     this.syncing = true; this.doubt();
-    const r = await this.loadCloud();
-    this.syncing = false; this.readAt = performance.now();
+    const asked = Date.now(), r = await this.loadCloud(), away = document.hidden;
+    this.syncing = false;
     if (this.wiped) return;
-    if (document.hidden) { this.cloudWas = false; return; }
-    if (!r.ok) { setTimeout(() => void this.syncCloud(), 10_000); return; }
+    // Не ответило, или ответ пролежал, пока устройство спало. Спрашиваем снова: через секунду, потом всё реже. Свёрнутая игра
+    // спрашивает недолго и только ради ходов, которых в облаке ещё нет.
+    if (!r.ok || Date.now() - asked > AWAY_MS) {
+      if (!away || (this.turn !== this.sent && this.fails < 4)) this.retry = window.setTimeout(() => void this.syncCloud(), Math.min(1000 * 2 ** this.fails++, 10_000));
+      return;
+    }
+    this.fails = 0;
     const cloud = sanitizeSave(r.save, this.now()), bought = this.g.s.purchases.log.length;
     if (cloud && pickSave(this.g.s, cloud, this.base) === cloud) {
+      this.readAt = 0; // теперь не глядя не пишем
+      if (away) return; // вернутся — перечитаем
+      this.moving = true;
       this.queue.push(() => {
         if (this.wiped) return;
         if (this.ownsTab()) {
@@ -1038,13 +1062,16 @@ export class App {
           // медленное облако снова не успеет, и так по кругу. Не вышло и это — остаёмся в текущей игре.
           let save: SaveData | undefined;
           try { localStorage.setItem(KEY, JSON.stringify(cloud)); } catch { save = cloud; }
-          try { history.replaceState({ moved: true, save }, ""); } catch { if (save) return; }
+          try { history.replaceState({ moved: true, save }, ""); } catch { if (save) { this.moving = false; return; } }
         }
         this.wiped = true; location.reload();
       });
       return;
     }
-    this.cloudOk = true; void this.persist(true);
+    this.cloudOk = this.met = true; this.readAt = Date.now();
+    void this.persist(away ? "leaving" : true);
+    // Свернули, пока облако отвечало: ход записан, а дальше скрытая игра снова не пишет.
+    if (away) { this.cloudWas = true; this.doubt(); return; }
     if (this.g.s.purchases.log.length !== bought) this.refresh(); // из облака перешли покупки
     void this.purchasesInit(true);
   }
@@ -1053,14 +1080,21 @@ export class App {
   private slept(): boolean {
     const gap = Date.now() - this.beat; this.beat = Date.now();
     if (gap < AWAY_MS || document.hidden) return false;
-    this.pf.dropSave(); void this.syncCloud();
+    this.recheck();
     return true;
   }
   /** Игрок вернулся после паузы: сначала перечитать облако, потом писать. */
   private away(): boolean {
-    if (performance.now() - Math.max(this.lastInput, this.readAt) < AWAY_MS) return false;
-    this.pf.dropSave(); void this.syncCloud();
+    if (Math.min(performance.now() - this.lastInput, Date.now() - this.readAt) < AWAY_MS) return false;
+    this.recheck();
     return true;
+  }
+  /** Забыть неотправленное и перечитать облако. */
+  private recheck() { this.pf.dropSave(); this.fails = 0; void this.syncCloud(); }
+  /** Облако как раз перечитывают: дождаться ответа, но не дольше двух с половиной секунд. false — эта игра сейчас сменится. */
+  private async settled(): Promise<boolean> {
+    for (let i = 0; i < 25 && this.syncing; i++) await wait(100);
+    return !this.moving;
   }
 
   private wiped = false;
@@ -1071,20 +1105,25 @@ export class App {
     try { localStorage.setItem(KEY, JSON.stringify(this.g.s)); } catch { /* приватный режим: остаётся облако */ }
     return true;
   }
-  /** Записать здесь и в облако. Обещает true, когда последний ход игрока принят облаком. true — сейчас же, а не раз в десять секунд. */
-  async persist(cloudNow: boolean | "leaving" = false): Promise<boolean> {
+  /**
+   * Записать здесь и в облако. Обещает true, когда последний ход игрока принят облаком. true — сейчас же, а не раз в десять секунд.
+   * leaving — игру сворачивают, closing — закрывают: очередь уже может не дойти.
+   */
+  async persist(cloudNow: boolean | "leaving" | "closing" = false): Promise<boolean> {
     if (!this.keep()) return false;
     clearTimeout(this.cloudTimer);
-    if (!this.cloudOk) return false;
+    // Вернулись после паузы, сделали ход и сразу закрыли, а облако ещё отвечает: другого случая записать ход не будет.
+    const blind = cloudNow === "closing" && (this.syncing || this.retry > 0) && Date.now() - this.readAt < BLIND_MS;
+    if (!this.cloudOk && !blind) return false;
     // Игрок ничего не сделал с последней записи. В облаке то же самое или уже ход с другого устройства.
     if (cloudNow !== true && this.turn === this.sent) return true;
     const later = (ms: number) => { clearTimeout(this.cloudTimer); this.cloudTimer = window.setTimeout(() => void this.persist(), ms); };
     const left = this.cloudAt + CLOUD_EVERY_MS - Date.now();
     if (!cloudNow && left > 0) { later(left); return false; }
-    if (this.slept() || this.away()) return false;
+    if (!blind && (this.slept() || this.away())) return false;
     this.cloudAt = Date.now();
-    const turn = this.turn, ok = await this.pf.saveSave(structuredClone(this.g.s) as SaveData, !!cloudNow, cloudNow === "leaving").catch(() => false);
-    if (ok) this.sent = Math.max(this.sent, turn);
+    const turn = this.turn, ok = await this.pf.saveSave(structuredClone(this.g.s) as SaveData, !!cloudNow, typeof cloudNow === "string").catch(() => false);
+    if (ok) { this.sent = Math.max(this.sent, turn); this.readAt = Date.now(); }
     else if (this.turn === turn && this.cloudOk && !document.hidden) later(CLOUD_EVERY_MS);
     return ok;
   }

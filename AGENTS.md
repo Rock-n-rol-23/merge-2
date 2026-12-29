@@ -34,8 +34,8 @@ npm run play                      # сквозные сценарии в бра�
 ```
 
 Один сценарий: `node tests/e2e/play.mjs abuse` (имена: `ftue guide restart rotate abuse taps
-fingers touchwin greedy pace edges feel board tabs cloud money devices windows energy screens desk timers room undo
-coach answers ads finale after talk warm restore perf`). Длинный делится на независимые части: `talk:1/2`, `talk:2/2`.
+fingers touchwin greedy pace edges feel board tabs cloud money devices leave windows energy screens desk timers room
+undo coach answers ads finale after talk warm restore perf`). Длинный делится на независимые части: `talk:1/2`, `talk:2/2`.
 Другой браузер: `ENGINE=webkit npm run play` (Safari) или `ENGINE=firefox`, сначала `npx playwright install webkit firefox`.
 Проверки идут без звука: под управлением теста игра молчит сама. Открываете её руками, чтобы что-то проверить, — добавьте
 `&mute`: `http://127.0.0.1:5180/?debug=1&mute`.
@@ -56,8 +56,9 @@ coach answers ads finale after talk warm restore perf`). Длинный дели
    считается: такое сохраняется через `commit(false)` и в облако само не идёт, иначе забытая копия стёрла бы
    сыгранное на другом устройстве. В облако писать нельзя, пока оно не прочитано; после полуминуты без касаний оно
    сначала перечитывается. Копии, разошедшиеся за паузу, сравниваются с игрой, какой она была до первого касания
-   (`base`): один ремонт, сделанный раньше ответа облака, не перевешивает вечер на телефоне. Пишет одна вкладка —
-   последняя.
+   (`base`): один ремонт, сделанный раньше ответа облака, не перевешивает вечер на телефоне. Исключение одно: страницу
+   закрывают, не дождавшись ответа, а облако видели меньше двух минут назад (`blind`), — тогда ход уходит не глядя.
+   Пишет одна вкладка — последняя.
 5. **Графика рисованная.** Не заменять картинки фигурами из SVG и CSS и не генерировать новый
    арт без просьбы владельца. Исходные листы `art/raw/` есть только у него, поэтому скрипты
    `tools/art/` в копии репозитория не работают: не запускайте их. Вид и движение описаны в `design.md`.

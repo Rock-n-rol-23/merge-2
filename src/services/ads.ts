@@ -16,14 +16,15 @@ export class Ads {
 
   get available() { return this.platform.hasRewarded(); }
 
-  /** true — ролик досмотрен. Двойное нажатие второй ролик не запускает. */
-  async rewarded(placement: string): Promise<"rewarded" | "closed" | "error"> {
+  /** Двойное нажатие второй ролик не запускает. ready — чего ждём перед показом; false — показывать уже незачем. */
+  async rewarded(placement: string, ready?: Promise<boolean>): Promise<"rewarded" | "closed" | "error"> {
     // Площадка ещё ищет рекламу между делами: ролик сейчас недоступен, и игрок об этом узнаёт.
     if (this.busy) return this.asked ? "closed" : "error";
     this.busy = this.asked = true;
-    track("ad_start", { type: "rewarded", placement });
     this.platform.gameplayStop();
     try {
+      if (ready && !(await ready)) return "closed";
+      track("ad_start", { type: "rewarded", placement });
       const r = await this.platform.showRewarded(placement);
       track(r === "error" ? "ad_error" : "ad_complete", { type: "rewarded", placement, result: r });
       return r;
