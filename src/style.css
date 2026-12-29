@@ -40,6 +40,8 @@ h1,h2,h3,p{margin:0}h1,h2,h3{font-weight:900;line-height:1.1;text-wrap:balance}s
 .chip.energy{flex:1.15}.chip.long .ic{width:25px;height:25px}.chip.long .num{font-size:15px;letter-spacing:-.03em}.bar{display:block;height:5px;border-radius:3px;background:#dcc7a2;overflow:hidden}.bar i{display:block;height:100%;border-radius:inherit;background:var(--amber);transform-origin:left;transition:transform .3s var(--out)}
 .chip .bar{position:absolute;left:8px;right:8px;bottom:3px;height:3px}.bar.big{width:100%;height:10px;flex:none}.bar.big i{background:var(--green)}
 .round{position:relative;flex:none;width:44px;height:44px;display:grid;place-items:center}.round .ic{width:38px;height:38px}
+/* гонка заказов: флажок на кружке уровня, он открывает задания */
+.level{position:relative}.level .mark{display:none;position:absolute;right:-4px;bottom:-5px;width:22px;height:22px}.racing .mark{display:block}
 button:active:not(:disabled){transform:scale(.95)}.chip:active,.level:active{transform:none}
 button{transition:transform .1s var(--out)}
 
@@ -73,7 +75,7 @@ button{transition:transform .1s var(--out)}
 .n-storage>span,.n-shop>span{display:none}.nav.n-storage,.nav.n-shop{width:46px}.n-storage>.ic,.n-shop>.ic{margin:0}
 .nav.n-manor{width:74px}.n-manor>.ic{align-self:flex-start;margin-left:3px}.nav.ready{background:var(--coral-d);box-shadow:inset 0 2px 0 #e8745b,0 2px 0 #8d3826;animation:call 1.8s ease-in-out infinite}
 @keyframes call{0%,70%,100%{transform:none}80%{transform:translateY(-3px)}90%{transform:translateY(1px)}}
-.stars{position:absolute;right:-5px;top:-2px;display:flex;align-items:center;padding:0 6px 0 1px;height:23px;border-radius:12px;background:var(--paper);color:var(--ink);font-size:14px;box-shadow:0 0 0 1.5px var(--walnut)}.stars .ic{width:21px;height:21px}
+.stars{position:absolute;right:-5px;top:-2px;display:flex;align-items:center;padding:0 6px 0 1px;height:23px;border-radius:12px;background:var(--paper);color:var(--ink);font-size:14px;box-shadow:0 0 0 1.5px var(--walnut)}.stars .ic{width:21px;height:21px}.stars[data-cur=lights]{padding:0 7px}.stars[data-cur=lights] .ic{display:none}
 .nav[data-n]:not([data-n=""])::after{content:attr(data-n);position:absolute;right:-3px;top:-6px;min-width:22px;height:22px;border-radius:11px;background:var(--paper);color:var(--ink);font-size:14px;line-height:22px;text-align:center;box-shadow:0 0 0 1.5px var(--walnut)}
 .dotted::before,.dot{content:"";position:absolute;right:-2px;top:-4px;width:14px;height:14px;border-radius:50%;background:var(--coral);box-shadow:0 0 0 2px var(--paper)}.off{filter:grayscale(.8) brightness(.9)}
 .card{flex:1;min-width:0;display:flex;align-items:center;gap:5px;padding:0 5px;border-radius:14px;background:var(--paper);box-shadow:inset 0 0 0 1.5px #c9a878}
@@ -96,6 +98,8 @@ button{transition:transform .1s var(--out)}
 .purse{display:flex;align-items:center;gap:2px;padding:2px 12px 2px 4px;border-radius:18px;background:var(--paper);font-size:19px;box-shadow:inset 0 0 0 1.5px #c9a878}.purse .ic{width:32px;height:32px}
 .mpanel{display:flex;flex-direction:column;gap:8px;padding:12px 10px 8px;z-index:2}
 .task{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:18px;background:var(--paper);box-shadow:inset 0 0 0 1.5px #c9a878,0 3px 0 #c9a878}.task b{display:block;font-size:18px;line-height:1.1}
+/* «Маяк принимает гостей»: под названием полоса огоньков, в её конце — награда за уровень */
+.guests{flex-wrap:wrap;padding-left:14px}.guests small{display:block;width:max-content;transform-origin:left}.guests b{font-size:17px;text-wrap:balance}.prog{flex:1 0 100%;display:flex;align-items:center;gap:8px}.prog .bar.big{flex:1;width:auto;min-width:40px}.prog .bar.big i{background:var(--amber)}.prog .rws{flex-wrap:nowrap}
 .zones{display:flex;gap:6px}.zone{flex:1;min-width:0;min-height:48px;border-radius:12px;padding:3px 4px;background:#ecd6b0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:14px;line-height:1.05}.zone>span{overflow:hidden;text-overflow:ellipsis}
 .zone.on{background:var(--walnut-d);color:var(--paper)}.zone.on small{color:inherit}.zone:disabled{opacity:.6}.zone .ic{width:22px;height:22px}
 [data-screen=board] :is(.mhead,.mpanel,.scenehit),[data-screen=manor] :is(.orders,.bottom,.hit,.gift){visibility:hidden;opacity:0}
@@ -134,14 +138,21 @@ button{transition:transform .1s var(--out)}
 .toggle{text-align:left;width:100%}.sw{width:52px;height:30px;border-radius:15px;background:#bfae95;position:relative;transition:background .18s}.sw::after{content:"";position:absolute;left:3px;top:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:transform .18s var(--out)}.sw.on{background:var(--green-d)}.sw.on::after{transform:translateX(22px)}
 .lang{min-height:44px;padding:0 12px;border-radius:12px;background:#ecd6b0}.lang.on{background:var(--walnut-d);color:var(--paper)}
 .days{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}.day{position:relative;display:grid;justify-items:center;align-content:space-between;gap:3px;padding:7px 2px;border-radius:14px;background:var(--paper);min-height:84px}.day:last-child{grid-column:span 2}.day .rws{justify-content:center}.day.got{opacity:.65}.day.today{box-shadow:0 0 0 3px var(--gold)}
-.miles{display:grid;grid-template-columns:1fr 1fr;gap:8px}.mile{position:relative;display:grid;gap:3px;justify-items:center;padding:8px;border-radius:14px;background:#ffe9b8}
+.sec .btn{padding:6px 12px}.sec>.ic{width:32px;height:32px}
+.race{display:grid;gap:6px;padding:12px;border-radius:16px;background:var(--paper)}.race h3{display:flex;align-items:center;gap:4px}.race .sec small{flex:none}.left{display:flex;align-items:center;gap:2px}.left .ic{width:22px;height:22px}
+.race ol{list-style:none;margin:0;padding:0;display:grid;gap:2px}.race li{display:flex;align-items:center;gap:8px;min-height:34px;padding:2px 4px 2px 6px;border-radius:12px}.race .me{background:#ffe9b8;font-weight:900}
+.pl{flex:none;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-weight:900;font-size:15px;background:#ead9be}.p1{background:var(--gold)}.p2{background:#cfd3d6}.p3{background:#dfa679}
+.pts{min-width:28px;text-align:right;font-weight:900}.race li .rws{width:82px;flex:none;flex-wrap:nowrap;gap:0 3px}.race li .rw .ic{width:24px;height:24px}
+.miles{display:grid;grid-template-columns:1fr 1fr;gap:8px}.w-book .miles{grid-template-columns:2fr 3fr}.mile{position:relative;display:grid;gap:3px;justify-items:center;padding:8px;border-radius:14px;background:#ffe9b8}
 
 /* диалог */
 .dialog{inset:0;z-index:7;display:flex;flex-direction:column;justify-content:flex-end;padding:0 12px calc(16px + var(--sab));background:#3b2a1e66 center/cover;cursor:pointer;animation:fade .2s}
 .face{width:min(62%,300px);margin:0 0 -12px -6px;pointer-events:none;animation:face .26s var(--out)}.right .face{align-self:flex-end;margin:0 -6px -12px 0}@keyframes face{from{opacity:0;transform:translateY(14px)}}
 .bubble{position:relative;text-align:left;min-height:118px;padding:14px 18px 22px;border-radius:22px;background:var(--paper);box-shadow:0 0 0 4px var(--walnut);display:flex;flex-direction:column;gap:4px}.bubble b{font-size:16px;color:var(--coral-d);font-weight:900}.bubble p{font-size:19px;line-height:1.28;text-wrap:pretty}
 .more{position:absolute;right:18px;bottom:12px;width:12px;height:12px;border:solid var(--walnut);border-width:0 3px 3px 0;transform:rotate(45deg);animation:more 1.2s ease-in-out infinite}@keyframes more{50%{transform:translateY(4px) rotate(45deg)}}
-.dialog.tbc{background-position:86% center}.end{align-self:center;width:min(100%,380px);display:grid;gap:10px;text-align:center;padding:22px;border-radius:24px;background:var(--paper);box-shadow:0 0 0 4px var(--walnut)}.end h2{font-size:27px}.end p{font-size:18px}
+.dialog.tbc{background-position:86% center;container-type:size}.end{align-self:center;width:min(100%,380px);display:grid;gap:10px;text-align:center;padding:22px;border-radius:24px;background:var(--paper);box-shadow:0 0 0 4px var(--walnut)}.end .ic{justify-self:center}.end h2{font-size:27px}.end p{font-size:18px}
+/* телефон на боку: карточка с фонарём должна уместиться по высоте целиком */
+@container (max-height:440px){.end{padding:14px 20px;gap:8px}.end .big{width:60px;height:60px}}
 /* Портрет поднимается над низом картинки зоны не больше чем на 35 % её высоты и сжимается, если реплика длинная. --scene-* ставит раскладка (placeDialog в app.ts). */
 .dialog:not(.tbc){padding-top:calc(var(--scene-y,0px) + var(--scene-h,0px)*.65)}
 .face{width:min(62%,300px);aspect-ratio:1;flex:0 1 auto;min-height:0;object-fit:contain;object-position:left bottom}.right .face{object-position:right bottom}.bubble{flex:none}
@@ -170,7 +181,7 @@ button{transition:transform .1s var(--out)}
 .desk [data-mode=wide] .n-manor>.ic{display:none}
 .desk [data-mode=wide] .n-manor>span{position:relative;align-self:stretch;padding:26px 10px 10px;border-radius:0 0 14px 14px;background:linear-gradient(#3b2a1e00,#3b2a1ed9 62%);font-size:18px;font-weight:900;letter-spacing:0;text-align:center}
 .desk [data-mode=wide] .n-manor.ready{box-shadow:0 0 0 3px var(--coral),0 3px 0 3px var(--coral-d)}.desk [data-mode=wide] .n-manor.ready>span{background:linear-gradient(#b94f3900,#b94f39e6 62%)}
-.desk [data-mode=wide] .n-manor .stars{right:8px;top:8px;height:28px;font-size:16px;padding-right:9px}
+.desk [data-mode=wide] .n-manor .stars{right:8px;top:8px;height:28px;font-size:16px;padding:0 9px 0 1px}.desk [data-mode=wide] .n-manor .stars .ic{display:block}
 .desk [data-mode=wide] :is(.n-storage,.n-shop){grid-row:4;width:auto;height:64px;flex-direction:row;gap:6px}.desk [data-mode=wide] :is(.n-storage,.n-shop)>span{display:block;font-size:16px;letter-spacing:0}@container (max-width:270px){.desk [data-mode=wide] :is(.n-storage,.n-shop)>span{display:none}}
 .calm *{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 @media (prefers-reduced-motion:reduce){.nav.ready,.more,.nudge .go{animation:none}}

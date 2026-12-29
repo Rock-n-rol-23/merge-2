@@ -227,7 +227,7 @@ export type GameEvent =
   | { t: "xp" }
   | { t: "task"; taskId: string; zoneId: string; chapter: number; zoneDone: boolean; chapterDone: boolean }
   | { t: "unlock"; what: "generator" | "zone" | "shop" | "guests"; id: string }
-  /** Огоньки маяка изменились: delta > 0 — получены (reason "order"), < 0 — потрачены ("guests"). */
+  /** Огоньки маяка изменились: delta > 0 — получены (reason "order" или "daily_milestone"), < 0 — потрачены ("guests"). */
   | { t: "lights"; delta: number; reason: string }
   /** Взят уровень гостеприимства: level — новый уровень, reward уже выдана. */
   | { t: "guests"; level: number; reward: Reward }

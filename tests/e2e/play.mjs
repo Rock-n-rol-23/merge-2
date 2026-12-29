@@ -1,5 +1,5 @@
 // Сквозные прогоны в настоящем браузере, мышью и касаниями: npm run play [-- имя ...]
-// Имена: ftue guide restart rotate abuse fingers tabs touchwin greedy pace edges feel board cloud money windows energy screens desk timers room undo finale talk warm restore perf. Снимки — в art/tmp/shots (в git не идут).
+// Имена: ftue guide restart rotate abuse fingers tabs touchwin greedy pace edges feel board cloud money windows energy screens desk timers room undo finale after talk warm restore perf. Снимки — в art/tmp/shots (в git не идут).
 import { chromium } from "playwright";
 import { createServer } from "vite";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -38,7 +38,7 @@ const pos = (p, i) => S(p, (k) => { const g = window.__game, q = g.board.global(
 async function drag(p, a, b, steps = 6) { const A = await pos(p, a), B = await pos(p, b); await p.mouse.move(A.x, A.y); await p.mouse.down(); await p.mouse.move(B.x, B.y + 6, { steps }); await p.mouse.up(); await p.waitForTimeout(60); }
 const tap = async (p, i) => { const A = await pos(p, i); await p.mouse.click(A.x, A.y); };
 /** Прямоугольник элемента. Окно перерисовывается раз в секунду, поэтому замер повторяем, пока элемент не окажется на месте. */
-const rect = async (p, sel) => { for (let i = 0; i < 50; i++) { const b = await p.locator(sel).first().boundingBox().catch(() => null); if (b) return b; await p.waitForTimeout(100); } throw new Error("нет на экране: " + sel); };
+const rect = async (p, sel) => { for (let i = 0; i < 50; i++) { const b = await p.locator(sel).first().boundingBox({ timeout: 300 }).catch(() => null); if (b) return b; await p.waitForTimeout(100); } throw new Error("нет на экране: " + sel); };
 const shot = (p, n) => p.screenshot({ path: `${shots}${n}.jpg`, type: "jpeg", quality: 82, scale: "css" });
 const gen = (p) => S(p, () => window.__game.g.s.board.findIndex((c) => c.p?.id === "gen:toolbox"));
 async function endTalk(p) { for (let i = 0; i < 12; i++) { const d = p.locator(".dialog"); if (!(await d.isVisible())) return; const b = d.locator("button"); if (await b.count()) await b.first().click({ force: true }).catch(() => {}); await p.waitForTimeout(120); } }
@@ -1052,6 +1052,96 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
     await S(p, () => window.__game.goBoard()); await p.waitForTimeout(400); ok((await state(p)).orders.length >= 3, "после финала заказы продолжаются");
     // Ночная сцена главы 1.
     await S(p, () => { const a = window.__game; a.g.s.story.seen = a.g.s.story.seen.filter((x) => x !== "ch1.end"); void a.goManor().then(() => a.playScenes()); }); await p.waitForSelector(".dialog.night", { timeout: 4000 * K }); await p.waitForTimeout(500); await shot(p, "night"); ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
+  },
+  /** После финала (MECH-03): гости за огоньки, гонка заказов, награды альбома, вступление один раз, старое сохранение. */
+  async after() {
+    const mine = part("after", ["ход", [360, 640, "ru"], [640, 360, "ru"], "гонка", [375, 667, "en"], [1440, 900, "ru"], "альбом", [740, 360, "en"], [768, 1024, "en"], "старое", [800, 600, "ru"], [1920, 1080, "en"]]);
+    const events = (p, name) => S(p, (n) => window.__analytics.filter((e) => e.name === n).length, name);
+    /** Какие значки из списка видны внутри элемента. */
+    const icons = (p, sel) => S(p, (sel) => { const ui = window.__game.st.ui, at = (n) => { const x = document.createElement("i"); x.style.cssText = ui.css(n); return x.style.backgroundPosition; }, all = Object.fromEntries(["star", "lights", "flag", "cup", "rosette"].map((n) => [at(n), n])); return [...document.querySelectorAll(sel + " .ic")].filter((x) => x.checkVisibility()).map((x) => all[x.style.backgroundPosition]).filter(Boolean); }, sel);
+    const twice = async (p, sel) => { const b = await rect(p, sel); await p.mouse.dblclick(b.x + b.width / 2, b.y + b.height / 2); await p.waitForTimeout(250); };
+    const run = (p, o = {}) => S(p, (o) => { const a = window.__game, g = a.g, N = g.now, H = 3600e3; if (a.win.isOpen) a.win.close(); g.s.race = { n: 3, startAt: N - 20 * H, endAt: N + (o.left ?? 28 * H), nextAt: N + (o.next ?? 76 * H), par: 10, points: o.points ?? 12, rivals: [["bosun", 14], ["gull", 11], ["skipper", 9], ["shell", 6]].map(([id, pts]) => ({ id, power: 0.6, lead: 2, pts: o.rivals ?? pts })), claimed: false }; a.queue.length = 0; a.toastQueue.length = 0; a.refresh(); }, o);
+    /** Чистая усадьба после финала: заказы гостей по одному предмету, вступление уже видели. */
+    const finished = async (p, o = {}) => { await grow(p, 54); await S(p, (o) => { const a = window.__game, g = a.g; g.s.story.seen.push("guests"); Object.assign(g.s.wallet, { energy: 50, coins: 100, gems: 10, stars: 1, lights: 0 }, o.wallet); g.s.guests.level = o.level ?? 0; g.s.collection.claimed = g.s.collection.found.slice(); a.queue.length = 0; a.toastQueue.length = 0; a.toasts.replaceChildren(); a.refresh(); }, o); await p.waitForTimeout(700); };
+
+    if (mine.includes("ход")) {
+      const p = await open(); await grow(p, 3); await S(p, () => window.__game.open("tasks")); await p.waitForTimeout(350);
+      ok(!(await p.locator(".race,.w-tasks .next").count()) && !(await p.locator(".level.racing").count()), "до конца главы 1 гонки на экране нет"); await S(p, () => window.__game.win.close());
+      // Карточки с наградой-звездой лежат на панели, когда игрок делает последний ремонт.
+      await grow(p, 53); await S(p, () => { const a = window.__game, g = a.g; g.s.story.seen = g.s.story.seen.filter((x) => x !== "ch3.end"); g.s.race.nextAt = g.now + 9e8; g.s.race.claimed = true; g.s.wallet.stars = 9; g.s.wallet.lights = 0;
+        g.s.orders = ["easy", "medium", "hard"].map((diff, k) => ({ id: 901 + k, slot: k, who: "vera", items: [["tools.5", "tools.6", "tools.7"][k]], diff, coins: 7, xp: 3, stars: 1 })); a.queue.length = 0; a.refresh(); return a.goManor(); }); await p.waitForTimeout(500);
+      ok((await icons(p, ".orders .order")).join() === "star,star,star" && (await icons(p, ".purse")).join() === "star", "до финала заказы платят звёздами");
+      await p.locator(".repair").click(); await p.waitForTimeout(1600); await p.locator(".scenehit").click({ force: true }); await p.waitForSelector(".dialog:visible", { timeout: 6000 * K });
+      const cards = []; for (let i = 0; i < 14 && (await p.locator(".dialog").isVisible()); i++) { if (await p.locator(".dialog.tbc").count()) { cards.push(await p.locator(".dialog .end").innerText()); await shot(p, "after-card-" + cards.length); } await p.locator(".dialog button").click(); await p.waitForTimeout(150); }
+      ok(cards.length === 2 && /Продолжение следует/.test(cards[0]) && /принимает гостей/.test(cards[1]), "после последнего ремонта две карточки: конец главы и гости: " + JSON.stringify(cards));
+      await p.waitForTimeout(400); let s = await state(p); ok(s.manor.done.length === 54 && s.story.seen.includes("guests"), "54 ремонта, вступление отмечено");
+      ok(/Гостеприимство: 0/.test(await p.locator(".guests").innerText()) && /0\/8/.test(await p.locator(".guests").innerText()) && (await icons(p, ".purse")).join() === "lights", "на месте задачи — гости: уровень 0, огоньки 0/8, в шапке фонарь"); await shot(p, "after-manor");
+      await p.locator(".guests .btn").click(); await p.waitForTimeout(450); s = await state(p);
+      ok((await icons(p, ".orders .order")).join() === "lights,lights,lights" && s.orders.map((o) => o.lights).join() === "1,2,3" && s.orders.every((o) => !o.stars), "заказы, что уже были на панели, сразу обещают огоньки: " + JSON.stringify(await icons(p, ".orders .order"))); await shot(p, "after-board");
+      const count = () => p.locator(".n-manor .stars").innerText(); ok((await count()).trim() === "0/8", "на кнопке усадьбы огоньки до уровня: " + (await count()));
+      // Трудный заказ: три огонька долетают до счётчика на кнопке, и только тогда меняется число.
+      await S(p, () => { const a = window.__game, g = a.g; g.s.board[g.s.board.findIndex((c) => c.s === 0 && !c.p?.id.startsWith("gen"))].p = { uid: ++g.s.uidSeq, id: "tools.7" }; a.refresh(); }); await p.waitForTimeout(200); const stars = s.wallet.stars; await p.locator(".order.ready").click(); const soon = (await count()).trim(); await p.waitForTimeout(1500 * K); s = await state(p);
+      ok(s.wallet.lights === 3 && s.wallet.stars === stars && soon === "0/8" && (await count()).trim() === "3/8", `заказ дал 3 огонька, число сменилось, когда они долетели: ${soon} → ${await count()}`);
+      // Хватает на два уровня: двойное нажатие берёт один, следующее — второй.
+      await S(p, () => { const a = window.__game; a.g.s.wallet.lights = 19; a.g.s.wallet.energy = 50; a.g.s.wallet.coins = 100; a.refresh(); }); ok(await p.locator(".n-manor.ready").count(), "хватает огоньков — кнопка усадьбы зовёт"); await p.locator(".n-manor").click(); await p.waitForTimeout(500);
+      await twice(p, ".welcome"); s = await state(p); ok(s.guests.level === 1 && s.wallet.lights === 11 && s.wallet.energy >= 80 && s.wallet.energy <= 81 && s.wallet.coins === 100, `двойное нажатие — один уровень и одна награда: уровень ${s.guests.level}, огоньков ${s.wallet.lights}, энергия ${s.wallet.energy}`);
+      await p.waitForTimeout(700); await twice(p, ".welcome"); s = await state(p); ok(s.guests.level === 2 && s.wallet.lights === 1 && s.wallet.coins === 250 && (await S(p, () => window.__game.screen)) === "manor", `второй уровень: монет ${s.wallet.coins}; второе нажатие не увело на поле, хотя кнопка стала «К заказам»`);
+      ok(/Гостеприимство: 2/.test(await p.locator(".guests").innerText()) && /1\/12/.test(await p.locator(".guests").innerText()), "карточка показывает новый уровень и новую цену"); await shot(p, "after-level");
+      ok((await events(p, "guests_open")) === 1 && (await events(p, "guests_level")) === 2, "события аналитики: гости открыты один раз, уровней два");
+      ok(!p.errors.length, "ход: ошибки " + p.errors.slice(0, 3).join(" | ")); await p.context().close();
+    }
+
+    if (mine.includes("гонка")) for (const calm of [false, true]) {
+      const ctx = calm ? await browser.newContext({ viewport: { width: 375, height: 667 }, deviceScaleFactor: 2, reducedMotion: "reduce", locale: "ru-RU" }) : undefined, p = await open({ ctx }), at = calm ? "гонка, меньше движения" : "гонка"; await finished(p); await run(p); const began = await events(p, "race_start");
+      ok((await icons(p, ".level")).join() === "flag", at + ": на кружке уровня флажок"); await p.locator(".level").click(); await p.waitForTimeout(400);
+      const table = () => p.locator(".race li").allInnerTexts().then((x) => x.map((r) => r.replace(/\s+/g, " ").trim())); let rows = await table();
+      ok(rows.length === 5 && /^1 Боцман 14 12/.test(rows[0]) && /^2 Вы 12 6/.test(rows[1]) && (await p.locator(".race li.me").innerText()).includes("Вы"), at + ": пять строк, свои очки выделены: " + JSON.stringify(rows)); ok(!/игрок|онлайн|соперник/i.test(await p.locator(".race").innerText()), at + ": не выдаёт соседей за живых игроков"); await shot(p, calm ? "after-race-calm" : "after-race");
+      // Последний час: время в открытом окне идёт по секундам.
+      await run(p, { left: 1800e3 }); await S(p, () => window.__game.open("tasks")); await p.waitForTimeout(200); const clock = () => p.locator(".race .left").innerText(), t0 = await clock(); await p.waitForTimeout(2300); const t1 = await clock(); ok(/^\s*(30:00|29:5\d)\s*$/.test(t0) && t1 !== t0, `${at}: время в открытом окне идёт: ${t0} → ${t1}`);
+      // Время вышло при открытом окне: таблица сама становится итогом, награда — один раз.
+      await run(p, { left: 1200 }); await S(p, () => window.__game.open("tasks")); await p.waitForSelector(".race .btn", { timeout: 5000 * K }); let s = await state(p); const gems = s.wallet.gems, chests = s.board.filter((c) => c.p?.id.startsWith("chest")).length + s.pending.length;
+      ok(/Гонка окончена/.test(await p.locator(".race").innerText()) && /Ваше место: 2/.test(await p.locator(".race").innerText()) && (await p.locator(".level.dotted").count()) === 1, at + ": итог виден без перезахода, на кружке уровня точка"); await shot(p, calm ? "after-race-over-calm" : "after-race-over");
+      await twice(p, ".race .btn"); s = await state(p); ok(s.wallet.gems === gems + 6 && s.board.filter((c) => c.p?.id.startsWith("chest")).length + s.pending.length === chests + 1 && s.race.claimed, `${at}: двойное нажатие — одна награда за второе место: кристаллы ${gems} → ${s.wallet.gems}`);
+      ok(!(await p.locator(".race").count()) && /Следующая гонка/.test(await p.locator(".w-tasks .next").innerText()) && !(await p.locator(".level.racing").count()), at + ": после итога видно, когда следующая, флажок снят"); await shot(p, calm ? "after-race-next-calm" : "after-race-next");
+      // Последнее место: награды нет, но закрыть гонку нужно, иначе следующая не начнётся.
+      await run(p, { left: -1, next: 1500, points: 1, rivals: 9 }); await S(p, () => window.__game.open("tasks")); await p.waitForTimeout(400); const g0 = (await state(p)).wallet.gems; ok(/Ваше место: 5/.test(await p.locator(".race").innerText()), at + ": пятое место названо"); await p.locator(".race .btn").click();
+      await p.waitForFunction(() => window.__game.g.racePhase() === "run", null, { timeout: 6000 * K }); s = await state(p); ok(s.race.n === 4 && s.wallet.gems === g0, `${at}: гонка закрыта без награды, началась следующая: ${s.race.n}`); await p.waitForTimeout(1200);
+      await p.locator(".win .x").click(); await p.waitForFunction(() => /Началась гонка/.test(document.querySelector(".toasts").textContent), null, { timeout: 5000 * K }).then(() => ok(true, ""), () => ok(false, at + ": о новой гонке сказано на поле"));
+      ok((await events(p, "race_claim")) === 2 && (await events(p, "race_start")) === began + 1, at + ": события аналитики"); ok(!p.errors.length, at + ": ошибки " + p.errors.slice(0, 3).join(" | ")); await p.context().close();
+    }
+
+    if (mine.includes("альбом")) {
+      const p = await open(); await finished(p); await S(p, () => { const a = window.__game, c = a.g.s.collection; c.found = ["tools.1", "tools.2", "tools.3", "tools.4", "tools.5", "tools.6", "tools.7", "garden.1", "garden.2"]; c.claimed = c.found.slice(); c.chains = []; c.album = false; a.g.s.calendar.lastDay = a.g.s.daily.day; a.refresh(); });
+      const side = (k) => p.locator(".chain .sec").nth(k).innerText().then((x) => x.replace(/\s+/g, " ")); await S(p, () => window.__game.open("book")); await p.waitForTimeout(350); ok(/7\/8/.test(await side(0)) && /2\/8/.test(await side(1)) && !(await p.locator(".chain .btn").count()), "в книге счёт цепочек: " + (await side(0)) + ", " + (await side(1)));
+      await S(p, () => { const a = window.__game; a.win.close(); a.g.s.collection.found.push("tools.8"); a.g.s.collection.claimed.push("tools.8"); a.refresh(); a.open("menu"); }); await p.waitForTimeout(350); ok(await p.locator(".tiles button:first-child .dot").count(), "собранная цепочка отмечена точкой в меню"); await p.locator(".tiles button").first().click(); await p.waitForTimeout(400); await shot(p, "after-book");
+      let s = await state(p); const e0 = s.wallet.energy, had = s.board.filter((c) => c.p?.id.startsWith("chest")).length + s.pending.length; await twice(p, ".chain .btn"); s = await state(p);
+      ok(s.wallet.energy - e0 >= 20 && s.wallet.energy - e0 <= 21 && s.board.filter((c) => c.p?.id.startsWith("chest")).length + s.pending.length === had + 1 && s.collection.chains.join() === "tools" && (await icons(p, ".chain .sec")).join() === "rosette", `награда за цепочку один раз, на её месте розетка: энергия ${e0} → ${s.wallet.energy}`);
+      await S(p, () => { const a = window.__game, c = a.g.s.collection; a.win.close(); c.found = Object.entries({ tools: 8, garden: 8, kitchen: 7, sea: 8, textile: 7, light: 6, coins: 5, gems: 4 }).flatMap(([k, n]) => Array.from({ length: n }, (_, i) => `${k}.${i + 1}`)); c.claimed = c.found.slice(); a.refresh(); a.open("book"); }); await p.waitForTimeout(350);
+      const b0 = (await state(p)).wallet.gems; await twice(p, ".w-book .scroll>.btn.cta"); s = await state(p); ok(s.wallet.gems === b0 + 20 && s.collection.album && !(await p.locator(".w-book .scroll>.btn.cta").count()) && (await p.locator(".mile.got").count()) === 1, `награда за весь альбом один раз: кристаллы ${b0} → ${s.wallet.gems}`); await shot(p, "after-album");
+      ok((await events(p, "album_reward")) === 2, "альбом: события аналитики"); ok(!p.errors.length, "альбом: ошибки " + p.errors.slice(0, 3).join(" | ")); await p.context().close();
+    }
+
+    if (mine.includes("старое")) {
+      // Сохранение версии 0.1.0 с пройденной главой 3: новых полей в нём нет, заказы обещают звёзды.
+      let p = await open(); await grow(p, 54); const old = await state(p); await p.context().close(); for (const k of ["guests", "race"]) delete old[k]; delete old.wallet.lights; delete old.collection.chains; delete old.collection.album; for (const o of old.orders) { delete o.lights; o.stars = 1; } old.story.seen = old.story.seen.filter((x) => x !== "guests");
+      p = await open({ save: old }); await p.waitForSelector(".dialog.tbc:visible", { timeout: 8000 * K }).catch(() => {}); ok(/принимает гостей/.test(await p.locator(".dialog .end").innerText().catch(() => "")), "старое сохранение: вступление показано само"); await shot(p, "after-old");
+      await p.locator(".dialog button").click(); await p.waitForTimeout(500); ok(/Гостеприимство: 0/.test(await p.locator(".guests").innerText()), "старое сохранение: карточка гостей на месте"); await p.locator(".guests .btn").click(); await p.waitForTimeout(450);
+      ok((await icons(p, ".orders .order")).every((x) => x === "lights") && (await state(p)).orders.every((o) => o.lights > 0 && !o.stars), "старое сохранение: заказы платят огоньками");
+      await S(p, () => window.__game.persist(true)); await p.reload(); await p.waitForFunction(() => window.__game?.hud, null, { timeout: 20000 * K }); await p.waitForTimeout(1500); ok(!(await p.locator(".dialog").isVisible()) && (await S(p, () => window.__game.screen)) === "board", "после перезагрузки вступления больше нет");
+      ok(!p.errors.length, "старое сохранение: ошибки " + p.errors.slice(0, 3).join(" | ")); await p.context().close();
+    }
+
+    // Все новые места на разных экранах с большими числами: ничего не обрезано, не мелко и не закрыто.
+    for (const [w, h, lang] of mine.filter(Array.isArray)) {
+      const p = await open({ w, h, lang }), at = `${w}×${h} ${lang}`, look = async (sel, name) => { const bad = await audit(p, sel); ok(!bad.length, `${at}, ${name}: ${bad.slice(0, 5).join(" | ")}`); await shot(p, `after-${name}-${w}x${h}-${lang}`); };
+      await finished(p, { wallet: { energy: 100, coins: 987654, gems: 98765, lights: 9999 }, level: 250 }); await run(p, { points: 999 }); await S(p, () => { const a = window.__game; a.g.s.race.rivals.forEach((x, i) => { x.pts = 1000 - i; }); a.refresh(); }); await p.waitForTimeout(300); await look(".frame", "board");
+      await S(p, () => window.__game.goManor()); await p.waitForTimeout(600); await look(".frame", "manor"); const inside = await S(p, () => { const f = document.querySelector(".frame").getBoundingClientRect(), r = document.querySelector(".mpanel").lastElementChild.getBoundingClientRect(), t = document.querySelector(".guests").getBoundingClientRect(); return { low: r.bottom - f.bottom, lines: Math.round(document.querySelector(".guests b").getBoundingClientRect().height / parseFloat(getComputedStyle(document.querySelector(".guests b")).lineHeight)), h: t.height }; }); ok(inside.low <= 1 && inside.lines <= 2, `${at}: панель целиком на экране, название не длиннее двух строк: ${JSON.stringify(inside)}`);
+      await S(p, () => { const a = window.__game; a.g.s.wallet.lights = 3; a.refresh(); a.drawManor(); }); await look(".frame", "manor-wait");
+      await S(p, () => window.__game.open("tasks")); await p.waitForTimeout(350); await look(".win", "race"); await run(p, { left: -1, points: 999 }); await S(p, () => window.__game.open("tasks")); await p.waitForTimeout(350); await look(".win", "race-over");
+      await S(p, () => { const a = window.__game, c = a.g.s.collection; a.win.close(); c.found = Object.entries({ tools: 8, garden: 8, kitchen: 7, sea: 8, textile: 7, light: 6, coins: 5, gems: 4 }).flatMap(([k, n]) => Array.from({ length: n }, (_, i) => `${k}.${i + 1}`)); c.claimed = c.found.slice(); a.refresh(); a.open("book"); }); await p.waitForTimeout(350); await look(".win", "book");
+      await S(p, () => { const a = window.__game; a.win.close(); a.g.s.story.seen = a.g.s.story.seen.filter((x) => x !== "guests"); void a.playScenes(); }); await p.waitForSelector(".dialog.tbc:visible", { timeout: 4000 * K }); await p.waitForTimeout(250); await look(".dialog", "intro"); const room = await S(p, () => { const f = document.querySelector(".frame").getBoundingClientRect(), r = document.querySelector(".dialog .end").getBoundingClientRect(); return Math.min(r.top - f.top, f.bottom - r.bottom); }); ok(room >= 6, `${at}: карточка вступления целиком на экране, до края ${room.toFixed(0)} px`);
+      ok(!p.errors.length, `${at}: ошибки ${p.errors.slice(0, 3).join(" | ")}`); await p.context().close();
+    }
   },
   async talk() {
     // DES-02: портрет и реплика не закрывают карточку задачи, после диалога она на месте. Алиса слева, Марк справа, ночная сцена и карточка конца главы 1.

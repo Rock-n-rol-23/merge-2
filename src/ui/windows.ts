@@ -25,6 +25,14 @@ export interface WinHooks {
 }
 type Kind = "energy" | "shop" | "storage" | "menu" | "book" | "tasks" | "calendar" | "level" | "guide";
 
+/** Награда значками: сколько чего и сундук. После финала вместо звезды приходит огонёк, так и показываем. */
+export function rewards(r: Reward, guests = false) {
+  const out: Node[] = [];
+  for (const [k, ic] of [["energy", "energy"], ["coins", "coin"], ["gems", "gem"], ["stars", guests ? "lights" : "star"]] as const) if (r[k]) out.push(el("span", { class: "rw" }, icon(ic), String(r[k])));
+  if (r.chest) out.push(el("span", { class: "rw" }, item(`chest:${r.chest}`)));
+  return el("span", { class: "rws" }, ...out);
+}
+
 /** Все окна: одно за раз, закрываются крестиком, фоном и Esc. */
 export class Windows {
   root = el("div", { class: "modal", hidden: true });
@@ -52,7 +60,7 @@ export class Windows {
     };
     const titles: Record<Kind, () => string> = {
       energy: () => t(this.g.s.wallet.energy < 1 ? "energy.title" : "energy.titleOk"), shop: () => t("shop.title"), storage: () => t("storage.title"),
-      menu: () => t("menu.title"), book: () => t("book.title"), tasks: () => t("tasks.title"), calendar: () => t("calendar.title"), level: () => t("level.title", { n: data?.level ?? 0 }), guide: () => t("guide.title"),
+      menu: () => t("menu.title"), book: () => t("book.title"), tasks: () => t(this.racing ? "menu.tasks" : "tasks.title"), calendar: () => t("calendar.title"), level: () => t("level.title", { n: data?.level ?? 0 }), guide: () => t("guide.title"),
     };
     if (!this.kind) this.from = document.activeElement;
     this.kind = kind; this.openedAt = performance.now(); this.touch = false; this.lock = 0;
@@ -72,7 +80,7 @@ export class Windows {
     this.root.classList.remove("out");
     this.body.focus({ preventScroll: true });
     clearInterval(this.timer);
-    if (kind === "energy" || kind === "shop") this.timer = window.setInterval(() => this.refresh(), 1000);
+    if (kind === "energy" || kind === "shop" || kind === "tasks") this.timer = window.setInterval(() => this.refresh(), 1000);
   }
   /** Перерисовать, но не выбивать кнопку или прокрутку из-под пальца: пока её держат, ждём. */
   refresh() {
@@ -98,12 +106,7 @@ export class Windows {
   private adBtn(placement: string, label: string, act: () => void, disabled = false, cls = "") { // act помнит, что было до ролика
     return this.btn([icon("video"), label], () => { void this.h.ad(placement).then((ok) => { if (ok) act(); this.refresh(); }); }, `ad ${cls}`, disabled);
   }
-  private rewards(r: Reward) {
-    const out: Node[] = [];
-    for (const [k, ic] of [["energy", "energy"], ["coins", "coin"], ["gems", "gem"], ["stars", "star"]] as const) if (r[k]) out.push(el("span", { class: "rw" }, icon(ic), String(r[k])));
-    if (r.chest) out.push(el("span", { class: "rw" }, item(`chest:${r.chest}`)));
-    return el("span", { class: "rws" }, ...out);
-  }
+  private rewards(r: Reward) { return rewards(r, this.g.guestsOpen()); }
 
   // ───────── окна ─────────
 
@@ -171,7 +174,7 @@ export class Windows {
     const L = getLang();
     return [
       this.btn([item("hand"), t("guide.title")], () => this.open("guide"), "ad wide"),
-      el("div", { class: "tiles" }, link("book", "book", c.found.length > c.claimed.length), link("tasks", "tasks", false), link("calendar", "calendar", this.g.calendarReady())),
+      el("div", { class: "tiles" }, link("book", "book", c.found.length > c.claimed.length || this.g.albumChains().length > 0 || this.g.albumReady()), link("tasks", "tasks", this.g.racePhase() === "over"), link("calendar", "calendar", this.g.calendarReady())),
       sw("music", "menu.music", s.music, () => { s.music = !s.music; }), sw("sound", "menu.sfx", s.sfx, () => { s.sfx = !s.sfx; }),
       sw("clock", "menu.motion", !!s.reducedMotion, () => { s.reducedMotion = !s.reducedMotion; }),
       el("div", { class: "toggle" }, el("span", { class: "grow" }, t("menu.lang")), ...(["ru", "en"] as const).map((l) => el("button", { class: L === l ? "lang on" : "lang", "aria-pressed": String(L === l), onclick: () => { this.h.setLang(l); this.refresh(); } }, l === "ru" ? "Русский" : "English"))),
@@ -180,10 +183,22 @@ export class Windows {
   }
   private book() {
     const g = this.g, c = g.s.collection, total = Object.values(B.chains).reduce((a, x) => a + x.levels, 0);
-    const fresh = c.found.filter((id) => !c.claimed.includes(id));
+    const fresh = c.found.filter((id) => !c.claimed.includes(id)), full = g.albumReady();
+    // Наград может ждать сразу несколько: коралловая — первая сверху, остальные спокойные.
+    let lead = "cta"; const tone = () => { const x = lead; lead = ""; return x; };
+    /** Справа от названия цепочки: сколько собрано, кнопка награды за собранную целиком или розетка, когда награда взята. */
+    const side = (ch: string) => {
+      const p = g.chainProgress(ch);
+      return c.chains.includes(ch) ? icon("rosette") : p.found < p.total ? el("small", {}, `${p.found}/${p.total}`)
+        : this.btn([icon("rosette"), t("calendar.claim")], () => { g.claimChain(ch); }, tone());
+    };
     return [
-      el("div", { class: "sec" }, el("p", { class: "dim" }, t("book.count", { a: c.found.length, b: total })), fresh.length ? this.btn([t("book.claimAll", { n: fresh.length }), icon("gem")], () => fresh.forEach((id) => g.claimCollection(id)), "cta") : null),
-      ...Object.entries(B.chains).map(([ch, cfg]) => el("section", { class: "chain" }, el("h3", {}, t(`chain.${ch}`)), el("div", { class: "slots" }, ...Array.from({ length: cfg.levels }, (_, k) => {
+      el("div", { class: "sec" }, el("p", { class: "dim" }, t("book.count", { a: c.found.length, b: total })), fresh.length ? this.btn([t("book.claimAll", { n: fresh.length }), icon("gem")], () => fresh.forEach((id) => g.claimCollection(id)), tone()) : null),
+      // Что дают за цепочку и за весь альбом — один раз наверху, у цепочек остаётся только счёт.
+      el("div", { class: "miles" }, el("div", { class: "mile" }, el("small", {}, t("book.chain")), this.rewards(B.collection.chain)),
+        el("div", { class: c.album ? "mile got" : "mile" }, el("small", {}, t("book.album")), this.rewards(B.collection.album), c.album && icon("check", "tick"))),
+      full ? this.btn([icon("rosette"), t("book.claimAlbum")], () => { g.claimAlbum(); }, `${tone()} wide`) : null,
+      ...Object.entries(B.chains).map(([ch, cfg]) => el("section", { class: "chain" }, el("div", { class: "sec" }, el("h3", {}, t(`chain.${ch}`)), side(ch)), el("div", { class: "slots" }, ...Array.from({ length: cfg.levels }, (_, k) => {
         const id = `${ch}.${k + 1}`, has = c.found.includes(id), isNew = has && !c.claimed.includes(id);
         return el("button", { class: `slot ${has ? "" : "unknown"} ${isNew ? "new" : ""}`, "aria-label": has ? pieceName(id) : t("book.unknown"), title: has ? pieceName(id) : t("book.unknown"), disabled: !isNew, onclick: () => { g.claimCollection(id); this.refresh(); } }, item(id), isNew && icon("gem", "tick"));
       })))),
@@ -192,10 +207,28 @@ export class Windows {
   private tasks() {
     const d = this.g.s.daily, done = d.tasks.filter((x) => x.done).length;
     return [
+      this.race(), this.racing ? el("h3", {}, t("tasks.title")) : null,
       el("div", { class: "miles" }, ...B.dailyTasks.milestones.map((m, i) => el("div", { class: i < d.milestones ? "mile got" : "mile" }, el("small", {}, t("tasks.milestone", { n: m.at })), this.rewards(m.reward), i < d.milestones && icon("check", "tick")))),
       el("div", { class: "bar big" }, el("i", { style: `transform:scaleX(${done / Math.max(1, d.tasks.length)})` })),
       ...d.tasks.map((x) => el("div", { class: x.done ? "box got" : "box" }, el("div", { class: "grow" }, el("b", {}, t(`tasks.${x.id}`)), el("small", {}, `${x.progress} / ${x.goal}`)), x.done ? icon("check") : this.rewards(B.dailyTasks.reward))),
     ];
+  }
+  /** Гонка идёт, ждёт итога или уже назначена: в окне заданий ей отведён свой раздел. */
+  private get racing() { return this.g.racePhase() !== "none" || this.g.raceNextIn() > 0; }
+  /**
+   * Гонка заказов: игрок и четыре соседа из игры, очки, сколько осталось, награды за три места. Когда время вышло —
+   * место игрока и одна кнопка. Соседи — персонажи, поэтому нигде не сказано и не намекается, что это живые игроки.
+   */
+  private race() {
+    const g = this.g, phase = g.racePhase(), over = phase === "over";
+    if (phase === "none") return this.racing ? el("div", { class: "box next" }, icon("flag"), el("span", { class: "grow" }, t("race.next", { t: fmtTime(g.raceNextIn()) }))) : null;
+    const place = g.racePlace(), prize = g.raceReward(place);
+    return el("section", { class: "race" },
+      el("div", { class: "sec" }, el("h3", {}, icon(over && place === 1 ? "cup" : "flag"), t(over ? "race.over" : "race.title")), over ? el("small", {}, t("race.place", { n: place })) : el("small", { class: "left", role: "timer", "aria-label": t("race.left", { t: fmtTime(g.raceLeft()) }) }, icon("clock"), fmtTime(g.raceLeft()))),
+      over ? null : el("small", {}, t("race.about")),
+      el("ol", {}, ...g.raceTable().map((r) => el("li", { class: r.me ? "me" : "" }, el("b", { class: `pl p${r.place}` }, String(r.place)), el("span", { class: "grow" }, t(r.me ? "race.me" : `race.rival.${r.id}`)),
+        el("b", { class: "pts" }, String(r.points)), this.rewards(g.raceReward(r.place) ?? {})))),
+      over ? this.btn([t(prize ? "calendar.claim" : "energy.ok"), ...(prize ? [this.rewards(prize)] : [])], () => { g.claimRace(); }, "cta wide") : null);
   }
   private calendar() {
     const c = this.g.s.calendar, ready = this.g.calendarReady();
@@ -223,6 +256,9 @@ export class Windows {
       el("h3", {}, t("guide.extra")),
       box("chests", [item("chest:wood"), item("chest:gold"), item("coins.3"), item("gems.2")], { m: B.chests.gold!.openSec / 60 }),
       box("bubble", [item("tools.4"), icon("gem")], { s: B.bubble.lifeSec }),
+      box("album", [icon("rosette", "one")]),
+      box("race", [icon("flag", "one")]),
+      box("guests", [icon("lights", "one")]),
       this.h.cloud() ? null : box("save", [icon("check", "one")]),
       this.btn([t("guide.play")], () => this.close(), "cta wide"))];
   }

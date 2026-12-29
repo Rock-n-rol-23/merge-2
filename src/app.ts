@@ -10,7 +10,7 @@ import { track } from "./services/analytics";
 import { DING_MS, GameAudio } from "./services/audio";
 import { bump, center, el, icon, item, pulse, setAtlases } from "./ui/dom";
 import { Hud, OrdersBar } from "./ui/hud";
-import { Windows, itemCard } from "./ui/windows";
+import { Windows, itemCard, rewards } from "./ui/windows";
 import { BoardView } from "./view/board";
 import { Fx, type Pt } from "./view/fx";
 import { DESK_COL, computeLayout, type Layout } from "./view/layout";
@@ -89,6 +89,7 @@ export class App {
     const carried: unknown = history.state?.save;
     if (carried) history.replaceState(null, "");
     const save = pickSave(pickSave(sanitizeSave(this.readLocal(), this.now()), sanitizeSave(carried, this.now())), sanitizeSave(cloud.ok ? cloud.save : null, this.now()));
+    const seen = save?.lastSeenAt ?? 0; // до запуска правил: они сразу двигают это время
     this.g = new Game(save, this.now, (Math.random() * 2 ** 32) >>> 0);
     const s = this.g.s;
     s.stats.sessions++;
@@ -111,7 +112,13 @@ export class App {
     // Подсказка про первый сундук считается по сохранению: игру могли закрыть раньше, чем её показали.
     // Она ждёт конца сцены и возврата на поле, как любая новость.
     const chestTip = () => { if (this.g.chestTipDue()) this.toast(t("toast.chestHint"), true); };
-    if (this.pendingScene()) this.queue.push(() => void this.goManor().then(() => this.playScenes()).then(chestTip)); else chestTip();
+    // Кто закончил усадьбу до обновления, один раз видит карточку «Маяк принимает гостей» там же, в усадьбе.
+    if (this.pendingScene() || this.guestsDue()) this.queue.push(() => void this.goManor().then(() => this.playScenes()).then(chestTip)); else chestTip();
+    // Гонка могла начаться или закончиться, пока игра была закрыта: правила узнали об этом раньше, чем экран начал слушать.
+    // Напоминание об итоге приходит при каждом входе, пока его не забрали, а в счёт событий конец гонки идёт один раз.
+    const race = s.race, phase = this.g.racePhase();
+    if (phase === "run" && race.startAt > seen) this.onRace("start");
+    if (phase === "over") this.onRace("end", race.endAt > seen);
     setInterval(() => this.second(), 1000);
     setInterval(() => this.pump(), 200);
     void this.manor.preload(this.zoneNow());
@@ -236,12 +243,18 @@ export class App {
       const s = this.g.s;
       this.board.sync();
       this.hud.update(this.reduced); this.orders.update(this.reduced); this.drawCard();
-      // Пока звезда летит, кнопка усадьбы не загорается: «готово» она показывает, когда звезда долетела.
-      this.manorBtn.classList.toggle("ready", this.g.canRepair() && (!this.flights || this.manorBtn.classList.contains("ready")));
-      let b = this.manorBtn.querySelector(".stars");
-      if (!b) this.manorBtn.append((b = el("b", { class: "stars" }, icon("star"), el("span"))));
-      const next = this.g.nextTask();
-      b.querySelector("span")!.textContent = this.flights ? b.querySelector("span")!.textContent : `${s.wallet.stars}${next ? "/" + next.stars : ""}`;
+      // Пока есть что чинить, кнопка усадьбы считает звёзды, после последнего ремонта — огоньки до следующего уровня гостеприимства.
+      // Пока звезда летит, кнопка не загорается: «готово» она показывает, когда звезда долетела.
+      const next = this.g.nextTask(), cur = next ? "star" : "lights", can = next ? this.g.canRepair() : this.g.canWelcomeGuests();
+      this.manorBtn.classList.toggle("ready", can && (!this.flights || this.manorBtn.classList.contains("ready")));
+      let b = this.manorBtn.querySelector<HTMLElement>(".stars");
+      if (b?.dataset.cur !== cur) {
+        b?.remove(); this.manorBtn.append((b = el("b", { class: "stars", "data-cur": cur }, icon(cur), el("span"))));
+        // Число огоньков длиннее, чем число звёзд: на телефоне фонарь стоит на самой кнопке вместо домика, а рядом только число.
+        this.manorBtn.querySelector(":scope>.ic")!.replaceWith(icon(next ? "manor" : "lights"));
+      }
+      const num = b!.querySelector("span")!;
+      if (!this.flights || !num.textContent) num.textContent = next ? `${s.wallet.stars}/${next.stars}` : `${s.wallet.lights}/${this.g.guestPrice()}`;
       // На большом экране кнопка усадьбы — картинка места, которая теплеет с каждым ремонтом.
       const zone = this.zoneNow(), zt = TASKS.filter((x) => x.zone === zone);
       this.manorBtn.style.cssText = `--old:url("${this.manor.url(`${zone}_old`)}");--new:url("${this.manor.url(`${zone}_new`)}");--warm:${zt.filter((x) => s.manor.done.includes(x.id)).length / (zt.length || 1)}`;
@@ -378,9 +391,16 @@ export class App {
         if (e.state === "noEnergy") { this.audio.empty(); track("energy_empty", { n: this.g.s.stats.energyEmpty, rewarded_left: this.ads.available ? this.g.rewardedEnergyLeft() : 0, near_goal: this.g.nearOrder()?.left ?? 0 }); if (!this.queue.includes(this.askEnergy)) this.queue.push(this.askEnergy); }
         break;
       case "wallet": this.onWallet(e); break;
-      case "order": this.onOrder(e.cells.map((i) => this.board.global(i)), e.order.items, e.order.id); track("order_complete", { diff: e.order.diff, coins: e.order.coins, stars: e.order.stars }); break;
+      case "lights":
+        track(e.delta > 0 ? "currency_source" : "currency_sink", { cur: "lights", amount: Math.abs(e.delta), reason: e.reason });
+        if (e.delta > 0 && this.hud) this.toManorCount("lights", e.delta, this.rewardFrom ?? this.middle());
+        break;
+      case "guests": track("guests_level", { level: e.level }); break;
+      case "race": this.onRace(e.phase); break;
+      case "album": track("album_reward", { chain: e.chain ?? "all" }); break;
+      case "order": this.onOrder(e.cells.map((i) => this.board.global(i)), e.order.items, e.order.id); track("order_complete", { diff: e.order.diff, coins: e.order.coins, stars: e.order.stars, lights: e.order.lights ?? 0 }); break;
       case "level": this.queue.push(() => { this.audio.level(); this.open("level", e); }); track("level_up", { level: e.level }); break;
-      case "unlock": if (e.what === "generator") this.toast(t("toast.newGenerator", { name: t(`gen.${e.id}`) }), true); break;
+      case "unlock": if (e.what === "generator") this.toast(t("toast.newGenerator", { name: t(`gen.${e.id}`) }), true); else if (e.what === "guests") track("guests_open"); break;
       case "toast": this.toast(t(e.key, e.vars), e.key === "toast.dailyDone" || e.key === "toast.chestHint"); break;
       case "ftue": track("ftue_step", { step: e.step }); this.board.stopHand(); break;
       case "task": track("repair", { task: e.taskId, chapter: e.chapter }); break;
@@ -407,18 +427,38 @@ export class App {
   private onWallet(e: Extract<GameEvent, { t: "wallet" }>) {
     if (e.reason !== "regen" && e.reason !== "tap") track(e.delta > 0 ? "currency_source" : "currency_sink", { cur: e.cur, amount: Math.abs(e.delta), reason: e.reason });
     if (e.delta <= 0 || e.reason === "regen" || !this.hud) return;
-    const from = e.at !== undefined ? this.board.global(e.at) : this.rewardFrom ?? { x: this.L.frame.w / 2, y: this.L.frame.h * 0.5 };
-    const star = e.cur === "stars", target = star ? (this.screen === "board" ? this.manorBtn : this.head) : this.hud.counters[e.cur as "coins"].root;
-    // Звезда летит в счётчик звёзд, а не в середину кнопки: на большом экране кнопка усадьбы — целая картинка.
-    const goal = (star && target.querySelector(".stars")) || target;
-    if (!star) this.hud.counters[e.cur as "coins"].expect(); else this.flights++;
-    const n = this.reduced ? 1 : star ? e.delta : Math.min(7, Math.max(3, Math.round(Math.sqrt(e.delta) + 1)));
-    this.fx.fly(this.st.ui.tex(CUR_ICON[e.cur]), from, center(goal, this.frame), n, star ? 40 : 28, (_, last) => {
+    const from = e.at !== undefined ? this.board.global(e.at) : this.rewardFrom ?? this.middle();
+    if (e.cur === "stars") { this.toManorCount("star", e.delta, from); return; }
+    const chip = this.hud.counters[e.cur];
+    chip.expect();
+    const n = this.reduced ? 1 : Math.min(7, Math.max(3, Math.round(Math.sqrt(e.delta) + 1)));
+    this.fx.fly(this.st.ui.tex(CUR_ICON[e.cur]), from, center(chip.root, this.frame), n, 28, (_, last) => {
       this.audio.ding(e.cur);
-      // Каждая долетевшая иконка — короткий отклик счётчика или кнопки усадьбы, в ритме звона: не чаще раза в DING_MS.
-      if (star) pulse(target, this.reduced, 1.12, 160, DING_MS); else this.hud.counters[e.cur as "coins"].hit(this.reduced, DING_MS);
-      if (star) { if (last) { this.flights--; this.refresh(); } } else if (last) { this.hud.counters[e.cur as "coins"].arrive(); this.hud.update(this.reduced); }
+      // Каждая долетевшая иконка — короткий отклик счётчика в ритме звона: не чаще раза в DING_MS.
+      chip.hit(this.reduced, DING_MS);
+      if (last) { chip.arrive(); this.hud.update(this.reduced); }
     });
+  }
+  private middle(): Pt { return { x: this.L.frame.w / 2, y: this.L.frame.h * 0.5 }; }
+  /**
+   * Звёзды и огоньки летят в свой счётчик: на поле он на кнопке «Усадьба», на экране усадьбы — в шапке. Кнопка целиком
+   * не цель: на большом экране это картинка. Число меняется, когда долетела последняя.
+   */
+  private toManorCount(ic: "star" | "lights", n: number, from: Pt) {
+    const board = this.screen === "board", goal = (board ? this.manorBtn.querySelector(".stars") : this.head.querySelector(".purse")) ?? this.manorBtn;
+    this.flights++;
+    this.fx.fly(this.st.ui.tex(ic), from, center(goal, this.frame), this.reduced ? 1 : n, 40, (_, last) => {
+      this.audio.ding("stars");
+      pulse(board ? this.manorBtn : goal, this.reduced, 1.12, 160, DING_MS);
+      if (last) { this.flights--; this.refresh(); if (!board) this.drawManor(); }
+    });
+  }
+  /** Гонка началась или закончилась: одна строка, когда игрок на поле и не занят. Таблица и награда — в окне заданий. */
+  private onRace(phase: "start" | "score" | "end" | "claim", fresh = true) {
+    const { n, points } = this.g.s.race;
+    if (phase === "start") { track("race_start", { n }); this.toast(t("toast.race"), true); }
+    if (phase === "end") { if (fresh) track("race_end", { n, points, place: this.g.racePlace() }); this.toast(t("toast.raceOver"), true); }
+    if (phase === "claim") track("race_claim", { n, place: this.g.racePlace() });
   }
   private onOrder(from: Pt[], items: string[], id: number) {
     const card = this.orders.card(id), to = card ? center(card, this.frame) : { x: this.L.frame.w / 2, y: this.L.orders.y + 40 };
@@ -557,15 +597,14 @@ export class App {
     this.head.replaceChildren(
       el("button", { class: "round", "aria-label": t("nav.board"), onclick: () => { this.audio.ui(); this.goBoard(); } }, icon("back")),
       el("div", { class: "grow" }, el("small", {}, `${t("manor.chapter", { n: chapter.id })}. ${t(`chapter.${chapter.id}.title`)}`), el("h1", {}, t(`zone.${this.viewZone}`))),
-      el("span", { class: "purse" }, icon("star"), el("b", {}, String(g.s.wallet.stars))));
+      el("span", { class: "purse" }, icon(next ? "star" : "lights"), el("b", {}, String(next ? g.s.wallet.stars : g.s.wallet.lights))));
     const strip = el("div", { class: "zones" }, ...chapter.zones.map((z) => {
       const zt = TASKS.filter((x) => x.zone === z.id), n = zt.filter((x) => g.s.manor.done.includes(x.id)).length, open = n > 0 || z.id === next?.zone;
       return el("button", { class: `zone ${z.id === this.viewZone ? "on" : ""}`, disabled: !open, onclick: () => { if (this.manor.playing) return; this.audio.ui(); this.viewZone = z.id; void this.manor.show(z.id, g.s.manor.done); this.drawManor(); } },
         el("span", {}, t(`zone.${z.id}`)), open ? el("small", {}, n === zt.length ? icon("check") : `${n}/${zt.length}`) : item("lock"));
     }));
     let main: HTMLElement;
-    const back = el("button", { class: "btn", onclick: () => { this.audio.ui(); this.goBoard(); } }, t("nav.board"));
-    if (!next) main = el("div", { class: "task" }, el("div", { class: "grow" }, el("b", {}, t("manor.allDone"))), back);
+    if (!next) main = this.guestCard();
     else {
       const ok = g.canRepair(), miss = next.stars - g.s.wallet.stars;
       main = el("div", { class: "task" }, icon("hammer", "mid"),
@@ -574,6 +613,36 @@ export class App {
         ok ? el("button", { class: "btn cta repair", onclick: () => void this.repair(next.id) }, t("manor.repair")) : el("button", { class: "btn cta", onclick: () => { this.audio.ui(); this.goBoard(); } }, t("manor.earn")));
     }
     this.panel.replaceChildren(main, strip);
+  }
+  /**
+   * После последнего ремонта на месте задачи — «Маяк принимает гостей»: уровень гостеприимства, огоньки до следующего
+   * и награда за него в конце полосы. Огоньков не хватает — кнопка ведёт к заказам, как и у ремонта.
+   */
+  private guestCard() {
+    const g = this.g, have = g.s.wallet.lights, price = g.guestPrice(), ok = g.canWelcomeGuests();
+    return el("div", { class: "task guests" },
+      el("div", { class: "grow" }, el("small", {}, t("guests.level", { n: g.s.guests.level })), el("b", {}, t("guests.title"))),
+      ok ? el("button", { class: "btn cta welcome", onclick: () => this.welcome() }, t("guests.go"))
+        : el("button", { class: "btn cta", onclick: () => { if (performance.now() < this.guestLock) return; this.audio.ui(); this.goBoard(); } }, t("manor.earn")),
+      el("div", { class: "prog" }, el("span", { class: ok ? "rw" : "rw miss" }, icon("lights"), `${have}/${price}`),
+        el("span", { class: "bar big" }, el("i", { style: `transform:scaleX(${Math.min(1, have / price)})` })), rewards(g.guestReward(), true)));
+  }
+  /** Второе нажатие двойного щелчка не берёт следующий уровень и не уводит на поле: кнопка под пальцем уже другая. */
+  private guestLock = 0;
+  private welcome() {
+    if (this.manor.playing || this.inDialog || performance.now() < this.guestLock) return;
+    this.audio.unlock();
+    const b = this.panel.querySelector(".welcome");
+    this.rewardFrom = b ? center(b, this.frame) : null;
+    const r = this.g.welcomeGuests();
+    this.rewardFrom = null;
+    if (!r) return;
+    this.guestLock = performance.now() + 600;
+    this.audio.level();
+    this.drawManor();
+    pulse(this.panel.querySelector(".guests small")!, this.reduced, 1.12);
+    // Сундук встал на поле, а поля сейчас не видно.
+    if (r.chest) this.toast(t("toast.chestWaits"));
   }
   private async repair(id: string) {
     if (this.manor.playing || this.inDialog) return;
@@ -637,9 +706,16 @@ export class App {
       if (id === "porch.door") track("ftue_hook");
       this.inDialog = false;
     }
+    if (this.guestsDue()) {
+      this.inDialog = true; this.playState(); this.tuckPanel(true);
+      await this.bigCard("coast", icon("lights", "big"), el("h2", {}, t("guests.title")), el("p", {}, t("guests.intro")));
+      this.g.sceneSeen("guests"); this.inDialog = false;
+    }
     this.dialog.hidden = true; this.playState();
     this.tuckPanel(false);
   }
+  /** Пора один раз рассказать про гостей: ремонты кончились, а карточку игрок ещё не видел. */
+  private guestsDue() { return this.g.guestsOpen() && !this.g.s.story.seen.includes("guests"); }
   /** На время разговора панель задачи уходит и не ловит нажатий: портрет и реплика ничего под собой не обрезают. */
   private tuckPanel(on: boolean) { this.frame.classList.toggle("talking", on); this.panel.inert = on || this.screen !== "manor"; }
   private talk(id: string): Promise<void> {
@@ -660,11 +736,16 @@ export class App {
       show();
     });
   }
-  private chapterCard(n: number): Promise<void> {
+  private chapterCard(n: number) {
+    return this.bigCard(n === 1 ? "night" : "coast", el("small", {}, t("manor.chapter", { n })), el("h2", {}, t(`chapter.${n}.title`)), el("p", {}, t(`chapter.${n}.cliff`)),
+      ...(this.g.nextTask() ? [] : [el("small", {}, t("manor.tbc"))]));
+  }
+  /** Карточка на весь экран: конец главы и начало «Маяк принимает гостей». Закрывает её только кнопка. */
+  private bigCard(bg: string, ...body: Node[]): Promise<void> {
     return new Promise((res) => {
-      this.dialog.className = "dialog tbc"; this.dialog.style.backgroundImage = `url("${ASSET(n === 1 ? "bg/night.webp" : "bg/coast.webp")}")`;
-      this.dialog.replaceChildren(el("div", { class: "end" }, el("small", {}, t("manor.chapter", { n })), el("h2", {}, t(`chapter.${n}.title`)), el("p", {}, t(`chapter.${n}.cliff`)),
-        el("button", { class: "btn cta wide" }, this.g.nextTask() ? t("manor.continue") : t("manor.tbc"))));
+      this.dialog.className = "dialog tbc"; this.dialog.style.backgroundImage = `url("${ASSET(`bg/${bg}.webp`)}")`;
+      this.dialog.replaceChildren(el("div", { class: "end" }, ...body, el("button", { class: "btn cta wide" }, t("manor.continue"))));
+      this.dialog.hidden = false;
       this.audio.restore();
       (this.dialog.querySelector("button") as HTMLElement).focus({ preventScroll: true });
       this.dialog.onclick = (e) => { if (!(e.target as Element).closest("button")) return; this.dialog.onclick = null; this.audio.ui(); res(); };

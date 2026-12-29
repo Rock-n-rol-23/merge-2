@@ -1317,6 +1317,23 @@ describe("после финала", () => {
     give(g, g.s.orders[0]!);
     expect(task.progress, "сверх цели не считается").toBe(swap.goal);
   });
+  it("звезда за задания дня: до финала — звезда, после финала — огонёк, потому что звёзды больше не нужны", () => {
+    const M = B.dailyTasks.milestones, at = M.findIndex((m) => m.reward.stars), stars = M[at]!.reward.stars!;
+    expect(at, "в balance.json есть награда дня со звездой").toBeGreaterThanOrEqual(0);
+    for (const over of [false, true]) {
+      const { g } = over ? finished(6) : game(6), seen = events(g), had = { ...g.s.wallet };
+      // Все задания дня, кроме одного, уже сделаны; последнее закрывает заказ или слияние.
+      g.s.daily.milestones = at;
+      g.s.daily.tasks = Array.from({ length: M[at]!.at }, (_, i) => ({ id: i ? "tap" : "sell", goal: 1, progress: i ? 1 : 0, done: !!i }));
+      const cell = g.s.board.findIndex((c) => c.s === 0 && !c.p?.id.startsWith("gen:"));
+      g.s.board[cell]!.p = { uid: ++g.s.uidSeq, id: "tools.3" };
+      expect(g.sell(cell, true)).toBe(true);
+      expect(g.s.daily.milestones, "награда дня выдана").toBe(at + 1);
+      expect(g.s.wallet.stars - had.stars).toBe(over ? 0 : stars);
+      expect(g.s.wallet.lights - had.lights).toBe(over ? stars : 0);
+      expect(seen.filter((e) => e.t === "lights")).toEqual(over ? [{ t: "lights", delta: stars, reason: "daily_milestone" }] : []);
+    }
+  });
   it("глава 4 — заготовка: выключена и в игру не входит", () => {
     const draft = balanceRaw.chapters.find((c) => "draft" in c && c.draft)!;
     expect(draft, "в balance.json есть место под главу 4").toBeTruthy();

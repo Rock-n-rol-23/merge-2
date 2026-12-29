@@ -52,18 +52,21 @@ export class Hud {
     const e = chip("energy", "energy", on.energy, this.timer), c = chip("coins", "coin", on.shop), m = chip("gems", "gem", on.shop);
     e.root.append(this.bar);
     this.counters = { energy: e.c, coins: c.c, gems: m.c };
-    this.level = el("b"); this.ring = el("button", { class: "level", onclick: on.level }, this.level);
+    this.level = el("b"); this.ring = el("button", { class: "level", onclick: on.level }, this.level, icon("flag", "mark"));
     this.root = el("header", { class: "hud" }, this.ring, e.root, c.root, m.root, (this.menu = el("button", { class: "round", "aria-label": t("hud.menu"), onclick: on.menu }, icon("settings"))));
     this.update(false);
   }
   update(reduced: boolean) {
     const s = this.g.s, need = xpForLevel(s.player.level);
     this.level.textContent = String(s.player.level);
-    this.ring.setAttribute("aria-label", t("hud.level", { n: s.player.level }));
+    // Кружок уровня открывает задания: пока идёт гонка, на нём флажок, а когда ждёт её итог — ещё и точка.
+    const race = this.g.racePhase();
+    this.ring.classList.toggle("racing", race !== "none"); this.ring.classList.toggle("dotted", race === "over");
+    this.ring.setAttribute("aria-label", t("hud.level", { n: s.player.level }) + (race === "none" ? "" : `. ${t(race === "over" ? "race.over" : "race.title")}`));
     this.ring.style.setProperty("--p", String(Math.min(1, s.player.xp / need)));
     for (const k of ["energy", "coins", "gems"] as const) this.counters[k].set(s.wallet[k], reduced);
     // Точка на меню: в книге или календаре ждёт награда.
-    this.menu.classList.toggle("dotted", s.ftue.done && (s.collection.found.length > s.collection.claimed.length || this.g.calendarReady()));
+    this.menu.classList.toggle("dotted", s.ftue.done && (s.collection.found.length > s.collection.claimed.length || this.g.albumChains().length > 0 || this.g.albumReady() || this.g.calendarReady()));
     const full = s.wallet.energy >= B.energy.cap;
     this.timer.textContent = full ? "" : fmtTime(this.g.energyNextIn());
     this.timer.hidden = full;
@@ -91,7 +94,8 @@ export class OrdersBar {
     this.root.classList.toggle("four", list.length > 3);
     for (const o of list) {
       const cells = this.g.orderCells(o), have = o.items.map((id) => this.g.s.board.some((c) => c.s === 0 && c.p?.id === id && !c.p.bubbleUntil));
-      const key = have.join() + !!cells;
+      // Награда может смениться у заказа, который уже на панели: после последнего ремонта вместо звёзд дают огоньки.
+      const [prize, count] = o.lights ? ["lights", o.lights] : o.stars > 0 ? ["star", o.stars] : ["", 0], key = [have.join(), !!cells, prize, count].join();
       let c = this.cards.get(o.id);
       if (!c) {
         const n = el("button", { class: `order n${o.items.length} ${o.slot === 3 ? "bonus" : ""}`, onclick: () => this.deliver(o.id, n) });
@@ -105,14 +109,14 @@ export class OrdersBar {
       if (c.key !== key) {
         const fresh = !c.key;
         c.key = key;
-        const reward = el("span", { class: "reward" }, icon("coin"), String(o.coins), o.stars > 0 && icon("star"), o.stars > 0 && String(o.stars));
+        const reward = el("span", { class: "reward" }, icon("coin"), String(o.coins), prize && icon(prize), prize && String(count));
         c.el.classList.toggle("ready", !!cells);
         c.el.setAttribute("aria-label", `${o.items.map(pieceName).join(", ")}. ${cells ? t("order.deliver") : ""}`);
         c.el.replaceChildren(
           el("img", { class: "who", src: ASSET(`portraits/${o.who}_${MOOD[o.who]}.webp`), alt: "", draggable: "false" }),
           el("span", { class: "wants" }, ...o.items.map((id, i) => el("span", { class: have[i] ? "want have" : "want" }, item(id), have[i] && icon("check", "tick")))),
-          cells ? el("span", { class: "go" }, el("span", { class: "word" }, t("order.deliver")), o.stars > 0 && icon("star"), o.stars > 0 && el("span", { class: "cnt" }, String(o.stars))) : reward,
-                  );
+          cells ? el("span", { class: "go" }, el("span", { class: "word" }, t("order.deliver")), prize && icon(prize), prize && el("span", { class: "cnt" }, String(count))) : reward,
+        );
         if (o.expiresAt) (cells ? c.el.querySelector(".go")! : reward).prepend(el("small", { class: "ttl" }));
         // Заказ на глазах стал выполнимым: мягкое зелёное свечение по контуру и один пульс «Доставить».
         // Дальше карточка спокойна до подсказки бездействия. Новая карточка и так въезжает, ей это не нужно.

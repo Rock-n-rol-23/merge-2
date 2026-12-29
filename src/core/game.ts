@@ -239,7 +239,8 @@ export class Game {
     if (r.energy) this.earn("energy", r.energy, reason);
     if (r.coins) this.earn("coins", r.coins, reason);
     if (r.gems) this.earn("gems", r.gems, reason);
-    if (r.stars) this.earn("stars", r.stars, reason);
+    // Звёзды нужны только для ремонтов: после финала звезда из награды приходит огоньком, а не копится без дела.
+    if (r.stars) { if (this.guestsOpen()) this.lights(r.stars, reason); else this.earn("stars", r.stars, reason); }
     if (r.chest) this.give(this.make(`chest:${r.chest}`));
     if (r.noAds) this.s.purchases.noAds = true;
   }
