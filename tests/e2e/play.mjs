@@ -530,9 +530,10 @@ const tests = {
         await home(); const c = await mid(p, ".n-manor"), hits = await feed(p, [["down", 71, c, 0], ["up", 71, c, 1], 300, ["down", 72, c, 300], ["up", 72, c, 301], 50, key ? ["click", 71, c, 1] : ["click", 71, c], "manor", ...(key ? ["key"] : []), ["click", 72, c]], key); await p.waitForTimeout(500); const v = await now();
         ok(v.screen === "manor" && /\bzone\b/.test(hits[1]) && v.now === v.due, `${at}: два касания «Усадьба», ${key ? "между щелчками нажали клавишу" : "метки щелчков позже обоих касаний"}: открыто ${v.now}, а ремонт в ${v.due}`);
       }
-      {
-        await home(); const c = await mid(p, ".n-manor"), hits = await feed(p, [["down", 71, c, 0], ["up", 71, c, 1], ["click", 71, c, 1], "manor", ["busy", 3400], ["down", 72, c, 300], ["up", 72, c, 301], ["click", 72, c, 301]]); await p.waitForTimeout(500); const v = await now();
-        ok(v.screen === "manor" && /\bzone\b/.test(hits[1]) && v.now === v.due, `${at}: страница висела 3,4 с, второе касание «Усадьба» дошло после: открыто ${v.now}, а ремонт в ${v.due}`);
+      // Второе касание дошло через 3,4 с и 6 с. Страница либо висела, либо просто не успевала: таймеры шли, а касание ждало в очереди.
+      for (const [why, late] of [["висела", ["busy", 3400]], ["не успевала", 3400], ["не успевала", 6000]]) {
+        await home(); const c = await mid(p, ".n-manor"), hits = await feed(p, [["down", 71, c, 0], ["up", 71, c, 1], ["click", 71, c, 1], "manor", late, ["down", 72, c, 300], ["up", 72, c, 301], ["click", 72, c, 301]]); await p.waitForTimeout(500); const v = await now();
+        ok(v.screen === "manor" && /\bzone\b/.test(hits[1]) && v.now === v.due, `${at}: страница ${why} ${(late[1] ?? late) / 1000} с, второе касание «Усадьба» дошло после: открыто ${v.now}, а ремонт в ${v.due}`);
       }
       // Щелчки опоздали у двух касаний в разных местах: первое отброшено, второе настоящее. Каждый щелчок узнаёт своё.
       {
