@@ -8,7 +8,7 @@ import type { CloudLoad, PlatformAdapter } from "./platform/adapter";
 import { Ads } from "./services/ads";
 import { track } from "./services/analytics";
 import { DING_MS, GameAudio } from "./services/audio";
-import { bump, center, el, icon, item, pulse, setAtlases } from "./ui/dom";
+import { bump, center, el, holding, icon, item, pulse, setAtlases } from "./ui/dom";
 import { Hud, OrdersBar } from "./ui/hud";
 import { Windows, itemCard, rewards } from "./ui/windows";
 import { BoardView } from "./view/board";
@@ -35,10 +35,14 @@ const HD_SCENE = 1000;
 const ADMIRE_MS = 1000;
 /** Через сколько на карточке во весь экран появляется и начинает слушать «Дальше». */
 const CARD_MS = 800;
+/** Сколько самое большее ждём, пока площадка откроет рекламу между делами. */
+const AD_HOLD_MS = 1200;
 /** Новость для поля. still — верна ли она до сих пор: пока ждала, игрок мог сам всё сделать. */
 interface News { text: string; still?: () => boolean }
 const scenes = story.scenes as Record<string, { who: string; mood: string }[]>;
 const chapterEnd = story.chapterEnd as Record<string, string>;
+/** Первая глава кончается ночью у маяка, остальные — на закате. */
+const chapterPic = (chapter: number) => (chapter === 1 ? "night" : "coast");
 const CUR_ICON: Record<Currency, string> = { energy: "energy", coins: "coin", gems: "gem", stars: "star" };
 
 export class App {
@@ -152,10 +156,12 @@ export class App {
       setLang: (l) => { g.s.settings.lang = l; setLang(l); this.relabel(); this.persist(); },
       toast: (k) => this.toast(t(k)), sound: () => this.audio.ui(),
       storable: () => { const i = this.board.selected; return this.g.canStore(i) ? this.g.cell(i)!.p!.id : null; }, putAway: () => { this.storeAt(this.board.selected); }, cloud: () => this.pf.id !== "standalone",
-      closed: (k) => { this.refresh(); this.playState(); if (k === "shop") void this.ads.interstitial("shop_exit"); },
+      closed: (k) => { this.refresh(); this.playState(); if (k === "shop") void this.adBreak("shop_exit"); },
     });
     this.frame.append(this.win.root);
     this.host.append(this.frame);
+    // Картина на всё окно слушает нажатия и за краем рамки: разговор идёт дальше, куда бы игрок ни нажал.
+    document.querySelector<HTMLElement>(".scenery")?.addEventListener("click", () => { if ("vista" in document.body.dataset) this.dialog.click(); });
     this.board = new BoardView(this.st, this.fx, g, this.hit, {
       select: () => { this.askSell = 0; this.drawCard(); }, tap: (i, dbl) => this.tapPiece(i, dbl), dropOutside: (i) => this.storeAt(i), overOutside: (i, p, out) => this.overStorage(i, p, out),
       busy: () => this.screen !== "board" || this.win.isOpen || this.inDialog, pick: () => { this.audio.pick(); this.bottom.classList.remove("focus"); }, put: () => this.audio.put(),
@@ -197,7 +203,7 @@ export class App {
     this.frame.classList.toggle("stack", side && L.panel.h >= 480);
     // Низкая карточка заказа (маленький телефон стоя): предметы срочного заказа уходят под время.
     this.orders.root.classList.toggle("low", !side && L.orders.h < 100);
-    this.scenery(L);
+    this.scenery(L); this.vista();
     put(this.hud.root, L.hud); put(this.orders.root, L.orders); put(this.hit, L.board); put(this.bottom, L.bottom);
     put(this.head, L.mode === "wide" ? { x: L.panel.x, y: L.panel.y + 48, w: L.panel.w, h: 58 } : { x: 0, y: L.hud.y + L.hud.h, w: L.frame.w, h: L.scene.y - L.hud.y - L.hud.h - 4 });
     put(this.panel, L.mode === "wide" ? { ...L.panel, y: L.panel.y + 106, h: L.panel.h - 106 } : L.panel);
@@ -215,13 +221,26 @@ export class App {
     const s = document.querySelector<HTMLElement>(".scenery");
     if (!s) return;
     const iw = innerHeight * SIDE_ASPECT, strip = L.frame.x, at = (k: number) => Math.round(Math.min(0, strip / 2 - iw * k));
-    s.style.cssText = `--iw:${Math.round(iw)}px;--lx:${at(SIDE_MANOR)}px;--rx:${at(SIDE_LIGHT)}px`;
+    // --vs: во сколько раз картины вырастают, когда вдвоём занимают всё окно (карточка главы). Очень широкое окно оставляет между ними просто море.
+    s.style.cssText = `--iw:${Math.round(iw)}px;--lx:${at(SIDE_MANOR)}px;--rx:${at(SIDE_LIGHT)}px;--vs:${Math.min(1.9, Math.max(1, innerWidth * 0.55 / iw)).toFixed(3)}`;
   }
   /** Разговор встаёт относительно картинки зоны: над панелью задачи, а если панель сбоку — поверх самой картинки (правила в style.css). */
   private placeDialog(L: Layout) {
     const s = L.scene, st = this.frame.style;
     this.frame.classList.toggle("sidepanel", L.panel.x >= s.x + s.w - 1 || L.panel.x + L.panel.w <= s.x + 1);
     for (const k of ["x", "y", "w", "h"] as const) st.setProperty(`--scene-${k}`, `${s[k]}px`);
+  }
+  /** Картина под разговором и карточкой главы. На большом экране она занимает всё окно, а рамка игры растворяется (style.css, data-vista). */
+  private pic: "" | "night" | "coast" = "";
+  private vista(pic = this.pic) {
+    this.pic = pic;
+    const d = document.body.dataset;
+    if (pic && this.L.air > 0) { d.vista = ""; d.pic = this.L.mode === "wide" ? pic : `${pic}-tall`; } else delete d.vista;
+  }
+  /** Картина конца главы: грузится, пока идёт ремонт. Перед самой сценой её ждём не дольше полутора секунд. */
+  private loadPic(chapter: number) {
+    const im = new Image(), pic = chapterPic(chapter); im.src = ASSET(`bg/${pic === "night" && this.L.mode === "wide" ? "night_wide" : pic}.webp`);
+    return Promise.race([im.decode().catch(() => {}), new Promise<void>((r) => setTimeout(r, 1500))]);
   }
   private showScreen() {
     const m = this.screen === "manor";
@@ -330,7 +349,7 @@ export class App {
     }
     delete this.card.dataset.tip;
     const kids = itemCard(this.g, this.board.selected, { do: (n) => this.cardAction(n), ads: this.ads?.available ?? false, ask, gap }).filter((x): x is Node => !!x);
-    if (this.card.querySelector("button:active")) return;
+    if (this.press.held) return;
     this.card.replaceChildren(...kids);
     // Рядом с «Вернуть» вопросу «Продать?» бывает тесно. Обрезанным его не показываем: остаются причина и два ответа.
     const q = ask && (undo || gap) ? this.card.querySelector(".txt small") : null;
@@ -515,7 +534,8 @@ export class App {
     void this.fx.flyOne(this.st.items.tex(p.id), at, center(this.storageBtn, this.frame), this.L.board.cell, 18).then(() => bump(this.storageBtn, this.reduced));
     return true;
   }
-  private cardLock = 0;
+  private cardLock = 0; private undoLock = 0;
+  private press = holding(this.card, () => this.drawCard());
   /** uid предмета, про продажу которого игра переспросила. */
   private askSell = 0;
   /** Когда выйдет время отмены, показанной в карточке: так истёкшую отмену отличаем от снятой действием игрока. */
@@ -524,9 +544,10 @@ export class App {
   /** До этого времени после истёкшей отмены карточка держит ширину и пустое место на месте «Вернуть». */
   private holdUntil = 0;
   private cardAction(name: string) {
-    // Кнопки меняются на месте: второе нажатие двойного щелчка попало бы уже в другую, платную.
-    const now = performance.now(); if (now < this.cardLock) return;
-    this.cardLock = now + 700; setTimeout(() => this.drawCard(), 720);
+    // Кнопки меняются на месте: второе нажатие двойного щелчка попало бы уже в другую, платную. «Вернуть» бесплатна
+    // и нужна сразу после промаха, поэтому она пропускает только сам двойной щелчок.
+    const now = performance.now(); if (now < (name === "undo" ? this.undoLock : this.cardLock)) return;
+    this.cardLock = now + 700; this.undoLock = now + 350; setTimeout(() => this.drawCard(), 720);
     this.audio.unlock();
     const i = this.board.selected, g = this.g, p = g.cell(i)?.p, uid = p?.uid;
     const same = () => g.cell(i)?.p?.uid === uid;
@@ -682,6 +703,7 @@ export class App {
     this.rewardFrom = null; this.board.stopHand();
     // Сначала логика и сохранение, потом кино: закрытая вкладка ремонт не потеряет.
     if (!this.g.repair(id)) return;
+    if (TASKS.filter((x) => x.chapter === next.chapter).at(-1)!.id === id) void this.loadPic(next.chapter);
     this.frame.classList.add("cinema");
     await this.manor.restore(id, { dust: () => this.audio.dust(), restore: () => this.audio.restore() });
     // Дальше разговор: панель задачи уходит сразу, чтобы не мелькать секунду перед ним.
@@ -691,11 +713,24 @@ export class App {
     this.drawManor();
     if (talk || this.ads.canInterstitial()) await this.admire();
     await this.playScenes();
-    void this.manor.preload(this.zoneNow());
-    if (this.zoneNow() !== this.viewZone && this.g.nextTask()) { this.viewZone = this.zoneNow(); await this.manor.show(this.viewZone, this.g.s.manor.done); this.drawManor(); }
-    await this.ads.interstitial("repair");
+    // Реклама — сразу после сцены, пока игрок в усадьбе и ничего не начал. Картинка следующего места грузится тем временем:
+    // на медленной сети это секунды, и ролик, дождавшийся её, открылся бы уже посреди игры на поле.
+    const at = this.zoneNow(); void this.manor.preload(at);
+    await this.adBreak("repair");
+    // Пока она шла, игрок мог уйти на поле или открыть другое место сам.
+    if (at !== next.zone && this.viewZone === next.zone && this.screen === "manor" && this.g.nextTask()) { this.viewZone = at; await this.manor.show(at, this.g.s.manor.done); this.drawManor(); }
   }
 
+  /**
+   * Реклама между делами. Пока площадка её открывает, экран не слушает нажатий, но не дольше AD_HOLD_MS: иначе игрок
+   * успел бы взять предмет, и ролик накрыл бы его ход. Рекламы сейчас быть не может — ничего не ждём.
+   */
+  private async adBreak(placement: string) {
+    if (!this.ads.canInterstitial()) return;
+    this.hold.hidden = false;
+    await Promise.race([this.ads.interstitial(placement), new Promise((r) => setTimeout(r, AD_HOLD_MS))]);
+    this.hold.hidden = true;
+  }
   /** Секунда тишины после ремонта: ни разговор, ни реклама не закрывают то, что только что починили. Касание, Enter, пробел или Escape пропускают. */
   private async admire() {
     const skip = () => this.manor.tap();
@@ -728,8 +763,9 @@ export class App {
     for (let id = this.pendingScene(); id; id = this.pendingScene()) {
       this.inDialog = true; this.playState(); this.holdNews();
       this.tuckPanel(true);
-      await this.talk(id);
       const ch = /^ch(\d)\.end$/.exec(id)?.[1];
+      if (ch) await this.loadPic(Number(ch));
+      await this.talk(id);
       if (ch) { await this.chapterCard(Number(ch)); track("chapter_end", { chapter: Number(ch) }); }
       this.g.sceneSeen(id);
       if (id === "porch.door") track("ftue_hook");
@@ -740,7 +776,7 @@ export class App {
       await this.bigCard("coast", icon("lights", "big"), el("h2", {}, t("guests.title")), el("p", {}, t("guests.intro")));
       this.g.sceneSeen("guests"); this.inDialog = false;
     }
-    this.dialog.hidden = true; this.playState();
+    this.dialog.hidden = true; this.vista(""); this.playState();
     this.tuckPanel(false);
   }
   /** Пора один раз рассказать про гостей: ремонты кончились, а карточку игрок ещё не видел. */
@@ -754,7 +790,7 @@ export class App {
       const show = () => {
         const l = lines[i]!, right = l.who !== "alice";
         this.dialog.className = `dialog ${night ? "night" : ""} ${right ? "right" : ""}`;
-        this.dialog.style.backgroundImage = night ? `url("${ASSET("bg/night.webp")}")` : "";
+        this.vista(night ? "night" : "");
         this.dialog.replaceChildren(
           el("img", { class: "face", src: ASSET(`portraits/${l.who}_${l.mood}.webp`), alt: "", draggable: "false" }),
           el("button", { class: "bubble" }, el("b", {}, t(`char.${l.who}`)), el("p", {}, t(`story.${id}.${i}`)), el("i", { class: "more", "aria-hidden": "true" })));
@@ -766,7 +802,7 @@ export class App {
     });
   }
   private chapterCard(n: number) {
-    return this.bigCard(n === 1 ? "night" : "coast", el("small", {}, t("manor.chapter", { n })), el("h2", {}, t(`chapter.${n}.title`)), el("p", {}, t(`chapter.${n}.cliff`)),
+    return this.bigCard(chapterPic(n), el("small", {}, t("manor.chapter", { n })), el("h2", {}, t(`chapter.${n}.title`)), el("p", {}, t(`chapter.${n}.cliff`)),
       ...(this.g.nextTask() ? [] : [el("small", {}, t("manor.tbc"))]));
   }
   /**
@@ -774,9 +810,9 @@ export class App {
    * Кнопка появляется позже карточки и до этого не слушает: карточка встаёт под тем же пальцем, которым
    * листали разговор, и второе касание закрыло бы её непрочитанной, а вступление гостей бывает один раз.
    */
-  private bigCard(bg: string, ...body: Node[]): Promise<void> {
+  private bigCard(bg: "night" | "coast", ...body: Node[]): Promise<void> {
     return new Promise((res) => {
-      this.dialog.className = "dialog tbc"; this.dialog.style.backgroundImage = `url("${ASSET(`bg/${bg}.webp`)}")`;
+      this.dialog.className = `dialog tbc ${bg}`; this.vista(bg);
       this.dialog.replaceChildren(el("div", { class: "end" }, ...body, el("button", { class: "btn cta wide late", style: `--late:${CARD_MS}ms` }, t("manor.continue"))));
       this.dialog.hidden = false;
       const from = performance.now() + CARD_MS;
@@ -841,7 +877,7 @@ export class App {
     if (this.screen === "board" && !this.win?.isOpen && !this.inDialog && !document.hidden && !this.ads?.busy && !this.buying && !this.wiped) this.pf.gameplayStart(); else this.pf.gameplayStop();
   }
   private bindSystem() {
-    this.hit.addEventListener("pointerdown", () => { this.cardLock = 0; this.holdUntil = 0; });
+    this.hit.addEventListener("pointerdown", () => { this.cardLock = 0; this.undoLock = 0; this.holdUntil = 0; });
     const input = () => { this.lastInput = performance.now(); this.quiet("blur", false); this.audio.unlock(); this.board.stopHint(); this.orders.root.classList.remove("nudge"); };
     addEventListener("pointerdown", input, true); addEventListener("keydown", input, true);
     addEventListener("pointermove", (e) => { if (e.buttons) this.lastInput = performance.now(); }, true);

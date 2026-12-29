@@ -23,6 +23,18 @@ export const center = (n: Element, host: HTMLElement) => {
   const a = n.getBoundingClientRect(), b = host.getBoundingClientRect(), k = b.width / host.offsetWidth || 1;
   return { x: (a.left + a.width / 2 - b.left) / k, y: (a.top + a.height / 2 - b.top) / k };
 };
+/**
+ * Держат ли сейчас нажатой кнопку внутри root. Пока держат, перерисовывать её нельзя: нажатие пропало бы вместе с кнопкой.
+ * :active тут не годится: на сенсорном экране он живёт ещё до 0,7 с после касания, и ответ опаздывал бы на столько же.
+ * released — кнопку отпустили мимо, отложенную перерисовку можно сделать.
+ */
+export const holding = (root: HTMLElement, released: () => void) => {
+  const s = { held: false }; let timer = 0;
+  root.addEventListener("pointerdown", () => { clearTimeout(timer); s.held = true; });
+  root.addEventListener("click", () => { clearTimeout(timer); s.held = false; }, true);
+  for (const k of ["pointerup", "pointercancel"] as const) addEventListener(k, () => { if (!s.held) return; clearTimeout(timer); timer = window.setTimeout(() => { s.held = false; released(); }, 120); });
+  return s;
+};
 const pulsed = new WeakMap<Element, { at: number; a: Animation }>();
 /**
  * Короткий отклик масштабом: 1 → to → 1 за ms. На один элемент — не чаще раза в gap мс; новый отклик снимает прежний,

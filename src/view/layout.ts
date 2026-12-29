@@ -19,12 +19,17 @@ type Inner = Omit<Layout, "scale" | "air">;
 const COLS = 7, ROWS = 9;
 /** Меньшая сторона, с которой экран считается просторным: планшет и компьютер, а не телефон. */
 const ROOMY = 560;
+/** С этой меньшей стороны воздух вокруг игры есть всегда. */
+const SPACIOUS = 700;
 /** Клетка крупнее не делается: дальше растёт воздух вокруг игры, а не предметы. Столько держит крупный атлас. */
 const MAX_CELL = 180;
 /** С воздухом вокруг клетка не бывает мельче этого: иначе воздух убирается. */
 const MIN_AIRY_CELL = 45;
-/** Самый тонкий воздух вокруг карточки и доля клетки, которую разрешено отдать за воздух шире. */
-const THIN_AIR = 4, AIR_COST = 0.9;
+/**
+ * Самый тонкий воздух вокруг карточки и доли клетки, ниже которых воздух не покупают: против той же игры с самым
+ * тонким воздухом и против колонки во всю высоту окна (так поле стояло в версии 0.1.0).
+ */
+const THIN_AIR = 4, AIR_COST = 0.9, COLUMN_COST = 0.95;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
 export function computeLayout(W: number, H: number, ins: Insets = { top: 0, bottom: 0, left: 0, right: 0 }): Layout {
@@ -61,15 +66,17 @@ export function computeLayout(W: number, H: number, ins: Insets = { top: 0, bott
     if (real > MAX_CELL) { l = best(MAX_CELL / real); real = l.board.cell * l.scale; }
     return { l, real };
   };
-  // Воздух не отнимает поле. В тесном окне он тоньше: берётся самый широкий, который стоит клетке
-  // не больше десятой доли размера. Если клетка всё равно мелкая, игра занимает окно целиком.
-  const thin = at(THIN_AIR);
-  const pick = [full, Math.round((full + THIN_AIR) / 2)].map(at).find((c) => c.real >= Math.max(MIN_AIRY_CELL, thin.real * AIR_COST)) ?? thin;
+  // Воздух не отнимает поле. В тесном окне он тоньше: берётся самый широкий, при котором клетка не сильно мельче, чем
+  // у колонки во всю высоту, и чем у той же игры с самым тонким воздухом. В небольшом окне и самый тонкий воздух с полями
+  // карточки бывает слишком дорог — тогда игра занимает окно целиком, без воздуха.
+  const thin = at(THIN_AIR), w = whole(), small = m < SPACIOUS;
+  const least = Math.max(MIN_AIRY_CELL, Math.min(MAX_CELL, portrait(W, H, ins).board.cell) * COLUMN_COST, (small ? w.board.cell : thin.real) * AIR_COST);
+  let pick = thin;
+  for (let air = full; air > THIN_AIR; air -= 2) { const c = at(air); if (c.real >= least) { pick = c; break; } }
+  if (w.board.cell > MAX_CELL) return pick.l;
   // Высокое узкое окно, где колонка упирается в ширину, — тот же телефон: игра занимает его целиком.
   const narrow = pick.l.mode === "portrait" && pick.l.frame.w * pick.l.scale > W - ins.left - ins.right - pick.l.air * 2 - 2;
-  if (!narrow && pick.real >= MIN_AIRY_CELL) return pick.l;
-  const w = whole();
-  return w.board.cell > MAX_CELL ? pick.l : w;
+  return narrow || pick.real < (small ? least : MIN_AIRY_CELL) ? w : pick.l;
 }
 
 function portrait(W: number, H: number, ins: Insets): Inner {

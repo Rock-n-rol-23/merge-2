@@ -3,7 +3,7 @@ import type { Game } from "../core/game";
 import type { Lang, Product } from "../core/types";
 import { fmtTime, getLang, pieceName, t } from "../i18n";
 import { ASSET } from "../view/stage";
-import { el, icon, item } from "./dom";
+import { el, holding, icon, item } from "./dom";
 import { MOOD } from "./hud";
 
 export interface WinHooks {
@@ -50,6 +50,7 @@ export class Windows {
     this.root.addEventListener("scroll", () => { this.scrolledAt = performance.now(); }, true);
     addEventListener("keydown", (e) => { if (e.key === "Escape" && this.kind) this.close(); });
   }
+  private press = holding(this.root, () => {});
   private openedAt = -1e9; private touch = false; private scrolledAt = -1e9; private later = 0;
   get isOpen() { return !!this.kind; }
 
@@ -86,7 +87,7 @@ export class Windows {
   refresh() {
     clearTimeout(this.later);
     if (!this.kind) return;
-    if (this.touch || performance.now() - this.scrolledAt < 250 || this.body.querySelector("button:active")) this.later = window.setTimeout(() => this.refresh(), 280);
+    if (this.touch || performance.now() - this.scrolledAt < 250 || this.press.held) this.later = window.setTimeout(() => this.refresh(), 280);
     else this.render();
   }
   close() {
@@ -118,12 +119,12 @@ export class Windows {
     // На площадке без роликов кнопки ролика нет вовсе.
     const ad = this.h.adsAvailable() ? el("div", { class: "opt" }, this.adBtn("energy", t("energy.ad", { n: B.energy.rewardedAmount }), () => g.rewardedEnergy(), !!adWhy, "wide"), el("small", {}, adWhy || t("energy.adLeft", { n: left }))) : null;
     const wait = el("div", { class: "opt" }, this.btn([t(full ? "energy.ok" : "energy.wait")], () => this.close(), ad && !adWhy ? "wide" : "cta wide"));
-    return [
+    return [el("div", { class: "now" },
       el("div", { class: "hero" }, icon("energy", "big"), el("b", { class: "huge" }, `${w.energy}`), el("p", {}, full ? t("energy.isFull") : t("energy.next", { t: fmtTime(g.energyNextIn()) })), !full && el("p", { class: "dim" }, t("energy.full", { t: fmtTime(g.energyFullIn()) }))),
-      near && el("p", { class: "goal" }, el("img", { src: ASSET(`portraits/${near.who}_${MOOD[near.who]}.webp`), alt: "" }), t("energy.goal", { who: t(`char.${near.who}`), n: near.left })),
+      near && el("p", { class: "goal" }, el("img", { src: ASSET(`portraits/${near.who}_${MOOD[near.who]}.webp`), alt: "" }), t("energy.goal", { who: t(`char.${near.who}`), n: near.left }))),
       // Три выбора видны всегда: ролик, подождать, кристаллы. Недоступный серый и с причиной. Главный — ролик, без него — «подождать».
-      ad && !adWhy ? ad : null, wait, ad && adWhy ? ad : null,
-      el("div", { class: "opt" }, this.btn([t("energy.buy", { n: B.energy.gemAmount }), icon("gem"), String(price)], () => { if (!g.buyEnergy()) this.h.toast("toast.noGems"); }, "gem wide", !!gemWhy), gemWhy ? el("small", {}, gemWhy) : null),
+      el("div", { class: "opts" }, ad && !adWhy ? ad : null, wait, ad && adWhy ? ad : null,
+      el("div", { class: "opt" }, this.btn([t("energy.buy", { n: B.energy.gemAmount }), icon("gem"), String(price)], () => { if (!g.buyEnergy()) this.h.toast("toast.noGems"); }, "gem wide", !!gemWhy), gemWhy ? el("small", {}, gemWhy) : null)),
       // Наборы за деньги — только после обучения.
       g.s.ftue.done ? this.packs(["energy1", "energy2"]) : null,
     ];
@@ -274,12 +275,13 @@ export class Windows {
 export function itemCard(g: Game, i: number, act: { do(name: string): void; ads: boolean; ask?: boolean; gap?: boolean }): (Node | null)[] {
   const c = g.cell(i), p = c?.p, undo = g.undoLeft > 0, slot = undo || !!act.gap;
   const b = (name: string, label: string, ic?: string, n?: number, cls = "") => el("button", { class: `mini ${cls}`, onclick: () => act.do(name) }, el("span", {}, label), ic ? el("span", { class: "cost" }, icon(ic), n ? String(n) : null) : null);
-  if (!p || c.s === 3 || c.s === 2) return slot ? [el("span", { class: "hint grow" }, ""), undo ? b("undo", t("card.undo"), "back", undefined, "undo") : null] : [el("span", { class: "hint grow" }, t(c?.s === 3 ? "toast.locked" : "card.empty"))];
+  // Рядом с «Вернуть» на телефоне стоя подсказке нет места: soft её прячет.
+  if (!p || c.s === 3 || c.s === 2) return [el("span", { class: slot ? "hint grow soft" : "hint grow" }, t(c?.s === 3 ? "toast.locked" : "card.empty")), undo ? el("span", { class: "btns" }, b("undo", t("card.undo"), "back", undefined, "undo")) : null];
   const now = g.now;
-  let name = pieceName(p.id), sub = "";
+  let name = pieceName(p.id), sub: string | Node = "";
   const btns: (Node | null)[] = [];
-  // Пока рядом стоит «Вернуть», места меньше: в подписи остаётся одно время — то же, что на самом предмете.
-  const when = (key: string, ms: number) => slot ? fmtTime(ms) : t(key, { t: fmtTime(ms) });
+  // Рядом стоит «Вернуть» или телефон узкий (.w в style.css) — в подписи остаётся одно время, то же, что на самом предмете.
+  const when = (key: string, ms: number) => { const v = fmtTime(ms), [a = "", b = ""] = t(key, { t: "|" }).split("|"); return slot ? v : el("span", {}, el("span", { class: "w" }, a), v + b); };
   if (c.s === 1) sub = t("toast.webbed");
   else if (p.bubbleUntil) {
     sub = when("card.bubble", p.bubbleUntil - now);
@@ -306,5 +308,5 @@ export function itemCard(g: Game, i: number, act: { do(name: string): void; ads:
   if (undo) btns.push(el("button", { class: "mini undo", "aria-label": t("card.undo"), onclick: () => act.do("undo") }, icon("back")));
   else if (act.gap) btns.push(el("span", { class: "gap" }));
   const tight = p.readyAt || p.bubbleUntil || p.opensAt;
-  return [item(p.id, "pic"), el("span", { class: tight ? slot ? "grow txt tight short" : "grow txt tight" : "grow txt" }, el("b", {}, name), el("small", {}, sub)), ...btns];
+  return [item(p.id, "pic"), el("span", { class: tight ? slot ? "grow txt tight short" : "grow txt tight" : "grow txt" }, el("b", {}, name), el("small", {}, sub)), el("span", { class: "btns" }, ...btns)];
 }

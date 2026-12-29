@@ -241,7 +241,7 @@ def build_bg():
     coast = load("bg_coast")
     if coast is not None:
         coast = coast.resize((1536, round(coast.height * 1536 / coast.width)), Image.LANCZOS)
-        save(coast, OUT / "bg/coast.webp", 78)
+        save(coast, OUT / "bg/coast.webp", 86)
     # Боковые картины для больших экранов: усадьба слева, маяк справа. У них общий горизонт:
     # правая нарисована на 5 px ниже, сводим кадрированием.
     for name, out, top in (("bg_side_left", "side_l", 0), ("bg_side_right", "side_r", 5)):
@@ -268,7 +268,11 @@ def build_bg():
         w = min(night.width, night.height * 2 // 3)
         h = w * 3 // 2
         l, t = (night.width - w) // 2, (night.height - h) // 2
-        save(night.crop((l, t, l + w, t + h)).resize((768, 1152), Image.LANCZOS), OUT / "bg/night.webp", 80)
+        save(night.crop((l, t, l + w, t + h)).resize((1024, 1536), Image.LANCZOS), OUT / "bg/night.webp", 84)
+    # Та же ночь для широкого экрана: вертикальную картину там пришлось бы растянуть и срезать фонарь с лучом.
+    wide = load("bg_night_wide")
+    if wide is not None:
+        save(wide.resize((1536, 1024), Image.LANCZOS), OUT / "bg/night_wide.webp", 90)
 
 
 if __name__ == "__main__":

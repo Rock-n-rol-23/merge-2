@@ -19,9 +19,11 @@ const cellAt = (w, h) => { const l = computeLayout(w, h, none); return l.board.c
 let cliff = null;
 for (let w = 560; w <= 2600; w += 4) for (let h = 520; h <= 1500; h += 4) {
   const c = cellAt(w, h);
-  for (const [dw, dh] of [[4, 0], [0, 4]]) { const d = 1 - cellAt(w + dw, h + dh) / c; if (d > (cliff?.d ?? 0.13)) cliff = { d, at: `${w}×${h} → ${w + dw}×${h + dh}` }; }
+  for (const [dw, dh] of [[4, 0], [0, 4]]) { const d = 1 - cellAt(w + dw, h + dh) / c; if (d > (cliff?.d ?? 0.11)) cliff = { d, at: `${w}×${h} → ${w + dw}×${h + dh}` }; }
 }
 screens.push([1194, 834, { top: 24, bottom: 20, left: 0, right: 0 }], [834, 1194, { top: 24, bottom: 20, left: 0, right: 0 }]);
+/** Клетка колонки во всю высоту окна, как в версии 0.1.0. Воздух вокруг игры не имеет права заметно уменьшить поле. */
+const column = (w, h) => { const fw = Math.min(w, Math.round(h * 0.6)), pad = fw < 480 ? 5 : 8, side = fw < 480 ? 3 : 10; return Math.min(180, Math.floor(Math.min((fw - side * 2 - pad * 2) / 7, (h - 194 - pad * 2) / 9))); };
 const bad = []; const rows = [];
 const inside = (r, f) => r.x >= -0.5 && r.y >= -0.5 && r.x + r.w <= f.w + 0.5 && r.y + r.h <= f.h + 0.5;
 const cross = (a, b) => a.x + a.w > b.x + 1 && b.x + b.w > a.x + 1 && a.y + a.h > b.y + 1 && b.y + b.h > a.y + 1;
@@ -40,6 +42,7 @@ for (const [w, h, ins] of screens) {
   if (a && Math.min(w, h) < 560) why.push(`воздух ${a} на телефоне`);
   if (!a && Math.min(w, h) >= 700 && w / h > 0.8) why.push("нет воздуха на просторном экране");
   if (a && cell < 45) why.push(`воздух отнял поле: клетка ${cell.toFixed(1)}`);
+  if (Math.min(w, h) >= 560 && !ins.top && cell < column(w, h) * 0.94) why.push(`клетка ${cell.toFixed(1)} против ${column(w, h)} у колонки во всю высоту`);
   // Экранов вытянутее 1:2,22 не бывает: там поле упирается в ширину.
   // …а у предельной клетки дальше растёт воздух.
   if (share < 0.55 && h / w <= 2.225 && cell < 176) why.push(`поле ${(share * 100).toFixed(0)}% высоты`);

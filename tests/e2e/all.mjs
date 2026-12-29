@@ -5,7 +5,7 @@ const run = (names) => new Promise((res) => { const c = spawn(process.execPath, 
 // Длинные сценарии поделены на независимые части по экранам. Сразу запущено не больше половины ядер: иначе машина
 // не успевает и сценарии падают по времени.
 const parts = (name, n) => Array.from({ length: n }, (_, i) => [`${name}:${i + 1}/${n}`]);
-const GROUPS = [["restore"], ["cloud"], ["money"], ["timers"], ["feel"], ...parts("talk", 4), ...parts("undo", 4), ...parts("windows", 2), ...parts("desk", 3), ...parts("screens", 2), ...parts("room", 2), ...parts("after", 4), ...parts("rotate", 2), ["ftue", "finale", "guide", "tabs", "touchwin"], ["restart", "abuse", "fingers"], ["warm"], ["pace"], ["greedy"], ["energy"], ["edges"], ["board"]];
+const GROUPS = [["restore"], ["cloud"], ["money"], ["timers"], ["feel"], ...parts("talk", 5), ...parts("undo", 4), ...parts("windows", 2), ...parts("desk", 3), ...parts("screens", 2), ...parts("room", 2), ...parts("after", 4), ...parts("rotate", 2), ["ftue", "finale", "guide", "tabs", "touchwin"], ["restart", "abuse", "fingers"], ["warm"], ["pace"], ["greedy"], ...parts("energy", 2), ["edges"], ["board"], ["coach"], ["ads"]];
 const jobs = Number(process.env.JOBS) || Math.max(2, Math.floor(availableParallelism() / 2)), codes = [];
 // ENGINE=webkit или firefox: касания двумя пальцами и замедление процессора умеет только Chromium.
 const other = !!process.env.ENGINE && process.env.ENGINE !== "chromium", queue = GROUPS.map((g) => (other ? g.filter((n) => !["touchwin", "fingers"].includes(n)) : g));

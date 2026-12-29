@@ -1,5 +1,5 @@
 // Сквозные прогоны в настоящем браузере, мышью и касаниями: npm run play [-- имя ...]
-// Имена: ftue guide restart rotate abuse fingers tabs touchwin greedy pace edges feel board cloud money windows energy screens desk timers room undo finale after talk warm restore perf. Снимки — в art/tmp/shots (в git не идут).
+// Имена: ftue guide restart rotate abuse fingers tabs touchwin greedy pace edges feel board cloud money windows energy screens desk timers room undo coach ads finale after talk warm restore perf. Снимки — в art/tmp/shots (в git не идут).
 import { chromium, firefox, webkit } from "playwright";
 import { createServer } from "vite";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -94,7 +94,7 @@ const overlap = (p) => S(p, () => {
   for (const n of parts) for (const [name, x] of front) { const sq = cross(R(n), R(x)) / k / k; if (sq > 0.5) bad.push(name + " закрывает ." + n.className.split(" ")[0] + " на " + Math.round(sq) + " px²"); }
   const btn = panel.querySelector(".btn"), m = { bad, hidden: !parts.length, dead: panel.inert || getComputedStyle(panel).pointerEvents === "none", right: d.classList.contains("right"), night: d.classList.contains("night"), tbc: !!end,
     text: (bubble ?? end).textContent, focus: document.activeElement === (bubble ?? end.querySelector("button")), side: pr.left >= scene.right - 1 || pr.right <= scene.left + 1,
-    corner: { x: f.left + 24 * k, y: f.top + 24 * k }, under: btn ? { x: R(btn).x + R(btn).width / 2, y: R(btn).y + R(btn).height / 2 } : null };
+    corner: "vista" in document.body.dataset ? { x: 10, y: innerHeight / 2 } : { x: f.left + 24 * k, y: f.top + 24 * k }, under: btn ? { x: R(btn).x + R(btn).width / 2, y: R(btn).y + R(btn).height / 2 } : null };
   if (face) {
     const a = R(face), b = R(bubble);
     Object.assign(m, { gap: (f.bottom - b.bottom) / k, lap: (a.bottom - b.top) / k, rise: (scene.bottom - a.top) / scene.height, size: a.height / k, loaded: face.complete && face.naturalWidth > 0,
@@ -104,16 +104,44 @@ const overlap = (p) => S(p, () => {
   if (end) { const e = R(end); m.cut = Math.max(f.left - e.left, e.right - f.right, f.top - e.top, e.bottom - f.bottom) / k; }
   return m;
 });
+/** Где на картинах горит фонарь маяка (первая точка) и где по дороге идёт луч: доли ширины и высоты. */
+const LAMP = { night_wide: [[0.243, 0.205], [0.34, 0.205], [0.42, 0.2], [0.55, 0.18], [0.7, 0.16]], night: [[0.358, 0.173], [0.46, 0.168], [0.55, 0.165], [0.7, 0.15]], coast: [[0.894, 0.25]] };
+/** Картина под ночным разговором и карточкой главы: цела ли она, закрывает ли экран, видны ли фонарь и луч, не мутная ли. */
+const scenePic = (p) => S(p, async (LAMP) => {
+  const bad = [], data = document.body.dataset, vista = "vista" in data, d = document.querySelector(".dialog"), R = (n) => n.getBoundingClientRect(), W = innerWidth, H = innerHeight;
+  const image = async (n) => { const im = new Image(); im.src = /url\("(.+?)"\)/.exec(getComputedStyle(n).backgroundImage)?.[1] ?? ""; await im.decode().catch(() => {}); return { w: im.naturalWidth, h: im.naturalHeight, name: /(\w+)\.webp/.exec(im.src)?.[1] ?? "нет картины" }; };
+  if (vista && data.pic === "coast") {
+    // Закат на большом экране: дом слева и маяк справа сходятся и закрывают окно вдвоём, пропорции прежние.
+    const ns = [".l", ".r"].map((s) => document.querySelector(".scenery " + s)), [l, r] = ns.map(R);
+    for (const [i, n] of ns.entries()) { const im = await image(n), q = [l, r][i]; if (Math.abs(q.width / q.height / (im.w / im.h) - 1) > 0.01) bad.push(im.name + " сплющена"); }
+    if (Math.abs(l.left) > 1.5 || Math.abs(W - r.right) > 1.5) bad.push(`картины стоят не у краёв окна, дом или маяк обрезан: ${l.left.toFixed(0)}, ${(W - r.right).toFixed(0)}`);
+    if (W / H < 2.2 && l.right < r.left) bad.push("между картинами щель " + (r.left - l.right).toFixed(0) + " px");
+    return { bad, vista, blur: 1 };
+  }
+  const n = vista ? document.querySelector(".scenery .n") : d, im = await image(n), cs = getComputedStyle(n), r = R(n), k = Math.max(r.width / im.w, r.height / im.h), [px, py] = cs.backgroundPosition.split(" ").map((v) => parseFloat(v) / 100);
+  if (cs.backgroundSize !== "cover") bad.push("картина растянута: " + cs.backgroundSize);
+  if (vista && (parseFloat(cs.opacity) < 0.99 || r.left > 0.5 || r.top > 0.5 || r.right < W - 0.5 || r.bottom < H - 0.5)) bad.push("картина не закрывает окно, прозрачность " + cs.opacity);
+  const front = [...d.querySelectorAll(".face,.bubble,.end")].map(R);
+  const [lamp, ...ray] = (LAMP[im.name] ?? [[-1, -1]]).map(([x, y]) => { const X = r.left + (r.width - im.w * k) * px + x * im.w * k, Y = r.top + (r.height - im.h * k) * py + y * im.h * k;
+    return X < Math.max(0, r.left) + 6 || X > Math.min(W, r.right) - 6 || Y < Math.max(0, r.top) + 6 || Y > Math.min(H, r.bottom) - 6 ? `за краем: ${X.toFixed(0)}, ${Y.toFixed(0)}` : front.some((q) => X > q.left && X < q.right && Y > q.top && Y < q.bottom) ? "закрыт карточкой или портретом" : ""; });
+  if (lamp) bad.push("фонарь " + lamp); if (ray.length && ray.filter((v) => !v).length < ray.length / 2) bad.push("луча почти не видно: " + ray.map((v) => v || "видно").join(", "));
+  return { bad, vista, blur: k };
+}, LAMP);
 /** Ждём, пока в разговоре всё встанет на место. Стрелка в реплике качается всегда, поэтому бесконечные анимации не в счёт. */
 const still = (p) => p.waitForFunction(() => document.querySelector(".dialog").getAnimations({ subtree: true }).every((a) => a.playState !== "running" || a.effect.getComputedTiming().iterations === Infinity), null, { timeout: 4000 * K }).catch(() => {});
 /** Пролистать сцену до конца, проверяя каждую реплику. Касаемся в разных местах: угол экрана, место спрятанной кнопки, сама реплика. */
 async function talkThrough(p, tag, name) {
-  const got = { left: 0, right: 0, night: 0, tbc: 0, hidden: 0 };
+  const got = { left: 0, right: 0, night: 0, tbc: 0, hidden: 0, vista: 0 };
   for (let i = 0; i < 14 && await p.locator(".dialog").isVisible(); i++) {
     // Меряем стоячую картинку: на занятой машине портрет за 340 мс может не успеть въехать (14 px снизу).
     await p.waitForTimeout(340); await still(p);
     const m = await overlap(p), at = tag + ", реплика " + i; await shot(p, name + "-" + i);
     got[m.tbc ? "tbc" : m.right ? "right" : "left"]++; if (m.night) got.night++; if (m.hidden) got.hidden++;
+    if (m.night || m.tbc) {
+      // Маяк с горящим фонарём — то, ради чего глава кончается ночью. На большом экране картина занимает всё окно и не мутнеет.
+      await p.waitForTimeout(550); const pic = await scenePic(p), big = await S(p, () => window.__game.L.air > 0); if (pic.vista) got.vista++;
+      ok(!pic.bad.length && pic.vista === big && pic.blur <= 1.7, `${at}: картина — ${pic.bad.join("; ") || "цела"}, во всё окно ${pic.vista}, увеличена в ${pic.blur.toFixed(2)} раза`);
+    }
     ok(!m.bad.length, at + ": " + m.bad.join("; ")); ok(m.focus, at + ": фокус на кнопке реплики"); if (m.hidden) ok(m.dead, at + ": спрятанная панель ловит нажатия");
     if (m.tbc) { const bad = await audit(p, ".dialog"); ok(m.cut <= 0.5 && !bad.length, at + ": карточка главы обрезана на " + m.cut.toFixed(0) + " px " + bad.join(" | ")); }
     else {
@@ -121,7 +149,7 @@ async function talkThrough(p, tag, name) {
       ok(m.lap > -0.5 && m.lap <= 12.5, at + ": портрет заходит на реплику на " + m.lap.toFixed(1) + " px"); ok(m.out <= 0.5, at + ": диалог вышел за край фрейма на " + m.out.toFixed(1) + " px");
       if (m.side && !m.night) ok(m.onScene, at + ": панель сбоку, а диалог не на картинке зоны"); else if (!m.side) ok(m.rise <= 0.355, at + ": портрет поднялся на " + (m.rise * 100).toFixed(0) + " % высоты картинки, можно 35");
     }
-    const q = m.tbc ? null : i % 3 === 0 ? m.corner : i % 3 === 1 ? m.under : null;
+    const q = m.tbc ? null : i % 3 === 0 || m.night ? m.corner : i % 3 === 1 ? m.under : null;
     if (q) await p.mouse.click(q.x, q.y); else await p.locator(m.tbc ? ".dialog .end button" : ".dialog .bubble").click();
     await p.waitForTimeout(120); const next = await S(p, () => { const d = document.querySelector(".dialog"); return d.hidden ? null : (d.querySelector(".bubble") ?? d.querySelector(".end")).textContent; });
     ok(next !== m.text, at + ": касание " + (q ? "мимо реплики " : "") + "не перелистнуло");
@@ -352,7 +380,30 @@ const tests = {
       await S(p, () => window.__game.open("shop")); await p.waitForTimeout(350); const x = w / 2, ev = (type, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
       const from = h * 0.8, far = Math.min(200, h * 0.5); await ev("touchStart", from); for (let i = 1; i <= 24; i++) { await ev("touchMove", from - far * i / 24); await p.waitForTimeout(100); } const top = await S(p, () => document.querySelector(".scroll").scrollTop); await ev("touchEnd"); ok(top > far * 0.75, `${w}×${h}: медленная прокрутка пальцем дошла до ${top.toFixed(0)} из ${far.toFixed(0)}`);
       const text = await p.locator(".w-shop").innerText(); await p.waitForTimeout(2400); ok(await S(p, () => { const a = window.__game.win, sc = document.querySelector(".scroll"); return new Promise((r) => setTimeout(() => r(document.querySelector(".scroll") !== sc && a.isOpen), 1600)); }) && text.length > 20, `${w}×${h}: после прокрутки окно снова обновляется`);
+      await p.keyboard.press("Escape"); await p.waitForTimeout(300);
+      // Карточка предмета отвечает на касание сразу: вопрос о продаже, «Вернуть» и сам возврат не ждут, пока браузер снимет нажатие с кнопки (на сенсорном экране это до 0,7 с).
+      const [need, plain] = await S(p, () => { const a = window.__game, g = a.g; g.s.wallet.coins = 0; g.s.board.forEach((c) => { if (c.p && !c.p.id.startsWith("gen")) c.p = null; if (c.s === 1 || c.s === 2) c.s = 0; }); g.s.orders = [{ id: 901, slot: 0, who: "mark", items: ["tools.4"], diff: "easy", coins: 7, xp: 3, stars: 1 }];
+        const free = g.s.board.map((c, i) => (c.s === 0 && !c.p ? i : -1)).filter((i) => i >= 0); ["tools.4", "sea.5"].forEach((id, k) => { g.s.board[free[k]].p = { uid: ++g.s.uidSeq, id }; }); a.board.select(-1); a.refresh(); return free; });
+      const SELL = ".card .mini:not(.roomy):not(.undo)", finger = async (q, hold = 80) => { await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [q] }); await p.waitForTimeout(hold); await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); }, mid = async (sel) => { const b = await rect(p, sel); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
+      /** Касание кнопки: через сколько миллисекунд после отпускания пальца карточка показала want. */
+      const answer = async (sel, want) => { await S(p, (want) => { window.__ans = new Promise((res) => { let up = 0; const c = document.querySelector(".card"), o = new MutationObserver(() => { if (up && c.querySelector(want)) { o.disconnect(); res(Math.round(performance.now() - up)); } }); addEventListener("pointerup", () => { up = performance.now(); }, { capture: true, once: true }); o.observe(c, { childList: true, subtree: true }); setTimeout(() => res(9999), 3000); }); }, want); await finger(await mid(sel)); return S(p, () => window.__ans); };
+      await finger(await pos(p, need)); await p.waitForTimeout(900); const t1 = await answer(SELL, ".mini.sure"); await p.waitForTimeout(800); const t2 = await answer(".card .mini.sure", ".mini.undo"), sold = !(await state(p)).board[need].p; await p.waitForTimeout(420); await finger(await mid(".card .mini.undo")); await p.waitForTimeout(150);
+      console.log(`  ${w}×${h}: карточка отвечает на касание через ${t1} и ${t2} мс`); ok(Math.max(t1, t2) <= 100 * K, `${w}×${h}: карточка отвечает на касание через ${t1} и ${t2} мс, нужно до 100`); ok(sold && (await state(p)).board[need].p?.id === "tools.4", `${w}×${h}: «Вернуть» через 0,4 с после продажи возвращает предмет`);
+      // Двойное касание «Продать»: предмет продан один раз, второе касание не попадает в «Вернуть», вставшее рядом.
+      await p.waitForTimeout(800); await finger(await pos(p, plain)); await p.waitForTimeout(900); const q = await mid(SELL); await finger(q, 50); await p.waitForTimeout(110); await finger(q, 50); await p.waitForTimeout(250); const s2 = await state(p); ok(!s2.board[plain].p && s2.wallet.coins === 8, `${w}×${h}: двойное касание «Продать» продаёт один раз и не возвращает: монет ${s2.wallet.coins}`);
       ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
+    }
+  },
+  /** Подсказка обучения в каждом окне: текст целиком, «?» не выезжает за карточку. */
+  async coach() {
+    const sizes = [[360, 640], [375, 667], [390, 844], [640, 360], [667, 375], [740, 360], [844, 390], [560, 560], [600, 580], [704, 600], [700, 560], [720, 780], [760, 560], [760, 700], [768, 1024], [800, 600], [820, 640], [820, 1180], [900, 700], [960, 720], [1000, 768], [1000, 1000], [1024, 600], [1024, 768], [1024, 800], [1280, 720], [1440, 900], [1920, 1080], [2560, 1440]];
+    for (const lang of ["ru", "en"]) {
+      const p = await open({ lang }), bad = [], texts = Object.entries(JSON.parse(readFileSync(new URL(`../../src/i18n/ui.${lang}.json`, import.meta.url), "utf8"))).filter(([k]) => k.startsWith("coach.") && k !== "coach.porch").map(([, v]) => v); ok(texts.length >= 8, `${lang}: тексты обучения на месте, ${texts.length}`);
+      for (const [w, h] of sizes) { await p.setViewportSize({ width: w, height: h }); await frames2(p); await p.waitForTimeout(60 * K);
+        bad.push(...await S(p, ([texts, at]) => { const n = document.querySelector(".coach p"), b = document.querySelector(".coach .ask"), was = n.textContent, out = [];
+          for (const text of texts) { n.textContent = text; const c = document.querySelector(".card").getBoundingClientRect(), m = document.querySelector(".n-manor").getBoundingClientRect(), r = n.getBoundingClientRect(), a = b.getBoundingClientRect(); if (c.right > m.left + 1 && c.left < m.right - 1 && c.bottom > m.top + 1) out.push(`${at}: карточка наехала на «Усадьбу»`); if (a.width < 43.5 || a.left < c.left - 1 || a.right > c.right + 1 || a.top < c.top - 1 || a.bottom > c.bottom + 1 || !b.contains(document.elementFromPoint(a.left + a.width / 2, a.top + a.height / 2))) out.push(`${at}: «?» не помещается рядом с «${text}»`); if (r.top < c.top - 1 || r.bottom > c.bottom + 1 || r.right > a.left + 1 || n.scrollWidth > n.clientWidth + 1) out.push(`${at}: не влезает «${text}»`); }
+          n.textContent = was; return out; }, [texts, `${w}×${h} ${lang}`])); }
+      ok(!bad.length, `подсказка обучения: ${bad.length} из ${sizes.length * texts.length}: ${bad.slice(0, 6).join(" | ")}`); ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
     }
   },
   async greedy() {
@@ -706,6 +757,45 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
     }
     await ya.close(); rmSync(`node_modules/.vite-e2e-ya-${process.pid}`, { recursive: true, force: true });
   },
+  /** Реклама между делами на подставной площадке: сразу после сцены или магазина и никогда посреди хода, даже если картинки или сама площадка медленные. */
+  async ads() {
+    const ya = await createServer({ mode: "yandex", cacheDir: `node_modules/.vite-e2e-ads-${process.pid}`, server: { port: 5950 + Math.floor(Math.random() * 40), host: "127.0.0.1", hmr: false, watch: null }, logLevel: "error" }); await ya.listen();
+    /** delay — за сколько площадка открывает рекламу (меньше нуля — молчит), slow — задержка картинок мест. Всё, что делала реклама, лежит в window.__ad. */
+    const start = async ({ delay, slow = 0 }) => {
+      const p = await (await browser.newContext({ viewport: { width: 375, height: 667 }, locale: "ru-RU" })).newPage(), net = { slow: 0 }; p.errors = []; p.setDefaultTimeout(8000 * K); p.on("pageerror", (e) => p.errors.push(String(e)));
+      await p.addInitScript((delay) => { window.__ad = { delay, calls: 0, opened: [] }; }, delay);
+      await p.route("**/assets/zones/**", async (r) => { if (net.slow) await new Promise((s) => setTimeout(s, net.slow)); await r.continue().catch(() => {}); });
+      await p.route("**/sdk.js", (r) => r.fulfill({ contentType: "text/javascript", body: `window.YaGames={init:async()=>({features:{},environment:{i18n:{lang:"ru"}},serverTime:()=>Date.now(),getPlayer:async()=>({getData:async()=>({}),setData:async()=>{}}),getPayments:async()=>{throw new Error("нет")},
+        adv:{showFullscreenAdv:({callbacks:c})=>{const w=window.__ad,a=window.__game;w.calls++;if(w.delay<0)return;setTimeout(()=>{const d=document.createElement("div");d.id="ad";d.style.cssText="position:fixed;inset:0;z-index:99999;background:#123";document.body.append(d);w.opened.push({screen:a.screen,drag:!!a.board.dragging,talk:a.inDialog,win:a.win.isOpen});c.onOpen&&c.onOpen();setTimeout(()=>{d.remove();c.onClose&&c.onClose(true)},500)},w.delay)}}})}` }));
+      await p.goto(ya.resolvedUrls.local[0] + "?debug=1&lang=ru"); await p.waitForFunction(() => window.__game?.hud, null, { timeout: 20000 * K }); await p.waitForTimeout(350); await grow(p, 5); net.on = () => { net.slow = slow; }; p.net = net; return p;
+    };
+    const ad = (p) => S(p, () => ({ ...window.__ad, screen: window.__game.screen, zone: window.__game.viewZone })), long = (p) => S(p, () => { window.__game.ads.sessionStart -= 2e5; });
+    /** Последний ремонт крыльца со сценой и разговором до конца: разговор только что закрылся. */
+    const finish = async (p) => { await S(p, () => { const a = window.__game; a.g.s.wallet.stars = 9; a.g.s.story.seen = a.g.s.story.seen.filter((x) => a.g.s.manor.done.includes(x)); return a.goManor(); }); await p.waitForTimeout(500); p.net.on(); await p.locator(".repair").click(); await p.waitForTimeout(1100); await p.locator(".scenehit").click({ force: true });
+      await p.waitForSelector(".dialog:visible", { timeout: 8000 * K }); for (let i = 0; i < 14 && await p.locator(".dialog").isVisible(); i++) { await p.locator(".dialog button").first().click({ force: true }).catch(() => {}); await p.waitForTimeout(60); } };
+    /** Игрок торопится: через ms после разговора жмёт туда, где на экране усадьбы кнопка возврата к полю. */
+    const back = async (p, ms) => { const b = await rect(p, ".mhead .round"); await p.waitForTimeout(ms); await p.mouse.click(b.x + b.width / 2, b.y + b.height / 2); await p.waitForTimeout(80); };
+    const calm = (v) => v.opened.every((o) => !o.drag && !o.talk && !o.win);
+    for (const [name, delay, slow] of [["картинки следующего места идут 2,5 с", 60, 2500], ["площадка открывает рекламу 0,8 с", 800, 0]]) {
+      const p = await start({ delay, slow }); await long(p); await finish(p); await back(p, 150); await p.waitForTimeout(1100); const v = await ad(p); await p.waitForTimeout(700);
+      ok(v.calls === 1 && v.opened.length === 1 && v.opened[0].screen === "manor" && calm(v), `${name}: реклама открылась один раз и ещё в усадьбе: ${JSON.stringify(v)}`);
+      if (slow) await p.waitForFunction((z) => window.__game.viewZone === z && window.__game.manor.zone === z, ZONES[1].id, { timeout: 6000 * K }).then(() => ok(true), () => ok(false, `${name}: после рекламы не открылось следующее место`));
+      await back(p, 0); await p.waitForTimeout(500); const w = await ad(p); ok(w.screen === "board" && w.calls === 1, `${name}: после рекламы игрок уходит на поле, второй рекламы нет: ${JSON.stringify(w)}`);
+      ok(p.errors.length === 0, `${name}: ошибки ${p.errors.join("; ")}`); await p.context().close();
+    }
+    // Площадка молчит: игра ждёт её не дольше 1,2 с.
+    let p = await start({ delay: -1 }); await long(p); await finish(p); await back(p, 1500); await p.waitForTimeout(400); let v = await ad(p); ok(v.calls === 1 && v.screen === "board", "площадка молчит: через полторы секунды кнопка возврата работает: " + JSON.stringify(v)); await p.context().close();
+    // Первые три минуты рекламы нет, и ждать нечего.
+    p = await start({ delay: 60 }); await finish(p); await back(p, 60); await p.waitForTimeout(400); v = await ad(p); ok(v.calls === 0 && v.screen === "board", "первые три минуты: рекламы нет, экран сразу слушает: " + JSON.stringify(v));
+    // Выход из магазина: игрок тут же тянется к предмету. Пока площадка открывает рекламу, предмет в руку не берётся.
+    await long(p); await S(p, () => { window.__ad.delay = 600; window.__game.open("shop"); }); await p.waitForTimeout(400); const [a, b] = await S(p, () => window.__game.g.hint()), A = await pos(p, a), B = await pos(p, b);
+    await p.keyboard.press("Escape"); await p.waitForTimeout(250); await p.mouse.move(A.x, A.y); await p.mouse.down(); await p.mouse.move(B.x, B.y, { steps: 4 }); await p.waitForTimeout(700); await p.mouse.up(); v = await ad(p); ok(v.calls === 1 && v.opened.length === 1 && v.opened[0].screen === "board" && calm(v), "выход из магазина: реклама не накрыла предмет в руке: " + JSON.stringify(v));
+    await p.waitForTimeout(700); const m0 = (await state(p)).stats.merges; await drag(p, ...(await S(p, () => window.__game.g.hint()))); ok((await state(p)).stats.merges === m0 + 1, "после рекламы поле снова слушает");
+    // Второй раз подряд рекламы нет, после любой покупки — тоже.
+    const shop = async () => { await S(p, () => window.__game.open("shop")); await p.waitForTimeout(350); await p.keyboard.press("Escape"); await p.waitForTimeout(400); return (await ad(p)).calls; };
+    ok((await shop()) === 1, "второй рекламы подряд нет"); await S(p, () => { const a = window.__game; a.ads.lastInterstitial = -Infinity; a.g.s.purchases.noAds = true; }); ok((await shop()) === 1, "после покупки рекламы между делами нет"); await S(p, () => { window.__game.g.s.purchases.noAds = false; }); ok((await shop()) === 2, "без покупки она бы открылась: проверка не пустая");
+    ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close(); await ya.close(); rmSync(`node_modules/.vite-e2e-ads-${process.pid}`, { recursive: true, force: true });
+  },
   async windows() {
     for (const [w, h, lang] of part("windows", [[360, 640, "ru"], [375, 667, "en"], [1280, 800, "ru"], [1440, 900, "en"], [1440, 900, "ru"], [740, 360, "ru"], [740, 360, "en"], [667, 375, "ru"]])) {
       const p = await open({ w, h, lang }); await grow(p, 20);
@@ -720,18 +810,20 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
   },
   /** Окно энергии в момент нехватки: близкий заказ назван, три выбора видны, недоступный серый и с причиной. */
   async energy() {
-    for (const [w, h, lang] of [[360, 640, "ru"], [375, 667, "en"], [740, 360, "ru"], [1440, 900, "en"]]) for (const ads of [true, false]) {
+    /** Что из выбора игрока спрятано под сгибом: заказ, до которого осталось чуть-чуть, три кнопки и их причины. Прокрутка окна не заметна, поэтому спрятанного быть не должно. */
+    const folded = (p) => S(p, () => { const s = document.querySelector(".w-energy .scroll"), b = s.getBoundingClientRect(); return s.scrollTop ? ["окно прокручено"] : [...document.querySelectorAll(".w-energy .goal,.w-energy .opt .btn,.w-energy .opt small")].filter((n) => { const r = n.getBoundingClientRect(); return n.checkVisibility() && (r.top < b.top - 1 || r.bottom > b.bottom + 1); }).map((n) => n.textContent.trim()); });
+    for (const [w, h, lang] of part("energy", [[360, 640, "ru"], [375, 667, "en"], [740, 360, "ru"], [1440, 900, "en"], [640, 360, "ru"], [667, 375, "en"], [844, 390, "ru"], [640, 360, "en"]])) for (const ads of [true, false]) {
       const p = await open({ w, h, lang, params: ads ? "&demo=1" : "&demo=0" }), at = `${w}×${h} ${lang}${ads ? "" : " без рекламы"}`; await grow(p, 6);
       const set = (o) => S(p, (o) => { const a = window.__game, g = a.g; if (a.win.isOpen) a.win.close(); g.s.wallet.energy = 0; g.s.energyAt = g.now; g.s.wallet.gems = o.gems; g.s.daily.rewardedEnergy = o.watched; g.s.board.forEach((c) => { if (c.p && !c.p.id.startsWith("gen")) c.p = null; });
         if (o.near) g.s.board[g.s.board.findIndex((c) => c.s === 0 && !c.p)].p = { uid: ++g.s.uidSeq, id: "tools.1" }; // Все места заказов заняты, иначе игра добавит свой заказ, и «близким» окажется он.
         g.s.orders = [0, 1, 2, 3].map((k) => ({ id: 901 + k, slot: k, who: k ? "vera" : "mark", items: [k || !o.near ? "tools.5" : "tools.2"], diff: "easy", coins: 7, xp: 3, stars: 1 })); a.refresh(); a.open("energy"); }, o);
       const look = () => S(p, () => { const q = (s) => document.querySelector(".w-energy " + s), all = [...document.querySelectorAll(".w-energy .opt .btn")]; return { goal: q(".goal")?.textContent ?? "", first: all[0]?.className ?? "", ad: q(".btn.ad") ? { off: q(".btn.ad").disabled, why: q(".btn.ad").parentElement.querySelector("small")?.textContent ?? "" } : null, wait: !!all.find((b) => !b.matches(".ad,.gem")), gem: { off: q(".btn.gem").disabled, why: q(".btn.gem").parentElement.querySelector("small")?.textContent ?? "" }, packs: !!q(".packs") }; });
       await set({ gems: 100, watched: 0, near: true }); await p.waitForTimeout(350); let v = await look(), bad = await audit(p, ".win"); await shot(p, `energy-near-${w}-${lang}${ads ? "" : "-noads"}`);
-      ok(!bad.length, `${at}, близкий заказ: ${bad.slice(0, 5).join(" | ")}`);
+      ok(!bad.length, `${at}, близкий заказ: ${bad.slice(0, 5).join(" | ")}`); let hid = await folded(p); ok(!hid.length, `${at}, близкий заказ: без прокрутки не видно «${hid.join("», «")}»`);
       ok(/Марк|Mark/.test(v.goal) && /1/.test(v.goal), `${at}: близкий заказ назван: «${v.goal}»`);
       ok(v.wait && !v.gem.off && (ads ? v.ad && !v.ad.off && /\bad\b/.test(v.first) : !v.ad && /cta/.test(v.first)), `${at}: ${ads ? "ролик главный, " : "ролика нет, главный — подождать, "}кристаллы и ожидание на месте: ${JSON.stringify(v)}`);
       await set({ gems: 3, watched: 5, near: false }); await p.waitForTimeout(350); v = await look(); bad = await audit(p, ".win"); await shot(p, `energy-dry-${w}-${lang}${ads ? "" : "-noads"}`);
-      ok(!bad.length, `${at}, всё недоступно: ${bad.slice(0, 5).join(" | ")}`);
+      ok(!bad.length, `${at}, всё недоступно: ${bad.slice(0, 5).join(" | ")}`); hid = await folded(p); ok(!hid.length, `${at}, всё недоступно: без прокрутки не видно «${hid.join("», «")}»`);
       ok(!v.goal && /cta/.test(v.first) && v.gem.off && /7/.test(v.gem.why) && (ads ? v.ad?.off && /закончились|No more/.test(v.ad.why) : !v.ad), `${at}: далёкий заказ не назван, недоступное серое и с причиной: ${JSON.stringify(v)}`);
       if (ads) { const b = await rect(p, ".w-energy .btn.ad"); await p.mouse.click(b.x + b.width / 2, b.y + b.height / 2); await p.waitForTimeout(300); }
       const g0 = await rect(p, ".w-energy .btn.gem"); await p.mouse.click(g0.x + g0.width / 2, g0.y + g0.height / 2); await p.waitForTimeout(300);
@@ -798,8 +890,15 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       await p.waitForFunction(() => window.__game.board.handShown, null, { timeout: 6000 * K }).catch(() => {}); await p.waitForTimeout(250);
       const off = await S(p, () => { const a = window.__game, hd = a.board.hand, fr = document.querySelector(".frame").getBoundingClientRect(), n = document.querySelector(".order.ready"), z = a.L.scale; if (!n || !hd.visible) return -1; const b = n.getBoundingClientRect(); return Math.hypot(hd.x * z + fr.left - b.x - b.width / 2, hd.y * z + fr.top - b.y - b.height / 2) / z; });
       ok(off >= 0 && off < 14, `${at}: рука на готовом заказе, промах ${off.toFixed(1)} px`); await shot(p, `desk-${w}x${h}`);
-      // Предмет бросают на кнопку хранилища.
       await grow(p, 20); await p.reload(); await p.waitForFunction(() => window.__game?.hud); await p.waitForTimeout(500); await endTalk(p);
+      // Выбранный предмет: картинка, «Убрать» и «Продать» целиком в карточке; в просторной колонке у хранилища и магазина видны подписи.
+      const spot = await S(p, () => { const a = window.__game, g = a.g, id = ["sea.2", "garden.2", "tools.2", "textile.2"].find((x) => !g.s.orders.some((o) => o.items.includes(x))), i = g.s.board.findIndex((c) => c.s === 0 && !c.p?.id.startsWith("gen")); g.s.board[i].p = { uid: ++g.s.uidSeq, id }; a.refresh(); return i; });
+      await p.waitForTimeout(150); await tap(p, spot); await p.waitForTimeout(200);
+      const card = await S(p, () => { const c = document.querySelector(".card"), b = c.getBoundingClientRect(), wide = (n) => { if (!n?.checkVisibility()) return 0; const r = n.getBoundingClientRect(); return r.left >= b.left - 1 && r.right <= b.right + 1 && r.top >= b.top - 1 && r.bottom <= b.bottom + 1 ? Math.round(r.width) : -1; }, [store, sell] = c.querySelectorAll(".mini"), tag = (s) => { const n = document.querySelector(s + " span"); return !!n?.checkVisibility() && n.getBoundingClientRect().width > 20; };
+        return { pic: wide(c.querySelector(".pic")), store: wide(store), roomy: !!store?.matches(".roomy"), sell: wide(sell), names: tag(".n-storage") && tag(".n-shop") }; });
+      ok(card.pic >= (roomy ? 48 : 36) && card.roomy && card.store >= 44 && card.sell >= 44 && card.names === roomy, `${at}: карточка предмета — картинка, «Убрать», «Продать», подписи хранилища и магазина ${roomy ? "видны" : "скрыты"}: ${JSON.stringify(card)}`); await shot(p, `desk-card-${w}x${h}`);
+      const kept = (await state(p)).storage.items.length; await p.locator(".card .mini.roomy").click(); await p.waitForTimeout(500); ok((await state(p)).storage.items.length === kept + 1, `${at}: «Убрать» кладёт предмет в хранилище`);
+      // Предмет бросают на кнопку хранилища.
       const it = await S(p, () => { const g = window.__game.g; return g.s.board.findIndex((c, i) => c.s === 0 && c.p && g.canStore(i)); });
       if (it >= 0) { const A = await pos(p, it), b = await rect(p, ".n-storage"), n0 = (await state(p)).storage.items.length; await p.mouse.move(A.x, A.y); await p.mouse.down(); await p.mouse.move(b.x + b.width / 2, b.y + b.height * 0.7, { steps: 8 }); await p.waitForTimeout(80); await p.mouse.up(); await p.waitForTimeout(500); ok((await state(p)).storage.items.length === n0 + 1, `${at}: предмет лёг в хранилище`); } else ok(false, `${at}: нет предмета, который можно убрать`);
       await S(p, () => window.__game.goManor()); await p.waitForTimeout(800); const bad = await audit(p, ".frame"); ok(!bad.length, `${at} усадьба: ${bad.slice(0, 5).join(" | ")}`); await shot(p, `desk-manor-${w}x${h}`);
@@ -908,7 +1007,7 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       const sent = []; p.on("console", (m) => { const x = m.text(); if (x.startsWith("[analytics]")) sent.push(x.split(" ")[1]); });
       const SELL = ru ? "Продать" : "Sell", gi = await gen(p);
       /** Кнопки карточки не слушают 0,7 с после нажатия (защита от двойного касания, её проверяет abuse и вопрос ниже). Здесь её не ждём, а снимаем. */
-      const unlock = () => S(p, () => { window.__game.cardLock = 0; });
+      const unlock = () => S(p, () => { window.__game.cardLock = window.__game.undoLock = 0; });
       /** Чистое поле с известными заказами: Марк ждёт tools.4. fill — занять все свободные клетки. */
       const board = (fill) => S(p, (fill) => { const a = window.__game, g = a.g; if (a.win.isOpen) a.win.close(); g.s.wallet = { energy: 50, coins: 49, gems: 0, stars: 0 };
         g.s.board.forEach((c, i) => { if (c.p && c.p.id !== "gen:toolbox") c.p = null; if (c.s === 1 || c.s === 2) c.s = 0; if (fill && c.s === 0 && !c.p) c.p = { uid: ++g.s.uidSeq, id: ["sea.3", "sea.5", "kitchen.4"][i % 3] }; });
@@ -1191,7 +1290,7 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
   },
   async talk() {
     // DES-02: портрет и реплика не закрывают карточку задачи, после диалога она на месте. Алиса слева, Марк справа, ночная сцена и карточка конца главы 1.
-    const mine = part("talk", [[360, 640, "ru"], [375, 667, "ru"], [375, 812, "en"], [740, 360, "ru"], [1440, 900, "ru"], [640, 360, "en"], "поворот"]);
+    const mine = part("talk", [[360, 640, "ru"], [375, 667, "ru"], [375, 812, "en"], [740, 360, "ru"], [1440, 900, "ru"], [640, 360, "en"], [820, 1180, "ru"], [1024, 768, "en"], [2560, 1080, "ru"], "поворот"]);
     for (const [w, h, lang] of mine.filter(Array.isArray)) {
       const tag = w + "×" + h + " " + lang, skip = async (p) => { await p.locator(".repair").click(); await p.waitForTimeout(1100); await p.locator(".scenehit").click({ force: true }); await p.waitForTimeout(350); await p.locator(".scenehit").click({ force: true }); await p.waitForSelector(".dialog:visible", { timeout: 8000 * K }); };
       const p = await open({ w, h, lang }); await S(p, () => { const a = window.__game; a.g.s.wallet.stars = 1; a.g.s.stats.merges = 3; return a.goManor(); }); await p.waitForTimeout(400); await skip(p);
@@ -1199,6 +1298,9 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       ok((await state(p)).manor.done.length === 1 && (await S(p, () => window.__game.screen)) === "manor", tag + ": касания в диалоге ничего не нажали под ним");
       await grow(p, 17); await S(p, () => { const a = window.__game, g = a.g; g.s.story.seen = g.s.story.seen.filter((x) => x !== "ch1.end"); g.s.wallet = { energy: 9, coins: 999, gems: 9, stars: 9 }; a.viewZone = a.zoneNow(); return a.manor.show(a.viewZone, g.s.manor.done).then(() => a.drawManor()); }); await p.waitForTimeout(400); await skip(p);
       got = await talkThrough(p, tag + ", конец главы 1", "talk-end-" + w + "x" + h); ok(got.night && got.tbc === 1, tag + ": ночная сцена и карточка главы показаны " + JSON.stringify(got));
+      ok(!(await S(p, () => "vista" in document.body.dataset)), tag + ": после карточки главы игра снова в рамке");
+      await grow(p, 36); await S(p, () => { const a = window.__game; a.g.s.story.seen = a.g.s.story.seen.filter((x) => x !== "ch2.end"); a.viewZone = a.zoneNow(); void a.manor.show(a.viewZone, a.g.s.manor.done).then(() => { a.drawManor(); return a.playScenes(); }); }); await p.waitForSelector(".dialog:visible", { timeout: 8000 * K });
+      got = await talkThrough(p, tag + ", конец главы 2", "talk-end2-" + w + "x" + h); ok(got.tbc === 1 && !got.night, tag + ": карточка главы 2 на закате показана " + JSON.stringify(got));
       ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
     }
     // DES-06: поворот посреди разговора. Диалог встаёт по новой раскладке, а не остаётся в старой; реплика та же.
