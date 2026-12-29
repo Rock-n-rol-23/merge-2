@@ -478,13 +478,14 @@ const tests = {
     const press = (p, [x, y]) => (ENGINE === "webkit" ? p.mouse.click(x, y) : p.touchscreen.tap(x, y));
     /**
      * Касания и щелчки по одному, в том порядке, в каком их отдаёт занятый телефон. Шаг — [что, номер, место, метка времени]; число — подождать; "manor" — дождаться
-     * первого кадра усадьбы, метки дальше считаются от него; ["busy", мс] — страница это время висит. own — щелчок несёт номер своего касания (Chrome, Safari с 18.2);
+     * первого кадра усадьбы, метки дальше считаются от него; ["busy", мс] — страница это время висит; "key" — щелчок без касания, как от клавиши. own — щелчок несёт номер своего касания (Chrome, Safari с 18.2);
      * false — как в старом Safari: щелчок «от мыши» с номером 1. Возвращает, во что пришли щелчки.
      */
     const feed = (p, steps, own = true, kind = "touch") => S(p, async ([steps, own, kind]) => {
       let t0 = performance.now(); const hits = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), a = window.__game;
       for (const step of steps) {
         if (typeof step === "number") { await wait(step); continue; }
+        if (step === "key") { document.body.click(); continue; }
         if (step[0] === "busy") { const till = performance.now() + step[1]; while (performance.now() < till); continue; }
         if (step === "manor") { for (let i = 0; i < 500 && !(a.screen === "manor" && performance.now() > a.ghosts.at + 150); i++) await wait(20); t0 = a.ghosts.at; continue; }
         const [what, id, where, at] = step, click = what === "click", other = click && !own, r = typeof where === "string" && [...document.querySelectorAll(where)].find((n) => n.checkVisibility()).getBoundingClientRect();
@@ -509,10 +510,10 @@ const tests = {
       if (ENGINE === "chromium") {
         // По-настоящему: главный поток стоит на синхронном запросе, касания идут как с экрана.
         await S(p, () => { window.__stall = (q = "") => { const x = new XMLHttpRequest(); x.open("GET", "/__stall" + q, false); try { x.send(); } catch { /* запрос отпустили */ } }; });
-        for (const gap of [60, 400]) {
+        for (const [n, gap] of [[2, 60], [2, 400], [9, 150]]) {
           await home(); const hit = await striker(p, ...(await mid(p, ".n-manor"))), held = await stalled(p); await S(p, () => { setTimeout(() => window.__stall()); });
-          const route = await held(), t0 = Date.now(), one = hit(t0); await sleep(gap); const two = hit(t0 + gap); await sleep(250); await route.fulfill({ status: 204 }); await Promise.all([one, two]); const v = await landed();
-          ok(v.screen === "manor" && v.now === v.due, `${at}: страница стояла, «Усадьбы» коснулись дважды через ${gap} мс: открыто ${v.now}, а ремонт в ${v.due}. События: ${v.order}`);
+          const route = await held(), t0 = Date.now(), all = []; for (let k = 0; k < n; k++) { all.push(hit(t0 + k * gap)); await sleep(gap); } await sleep(250); await route.fulfill({ status: 204 }); await Promise.all(all); const v = await landed();
+          ok(v.screen === "manor" && v.now === v.due, `${at}: страница стояла, касаний «Усадьбы» ${n}, через ${gap} мс: открыто ${v.now}, а ремонт в ${v.due}. События: ${v.order}`);
         }
         await home(); const hit = await striker(p, ...(await mid(p, ".n-manor"))), held = await stalled(p);
         await S(p, () => { const a = window.__game, tick = () => { if (a.screen === "manor" && a.ghosts.at !== Infinity) window.__stall("?f=" + Math.round(performance.timeOrigin + a.ghosts.at)); else setTimeout(tick, 4); }; tick(); });
@@ -523,6 +524,11 @@ const tests = {
       for (const gap of [300, 1300]) for (const [one, two] of [[71, 72], [7, 7]]) {
         await home(); const c = await mid(p, ".n-manor"), hits = await feed(p, [["down", one, c, 0], ["up", one, c, 1], gap, ["down", two, c, gap], ["up", two, c, gap + 1], ["click", one, c, 1], "manor", ["click", two, c]]); await p.waitForTimeout(500); const v = await now();
         ok(v.screen === "manor" && /n-manor/.test(hits[0]) && /\bzone\b/.test(hits[1]) && v.now === v.due, `${at}: второе касание «Усадьба» через ${gap} мс, номера касаний ${one} и ${two}, оба щелчка опоздали и пришли в «${hits.join("» и «")}»: открыто ${v.now}, а ремонт в ${v.due}`);
+      }
+      // Метки щелчков позже обоих касаний (так их ставит Safari). И отдельно: между щелчками нажали клавишу, касания у неё нет, и чужого она не забирает.
+      for (const key of [false, true]) {
+        await home(); const c = await mid(p, ".n-manor"), hits = await feed(p, [["down", 71, c, 0], ["up", 71, c, 1], 300, ["down", 72, c, 300], ["up", 72, c, 301], 50, key ? ["click", 71, c, 1] : ["click", 71, c], "manor", ...(key ? ["key"] : []), ["click", 72, c]], key); await p.waitForTimeout(500); const v = await now();
+        ok(v.screen === "manor" && /\bzone\b/.test(hits[1]) && v.now === v.due, `${at}: два касания «Усадьба», ${key ? "между щелчками нажали клавишу" : "метки щелчков позже обоих касаний"}: открыто ${v.now}, а ремонт в ${v.due}`);
       }
       {
         await home(); const c = await mid(p, ".n-manor"), hits = await feed(p, [["down", 71, c, 0], ["up", 71, c, 1], ["click", 71, c, 1], "manor", ["busy", 3400], ["down", 72, c, 300], ["up", 72, c, 301], ["click", 72, c, 301]]); await p.waitForTimeout(500); const v = await now();

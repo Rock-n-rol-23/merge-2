@@ -102,7 +102,7 @@ export const dropGhosts = () => {
    * касание для первого щелчка уже чужое. Щелчок несёт метку времени своего касания (Chrome) или более позднюю (Safari),
    * поэтому его касание — последнее из тех, что не позже щелчка. Номеру касания не верим: в Firefox и у пера он у всех один,
    * в старом Safari у щелчка свой. Касание без щелчка (поле, погашенная кнопка, палец съехал) чужой щелчок так не заберёт:
-   * оно старше настоящего и уходит вместе с ним.
+   * у следующего щелчка есть своё касание, и оно позже. Щелчок забирает только своё: остальные щелчки могут быть ещё в пути.
    */
   let ups: { tap: Tap | null; t: number; at: number }[] = [];
   alive = performance.now(); setInterval(() => { const now = performance.now(); if (now - alive > 1000) { hung.from = alive; hung.to = now; } alive = now; }, 250);
@@ -112,7 +112,7 @@ export const dropGhosts = () => {
     const T = tappedAt(e), beat = T - was, on = hit(e), ghost = !!last && T - s.at < GHOST_MS && near(last, e) && on !== last.on;
     was = T; dead = ghost;
     downs.set(e.pointerId, ghost ? null : { x: e.clientX, y: e.clientY, on, screen });
-    const now = performance.now(); ups = ups.filter((u) => now - u.at < WAIT_MS).slice(-5); // щелчка так и не было
+    const now = performance.now(); ups = ups.filter((u) => now - u.at < WAIT_MS); // щелчка так и не было
     if (!ghost) return;
     e.stopImmediatePropagation();
     if (beat < BEAT_MS) s.at = Math.max(s.at, Math.min(T + beat * 1.4, s.shown + GUARD_MAX) - GHOST_MS);
@@ -128,11 +128,12 @@ export const dropGhosts = () => {
   addEventListener("pointercancel", (e) => { downs.delete(e.pointerId); }, true);
   addEventListener("click", (e) => {
     // Экран сменился между касанием и щелчком: щелчок пришёл в кнопку, которой под пальцем ещё не было.
+    if (!e.detail) return; // клавиша или el.click(): касания у такого щелчка нет, чужое он не забирает
     let k = ups.length - 1; while (k >= 0 && ups[k].t > e.timeStamp + SAME_MS) k--;
     if (k < 0) k = ups.length - 1; // часы щелчка другие (старый WebView): его касание — последнее, как было всегда
-    const tap = ups[k]?.tap; ups.splice(0, k + 1);
+    const tap = ups.splice(k, 1)[0]?.tap;
     const late = !!tap && tap.screen !== screen && hit(e) !== tap.on;
-    if ((tap === null || late) && e.detail) { e.stopImmediatePropagation(); e.preventDefault(); }
+    if (tap === null || late) { e.stopImmediatePropagation(); e.preventDefault(); }
   }, true);
   return s;
 };
