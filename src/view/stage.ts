@@ -63,6 +63,8 @@ export async function loadTexture(url: string): Promise<Texture> {
 
 /** Столько не пришло ни байта — запрос повис: его бросают, чтобы картинку можно было попросить снова. */
 const STALL_MS = 8000;
+/** Ответы, которые пришли, а картинкой не оказались: браузер мог запомнить битый файл, поэтому просим мимо его кэша. */
+const spoiled = new Set<string>();
 /**
  * Картинка, без которой игра пока обходится. В отличие от loadTexture, не висит без срока: замолчавшая сеть — это отказ,
  * а не вечное ожидание. Медленная, но живая загрузка идёт сколько нужно. Сеть вернулась, пока ждали, — просим заново сразу.
@@ -77,11 +79,16 @@ export async function loadPicture(url: string): Promise<Texture> {
     addEventListener("online", online);
     alive();
     try {
-      const r = await fetch(url, { signal: stop.signal });
+      const r = await fetch(url, { signal: stop.signal, cache: spoiled.has(url) ? "reload" : "default" });
       if (!r.ok || !r.body) throw new Error(`${r.status} ${url}`);
       const from = r.body.getReader(), parts: BlobPart[] = [];
       for (let next = await from.read(); !next.done; next = await from.read()) { parts.push(next.value); alive(); }
-      const resource = await createImageBitmap(new Blob(parts));
+      const resource = await createImageBitmap(new Blob(parts)).catch((e: unknown) => {
+        again = !spoiled.has(url); // первый раз — сразу просим у сервера, второй раз подряд — отказ
+        spoiled.add(url);
+        throw e;
+      });
+      spoiled.delete(url);
       return new Texture({ source: new ImageSource({ resource, alphaMode: "premultiply-alpha-on-upload", autoGenerateMipmaps: true, scaleMode: "linear" }), label: url });
     } catch (e) { if (!again) throw e; }
     finally { clearTimeout(timer); removeEventListener("online", online); }

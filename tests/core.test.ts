@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import balanceRaw from "../src/config/balance.json";
 import { TASKS, balance as B, parseItem, xpForLevel } from "../src/core/config";
 import { Game, neighbours } from "../src/core/game";
-import { pickSave, rankOf, sanitizeSave } from "../src/core/save";
+import { ahead, pickSave, sanitizeSave } from "../src/core/save";
 import { CELLS, CellState, type Cell, type GameEvent, type Order } from "../src/core/types";
 import { ACTION_SEC, RESERVE_DAYS, playToEnd, type BotMetrics } from "./bot";
 import baseline from "./bot-baseline.json";
@@ -688,7 +688,7 @@ describe("пузырь, хранилище, сундук, покупки", () =>
   });
   it("оплаченное переходит в победившую копию ровно один раз", () => {
     const a = game(1).g, b = game(2).g;
-    a.s.manor.done = ["porch.steps"];
+    a.s.manor.done = ["porch.steps"]; a.s.turns = 9;
     b.applyPurchase({ productId: "gems5", token: "T" }); b.applyPurchase({ productId: "starter", token: "S" });
     const was = { ...a.s.wallet }, win = pickSave(a.s, b.s)!;
     expect(win).toBe(a.s);
@@ -934,28 +934,60 @@ describe("сохранение", () => {
     a.savedAt = 5; b.savedAt = 6; expect(pickSave(a, b)).toBe(b);
     b.savedAt = 5; b.player.level = 4; expect(pickSave(a, b)).toBe(b);
     expect(pickSave(null, a)).toBe(a);
-    // Новая игра после сбоя облака позже по времени, но старый прогресс и «без рекламы» важнее.
-    a.manor.done = ["porch.steps", "porch.door"]; b.savedAt = 99; b.purchases.noAds = true;
+    // Новая игра после сбоя облака: сыграно в ней больше и позже, но старый прогресс и «без рекламы» важнее.
+    a.manor.done = ["porch.steps", "porch.door"]; b.savedAt = 99; b.purchases.noAds = true; b.turns = 500; b.stats.firstSeenAt += 7;
     expect(pickSave(a, b)).toBe(a); expect(pickSave(b, a)).toBe(a); expect(a.purchases.noAds).toBe(true);
+    // Ни там, ни там ничего не починили: остаётся та, где сыграли больше.
+    a.manor.done = []; a.player.level = 4; expect(pickSave(a, b)).toBe(b); expect(pickSave(b, a)).toBe(b);
   });
   it("конфликт копий: при равном прогрессе — где сыграно больше, даже если в старой копии успели нажать позже", () => {
     const { g, clock } = game(3), phone = structuredClone(g.s), laptop = structuredClone(g.s);
-    phone.stats.taps += 40; phone.stats.merges += 25; phone.stats.orders += 3; phone.savedAt = clock.t + 1000;
-    laptop.stats.taps += 1; laptop.savedAt = clock.t + 3600e3; // облако ответило поздно, игрок уже нажал на ящик
+    phone.turns += 68; phone.savedAt = clock.t + 1000;
+    laptop.turns += 1; laptop.savedAt = clock.t + 3600e3; // облако ответило поздно, игрок уже нажал на ящик
     expect(pickSave(laptop, phone)).toBe(phone); expect(pickSave(phone, laptop)).toBe(phone);
   });
   it("конфликт копий: один ремонт в проснувшейся игре не стирает вечер на телефоне", () => {
     const { g, clock } = game(3); g.s.manor.done = ["porch.steps"]; g.s.player.level = 3;
-    const copy = (merges: number, at: number) => { const c = structuredClone(g.s); c.stats.merges += merges; c.savedAt = clock.t + at; return c; };
-    const base = rankOf(g.s), phone = copy(150, 1000), pc = copy(0, 3600e3); pc.manor.done.push("porch.door"); pc.player.level = 4;
+    const copy = (turns: number, at: number) => { const c = structuredClone(g.s); c.turns += turns; c.savedAt = clock.t + at; return c; };
+    const phone = copy(150, 1000), pc = copy(1, 3600e3); pc.manor.done.push("porch.door"); pc.player.level = 4;
     pc.purchases.log.push({ productId: "gems1", token: "t1" });
-    // Первым же касанием после паузы сделали ремонт, облако перечитали уже после него.
-    expect(pickSave(pc, phone, base)).toBe(phone); expect(phone.purchases.log.map((p) => p.token)).toEqual(["t1"]);
-    // С тех пор здесь сыграли больше, чем там, — остаётся эта игра. Без общей точки решает прогресс.
-    expect(pickSave({ ...pc, stats: { ...pc.stats, merges: pc.stats.merges + 200 } }, phone, base)).not.toBe(phone); expect(pickSave(pc, phone)).toBe(pc);
-    // В облаке наша же прежняя запись или чужая игра, где нажимали много, а прошли меньше: ремонт на месте.
-    expect(pickSave(pc, copy(0, 0), base)).toBe(pc);
-    const other = copy(5000, 9e6); other.manor.done = []; expect(pickSave(pc, other, base)).toBe(pc);
+    // Первым же касанием после паузы сделали ремонт. Когда бы ни сравнили — сразу или после перезапуска, — вечер цел.
+    expect(pickSave(pc, phone)).toBe(phone); expect(pickSave(phone, pc)).toBe(phone); expect(phone.purchases.log.map((p) => p.token)).toEqual(["t1"]);
+    // Здесь сыграли больше, чем там, — остаётся эта игра. В облаке наша же прежняя запись: ремонт на месте.
+    const evening = { ...pc, turns: pc.turns + 200 }; expect(pickSave(evening, phone)).toBe(evening); expect(pickSave(pc, copy(0, 0))).toBe(pc);
+    // Чужая игра, где нажимали много, а прошли меньше.
+    const other = copy(5000, 9e6); other.manor.done = []; other.stats.firstSeenAt += 5; expect(pickSave(pc, other)).toBe(pc); expect(pickSave(other, pc)).toBe(pc);
+  });
+  it("конфликт копий: любой ход игрока делает его копию новее, что бы это ни было", () => {
+    // Счётчики слияний, нажатий и заказов здесь стоят на месте, а потерять это нельзя: подарок, коробку, ролик, покупку в лавке.
+    const { g: start, clock } = game(6); start.s.ftue = { step: 7, done: true }; start.s.manor.done = TASKS.slice(0, 8).map((t) => t.id); start.s.player.level = 6;
+    start.s.wallet = { energy: 50, coins: 5000, gems: 500, stars: 9, lights: 0 }; start.tick();
+    const twin = (s = start.s) => new Game(structuredClone(s), clock.now), empty = (g: Game) => g.s.board.findIndex((c) => !c.s && !c.p);
+    const acts: Record<string, (g: Game) => boolean> = {
+      "коробка дня": (g) => g.claimBox(), "подарок недели": (g) => !!g.claimCalendar(), "ролик за энергию": (g) => g.rewardedEnergy(true),
+      "энергия за кристаллы": (g) => g.buyEnergy(), "покупка в лавке": (g) => g.buyOffer(g.s.daily.offers.findIndex((o) => !o.sold)),
+      "ремонт": (g) => g.repair(g.nextTask()!.id), "перенос предмета": (g) => { const from = g.s.board.findIndex((c) => !c.s && c.p); g.drop(from, empty(g)); return true; },
+      "настройка": (g) => { g.touched(); return true; },
+    };
+    for (const [what, act] of Object.entries(acts)) {
+      const phone = twin(), pc = twin(), was = phone.s.turns;
+      expect([what, act(phone)]).toEqual([what, true]); expect([what, phone.s.turns > was]).toEqual([what, true]);
+      expect([what, ahead(phone.s, pc.s) > 0, pickSave(pc.s, phone.s) === phone.s, pickSave(phone.s, pc.s) === phone.s]).toEqual([what, true, true, true]);
+      // На компьютере никто ничего не делал: открыли, прошёл час, наступил новый день — копия остаётся старой.
+      const idle = new Game(structuredClone(start.s), () => clock.t + 30 * 3600e3); for (let i = 0; i < 5; i++) idle.tick();
+      expect([what, idle.s.turns, pickSave(idle.s, phone.s) === phone.s]).toEqual([what, was, true]);
+    }
+  });
+  it("ходы считаются и у сохранений до 0.2.0, а испорченный счётчик их не отнимает", () => {
+    const now = 1_797_800_000_000; expect(game(1).g.s.turns).toBe(0); // начало игры — ещё не ход
+    for (const [name, raw] of [["посреди обучения", oldSaves.mid], ["после обучения", oldSaves.after]] as const) {
+      const s = sanitizeSave(raw, now)!, seen = raw.stats.merges + raw.stats.taps + raw.stats.orders + raw.manor.done.length;
+      expect([name, s.turns, s.stats.firstSeenAt]).toEqual([name, seen, raw.stats.firstSeenAt]);
+      for (const turns of [-5, 0, "7", null, NaN, 1.5]) expect([name, turns, sanitizeSave({ ...raw, turns }, now)!.turns]).toEqual([name, turns, seen]);
+      const kept = sanitizeSave({ ...raw, turns: seen + 40 }, now)!; expect(kept.turns).toBe(seen + 40);
+      // Копия, сыгранная новой версией дальше, выигрывает у той, что осталась старой.
+      expect(pickSave(s, kept)).toBe(kept); expect(pickSave(kept, s)).toBe(kept);
+    }
   });
   it("то, что случилось само, копию новее не делает: игра, которую никто не трогал, не стирает ход с другого устройства", () => {
     const { g, clock } = game(5), HOUR = 3600;

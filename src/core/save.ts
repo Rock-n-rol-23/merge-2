@@ -147,6 +147,8 @@ export function sanitizeSave(raw: unknown, now: number): SaveData | null {
   s.calendar.claimed = Math.round(num(s.calendar.claimed, 0, 0, B.calendar.length));
   // Сохранение до счётчика открытых сундуков: считаем его по тому, что игрок точно получил.
   if (!isObj(raw.stats) || typeof raw.stats.chests !== "number") s.stats.chests = openedChests(s);
+  // До 0.2.0 ходов не считали, но часть их видна по другим счётчикам: у копий одной игры выйдет сравнимо.
+  s.turns = Math.max(int(raw.turns, 0), s.stats.merges + s.stats.taps + s.stats.orders + s.manor.done.length);
   s.uidSeq = renumber([...s.board.map((c) => c.p), ...s.storage.items, ...s.pending].filter((p): p is Piece => !!p), "uid", int(raw.uidSeq, 0));
   s.orderSeq = renumber(s.orders, "id", int(raw.orderSeq, 0));
   return s;
@@ -210,29 +212,25 @@ function carry(s: SaveData, p: Purchase) {
   if (give.chest) s.pending.push({ uid: ++s.uidSeq, id: `chest:${give.chest}` });
 }
 
-/** Сколько сыграно: слияния, нажатия на ящики и сданные заказы. */
-const played = (s: SaveData) => s.stats.merges + s.stats.taps + s.stats.orders;
-/** Все крупные ходы: сыгранное, ремонты и гостеприимство. */
-const moves = (s: SaveData) => played(s) + s.manor.done.length + s.guests.level;
-/** Насколько далеко ушла копия: ремонты, уровень, гостеприимство, сыгранное, время последнего хода. Сравнивается слева направо. */
-export type Rank = readonly number[];
-export const rankOf = (s: SaveData): Rank => [s.manor.done.length, s.player.level, s.guests.level, played(s), s.savedAt];
-const ahead = (a: Rank, b: Rank): number => { const i = a.findIndex((v, k) => v !== b[k]); return i < 0 ? 0 : a[i]! - b[i]!; };
-
 /**
- * Конфликт копий. Ремонты, уровень, гостеприимство и счётчики ходов в одной игре только растут, поэтому у более
- * поздней копии их не меньше. Если меньше — это другая, начатая заново игра (сбой облака, новое устройство), и
- * сравнение по одному времени стёрло бы настоящий прогресс. Ходы стоят раньше времени: облако может ответить, когда
- * игрок уже нажал что-то в старой копии. При равенстве — та, где последний ход позже.
+ * Какая из двух копий ушла дальше: больше нуля — a, меньше — b, ноль — это одно и то же.
  *
- * base — какой была игра a до паузы, пока её не трогали. Копия b ушла дальше неё — значит, играли на другом устройстве, и
- * тогда важнее, где с тех пор сделано больше: один ремонт в проснувшейся копии не должен стереть вечер на телефоне.
+ * Одна игра на двух устройствах (начата в одно и то же время): где сделано больше ходов. Не где больше ремонтов: один
+ * ремонт в игре, проснувшейся на компьютере, не должен стереть вечер на телефоне, а звёзды на него в той копии целы.
+ * Разные игры — на новом устройстве начали заново, пока облако не отвечало: дороже та, где ушли дальше по усадьбе.
+ * Время последнего хода — последним: в старой копии могли успеть нажать что-нибудь позже.
  */
-export function pickSave(a: SaveData | null, b: SaveData | null, base?: Rank): SaveData | null {
+export function ahead(a: SaveData, b: SaveData): number {
+  const far = (s: SaveData) => [s.manor.done.length, s.player.level, s.guests.level], one = a.stats.firstSeenAt === b.stats.firstSeenAt;
+  const rank = (s: SaveData) => (one ? [s.turns, ...far(s), s.savedAt] : [...far(s), s.turns, s.savedAt]);
+  const y = rank(b);
+  return rank(a).map((v, i) => v - y[i]!).find((d) => d !== 0) ?? 0;
+}
+
+/** Конфликт копий: остаётся та, что ушла дальше, а оплаченное в другой переходит в неё. */
+export function pickSave(a: SaveData | null, b: SaveData | null): SaveData | null {
   if (!a || !b) return a ?? b;
-  let d = ahead(rankOf(b), rankOf(a));
-  if (d < 0 && base && ahead(rankOf(b), base) > 0 && moves(b) > moves(a)) d = 1;
-  const [win, lose] = d > 0 ? [b, a] : [a, b];
+  const [win, lose] = ahead(b, a) > 0 ? [b, a] : [a, b];
   for (const p of lose.purchases.log) carry(win, p);
   win.purchases.noAds ||= lose.purchases.noAds;
   win.purchases.starter ||= lose.purchases.starter;

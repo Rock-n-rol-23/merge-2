@@ -109,26 +109,26 @@ export class CrazyGamesAdapter extends BaseAdapter {
     return this.sdk !== null && !this.adsDisabled;
   }
 
-  override showRewarded(_placement: string, late?: () => void): Promise<"rewarded" | "closed" | "error"> {
+  override showRewarded(_placement: string, give: () => void): Promise<"rewarded" | "closed" | "error"> {
     // Отдельного «закрыл раньше времени» в SDK v3 нет: всё, кроме adFinished, — ошибка.
-    return this.requestAd<"rewarded" | "closed" | "error">("rewarded", "rewarded", () => "error", "closed", late);
+    return this.requestAd<"rewarded" | "closed" | "error">("rewarded", "rewarded", () => "error", "closed", give);
   }
 
-  override showInterstitial(_placement: string, late?: () => void): Promise<"shown" | "skipped" | "error"> {
+  override showInterstitial(_placement: string, seen: () => void): Promise<"shown" | "skipped" | "error"> {
     const why = (code: string) => (["adsDisabled", "adCooldown", "unfilled"].includes(code) ? "skipped" : "error");
-    return this.requestAd<"shown" | "skipped" | "error">("midgame", "shown", why, "shown", late);
+    return this.requestAd<"shown" | "skipped" | "error">("midgame", "shown", why, "shown", seen);
   }
 
   // https://docs.crazygames.com/sdk/video-ads/
-  private requestAd<R>(type: AdType, done: R, fail: (code: string) => R, gone: R, late?: () => void): Promise<R> {
+  private requestAd<R>(type: AdType, done: R, fail: (code: string) => R, gone: R, counted: () => void): Promise<R> {
     const sdk = this.sdk;
     if (!sdk) return Promise.resolve(fail("other"));
     return this.runAd<R>({
       failed: fail("other"),
       done,
-      late,
-      gone: () => gone,
-      show: (open, close) =>
+      gone,
+      counted,
+      show: ({ open, close }) =>
         sdk.ad.requestAd(type, {
           adStarted: open,
           adFinished: () => close(done),
@@ -145,7 +145,7 @@ export class CrazyGamesAdapter extends BaseAdapter {
   // https://docs.crazygames.com/sdk/data/
   override loadSave(): Promise<CloudLoad> {
     const sdk = this.sdk;
-    if (!sdk) return Promise.resolve({ ok: true, save: null });
+    if (!sdk) return Promise.resolve({ ok: true, save: null, none: true });
     const raw = safe("data.getItem", () => sdk.data.getItem(SAVE_KEY));
     if (raw === undefined) return Promise.resolve({ ok: false });
     const save = raw ? safe("save parse", () => parseSave(JSON.parse(raw) as unknown)) : null;

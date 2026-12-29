@@ -36,7 +36,7 @@ export class StandaloneAdapter extends BaseAdapter {
     return this.demo;
   }
 
-  override showRewarded(_placement: string): Promise<"rewarded" | "closed" | "error"> {
+  override showRewarded(_placement: string, give: () => void): Promise<"rewarded" | "closed" | "error"> {
     if (!this.demo || this.overlayOpen) return Promise.resolve("error");
     const ru = this.getLanguage() === "ru";
     return new Promise((resolve) => {
@@ -54,6 +54,7 @@ export class StandaloneAdapter extends BaseAdapter {
           clearTimeout(timer);
           overlay.remove();
           resolve(result);
+          if (result === "rewarded") give();
         };
         const close = button(ru ? "Закрыть" : "Close", false, () => finish("closed"));
         overlay.panel.append(track, close);

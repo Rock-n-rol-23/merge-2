@@ -18,25 +18,39 @@ export function setAtlases(i: Atlas, u: Atlas) { items = i; ui = u; }
 /** Иконка интерфейса или предмет из атласа; рисованная, не шрифтовая. */
 export const icon = (name: string, cls = "") => el("i", { class: `ic ${cls}`, style: ui.css(name), "aria-hidden": "true" });
 export const item = (id: string, cls = "") => el("i", { class: `ic ${cls}`, style: items.css(id), "aria-hidden": "true" });
-/** Портрет персонажа. Не загрузился — его место остаётся пустым, а не рамкой с битой картинкой. */
-export const portrait = (who: string, mood: string, cls = "") =>
-  el("img", { class: cls, src: ASSET(`portraits/${who}_${mood}.webp`), alt: "", draggable: "false", onerror: (e) => { (e.target as HTMLElement).style.visibility = "hidden"; } });
-/** Картинка не пришла: просим её снова. Сам браузер второй попытки не делает. stuck — и ту, что ещё в пути: сеть сменилась, старый запрос мог повиснуть. */
-export const reask = (n: HTMLImageElement, stuck = false) => {
-  if (n.complete ? n.naturalWidth : !stuck) return;
-  const src = n.src;
-  n.removeAttribute("src"); // тот же адрес поверх неудачного Safari не просит
-  n.style.visibility = ""; n.src = src;
+/**
+ * Картинка не пришла: просим её снова, сам браузер второй попытки не делает. Адрес каждый раз новый: прежний запрос мог
+ * повиснуть, и браузер ждал бы его ответа, а не просил заново; битый ответ мог остаться в кэше.
+ */
+export const reask = (n: HTMLImageElement) => {
+  if (n.complete && n.naturalWidth) return;
+  const [src] = n.src.split("?"), no = Number(n.dataset.no ?? 0) + 1;
+  n.dataset.no = String(no);
+  n.style.visibility = ""; n.src = `${src}?${no}`;
 };
-/** Картинка места на кнопке. Не пришла — просит себя снова: через 3 секунды, через 6 и так далее, но не реже раза в минуту. */
-export const place = (src: string) => {
-  let pause = 3000;
-  const n = el("img", { class: "place", src, alt: "", draggable: "false", onerror: () => {
+/**
+ * Картинка, которая добивается своего сама. Не загрузилась — её место пустое, а не рамка с битой картинкой, и через 3
+ * секунды она просит себя снова, потом через 6 и так далее, но не реже раза в минуту. Молчит дольше 8 секунд — запрос
+ * повис, его бросают; на медленной сети следующему дают вдвое больше. kept — узел ещё вернётся на экран, даже если его сняли.
+ */
+const picture = (src: string, cls: string, kept = false) => {
+  let pause = 3000, patience = 8000, timer = 0;
+  const later = (ms: number) => { clearTimeout(timer); timer = window.setTimeout(ask, ms); };
+  const ask = () => {
+    if ((n.complete && n.naturalWidth) || !(kept || n.isConnected)) return;
+    reask(n); patience = Math.min(patience * 2, 120_000); later(patience);
+  };
+  const n = el("img", { class: cls, src, alt: "", draggable: "false", onerror: () => {
     n.style.visibility = "hidden";
-    setTimeout(() => reask(n), pause); pause = Math.min(pause * 2, 60_000);
+    later(pause); pause = Math.min(pause * 2, 60_000);
   } });
+  later(patience);
   return n;
 };
+/** Портрет персонажа. */
+export const portrait = (who: string, mood: string, cls = "") => picture(ASSET(`portraits/${who}_${mood}.webp`), cls);
+/** Картинка места на кнопке. */
+export const place = (src: string) => picture(src, "place", true);
 /** Центр элемента в координатах фрейма до увеличения: там же рисует холст. */
 export const center = (n: Element, host: HTMLElement) => {
   const a = n.getBoundingClientRect(), b = host.getBoundingClientRect(), k = b.width / host.offsetWidth || 1;
@@ -71,14 +85,17 @@ export const dropGhosts = () => {
   const downs = new Map<number, Tap | null>();
   let last: Tap | null = null, up: Tap | null | undefined; // up — касание, щелчок которого ещё не пришёл
   let was = -1e9; // когда было прошлое касание, принятое или отброшенное: из него виден шаг стука
+  let dead = false; // последнее касание отброшено
   addEventListener("pointerdown", (e) => {
     const T = tappedAt(e), beat = T - was, on = hit(e), ghost = !!last && T - s.at < GHOST_MS && near(last, e) && on !== last.on;
-    was = T;
+    was = T; dead = ghost;
     downs.set(e.pointerId, ghost ? null : { x: e.clientX, y: e.clientY, on, screen });
     if (!ghost) return;
     e.stopImmediatePropagation();
     if (beat < BEAT_MS) s.at = Math.max(s.at, Math.min(T + beat * 1.4, s.shown + GUARD_MAX) - GHOST_MS);
   }, true);
+  // Отброшенное касание не уводит и фокус: иначе Enter перестал бы листать разговор, который открылся под пальцем.
+  addEventListener("mousedown", (e) => { if (dead) e.preventDefault(); }, true);
   addEventListener("pointerup", (e) => {
     const d = up = downs.get(e.pointerId);
     downs.delete(e.pointerId);

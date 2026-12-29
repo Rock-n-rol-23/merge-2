@@ -18,9 +18,9 @@ export class Ads {
 
   /**
    * Двойное нажатие второй ролик не запускает. ready — чего ждём перед показом; false — показывать уже незачем.
-   * late — ролик досмотрен, но открылся он, когда игра его уже не ждала и ответила «недоступен».
+   * give — награда: один раз, как только площадка засчитала просмотр. Ответ — когда ролик кончился или не открылся.
    */
-  async rewarded(placement: string, ready?: Promise<boolean>, late?: () => void): Promise<"rewarded" | "closed" | "error"> {
+  async rewarded(placement: string, give: () => void, ready?: Promise<boolean>): Promise<"rewarded" | "closed" | "error"> {
     // Площадка ещё ищет рекламу между делами: ролик сейчас недоступен, и игрок об этом узнаёт.
     if (this.busy) return this.asked ? "closed" : "error";
     this.busy = this.asked = true;
@@ -28,7 +28,9 @@ export class Ads {
     try {
       if (ready && !(await ready)) return "closed";
       track("ad_start", { type: "rewarded", placement });
-      const r = await this.platform.showRewarded(placement, () => { track("ad_complete", { type: "rewarded", placement, result: "late" }); late?.(); });
+      let told = false;
+      const r = await this.platform.showRewarded(placement, () => { if (told) track("ad_complete", { type: "rewarded", placement, result: "late" }); give(); });
+      told = true;
       track(r === "error" ? "ad_error" : "ad_complete", { type: "rewarded", placement, result: r });
       return r;
     } finally {
@@ -49,10 +51,8 @@ export class Ads {
     this.busy = true;
     this.platform.gameplayStop();
     try {
-      const seen = () => { this.lastInterstitial = performance.now(); this.game.s.stats.interstitials++; };
-      const r = await this.platform.showInterstitial(placement, seen);
+      const r = await this.platform.showInterstitial(placement, () => { this.lastInterstitial = performance.now(); this.game.s.stats.interstitials++; });
       track(r === "error" ? "ad_error" : "ad_complete", { type: "interstitial", placement, result: r });
-      if (r === "shown") seen();
     } finally {
       this.busy = false;
       this.after();

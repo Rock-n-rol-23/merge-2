@@ -140,26 +140,23 @@ export class YandexAdapter extends BaseAdapter {
   }
 
   // https://yandex.ru/dev/games/doc/ru/sdk/sdk-adv
-  override showRewarded(_placement: string, late?: () => void): Promise<"rewarded" | "closed" | "error"> {
+  override showRewarded(_placement: string, give: () => void): Promise<"rewarded" | "closed" | "error"> {
     const sdk = this.sdk;
     if (!sdk) return Promise.resolve("error");
-    let rewarded = false;
     return this.runAd<"rewarded" | "closed" | "error">({
       failed: "error",
       done: "rewarded",
-      late,
-      gone: () => (rewarded ? "rewarded" : "closed"),
-      show: (open, close) =>
+      gone: "closed",
+      counted: give,
+      show: ({ open, count, close }) =>
         sdk.adv.showRewardedVideo({
           callbacks: {
             onOpen: open,
-            onRewarded: () => {
-              rewarded = true;
-            },
-            onClose: () => close(rewarded ? "rewarded" : "closed"),
+            onRewarded: count,
+            onClose: () => close("closed"),
             onError: (error) => {
               warn("rewarded error", error);
-              close(rewarded ? "rewarded" : "error");
+              close("error");
             },
           },
         }),
@@ -167,15 +164,15 @@ export class YandexAdapter extends BaseAdapter {
   }
 
   // https://yandex.ru/dev/games/doc/ru/sdk/sdk-adv
-  override showInterstitial(_placement: string, late?: () => void): Promise<"shown" | "skipped" | "error"> {
+  override showInterstitial(_placement: string, seen: () => void): Promise<"shown" | "skipped" | "error"> {
     const sdk = this.sdk;
     if (!sdk) return Promise.resolve("error");
     return this.runAd<"shown" | "skipped" | "error">({
       failed: "error",
       done: "shown",
-      late,
-      gone: () => "shown",
-      show: (open, close) =>
+      gone: "shown",
+      counted: seen,
+      show: ({ open, close }) =>
         sdk.adv.showFullscreenAdv({
           callbacks: {
             onOpen: open,
@@ -264,7 +261,7 @@ export class YandexAdapter extends BaseAdapter {
 
   // https://yandex.ru/dev/games/doc/ru/sdk/sdk-player
   override async loadSave(): Promise<CloudLoad> {
-    if (!this.sdk) return { ok: true, save: null };
+    if (!this.sdk) return { ok: true, save: null, none: true };
     try {
       const player = await this.getPlayer();
       const data = player && (await withTimeout<Record<string, unknown> | null>(player.getData(), INIT_TIMEOUT_MS, null));
@@ -295,7 +292,7 @@ export class YandexAdapter extends BaseAdapter {
       }
       this.saveTimer ??= setTimeout(
         () => void this.flushSave(),
-        Math.max(0, this.lastSaveAt + SAVE_INTERVAL_MS - Date.now()),
+        Math.min(SAVE_INTERVAL_MS, Math.max(0, this.lastSaveAt + SAVE_INTERVAL_MS - Date.now())), // часы могли перевести назад
       );
     });
   }

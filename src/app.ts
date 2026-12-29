@@ -1,6 +1,6 @@
 import { TASKS, balance as B, isGenerator } from "./core/config";
 import { Game } from "./core/game";
-import { pickSave, rankOf, sanitizeSave, type Rank } from "./core/save";
+import { ahead, pickSave, sanitizeSave } from "./core/save";
 import { CellState, type Currency, type GameEvent, type Lang, type Product, type Purchase, type SaveData } from "./core/types";
 import story from "./config/story.json";
 import { fmtTime, getLang, pieceName, setLang, t } from "./i18n";
@@ -19,6 +19,10 @@ import { ASSET, Stage } from "./view/stage";
 import { dwell, ease, tween } from "./view/tween";
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/** Сколько прошло с этой отметки. Она в будущем — часы перевели назад: считаем её старой, иначе ждали бы, пока часы догонят. */
+const since = (at: number) => { const d = Date.now() - at; return d < 0 ? Infinity : d; };
+/** Облако ответило, что в нём ничего нет. */
+const empty = (r: CloudLoad) => r.ok && !r.save && !r.none;
 
 const KEY = "lighthouse-manor.save", OWNER = "lighthouse-manor.tab";
 /** Столько игру не трогали или её вкладка была скрыта: на другом устройстве могли уйти вперёд, перечитываем облако. */
@@ -104,17 +108,16 @@ export class App {
     const first = computeLayout(Math.max(innerWidth, screen.availWidth || 0), Math.max(innerHeight, screen.availHeight || 0)), dots = first.scale * Math.min(2, devicePixelRatio || 1), hd = first.board.cell * dots > HD_CELL;
     this.hdScene = first.scene.w * dots > HD_SCENE;
     const [cloud] = await Promise.all([Promise.race([read, wait(CLOUD_START_MS).then((): CloudLoad => ({ ok: false }))]), this.st.init(this.frame, hd)]);
-    this.cloudOk = this.met = cloud.ok; if (cloud.ok) this.readAt = readAt;
+    this.blank = empty(cloud); this.cloudOk = this.met = cloud.ok && !this.blank; if (this.cloudOk) this.readAt = readAt;
     // Копия из истории вкладки одноразовая: при возврате «Назад» она была бы старее облака и затёрла бы его.
     const passed = history.state as { moved?: boolean; save?: unknown } | null, carried = passed?.save;
     if (passed?.moved) history.replaceState(null, "");
     const theirs = sanitizeSave(cloud.ok ? cloud.save : null, this.now()), paid = JSON.stringify(theirs?.purchases);
     const save = pickSave(pickSave(sanitizeSave(this.readLocal(), this.now()), sanitizeSave(carried, this.now())), theirs);
-    // В облаке та же самая игра: до первого хода писать туда нечего. Пока грузились картинки, на другом устройстве могли уйти дальше.
-    if (save && theirs && rankOf(save).join() === rankOf(theirs).join() && JSON.stringify(save.purchases) === paid) this.sent = this.turn;
+    // В облаке та же самая игра или её ещё нет: до первого хода писать туда нечего. Пока грузились картинки, на другом устройстве могли уйти дальше.
+    if (!save || (theirs && !ahead(save, theirs) && JSON.stringify(save.purchases) === paid)) this.sent = save?.turns ?? 0;
     const seen = save?.lastSeenAt ?? 0; // до запуска правил: они сразу двигают это время
     this.g = new Game(save, this.now, (Math.random() * 2 ** 32) >>> 0);
-    this.base = rankOf(this.g.s);
     const s = this.g.s;
     s.stats.sessions++;
     setLang(this.forceLang ?? s.settings.lang ?? this.pf.getLanguage());
@@ -171,7 +174,7 @@ export class App {
     this.win = new Windows(g, {
       ad: (p, give) => this.watch(p, give), adsAvailable: () => this.ads.available, adWaits: () => this.ads.asked, canBuy: (id) => this.canBuy(id),
       buy: (id) => void this.buy(id), catalog: () => this.catalog, settings: () => this.applySettings(),
-      setLang: (l) => { g.s.settings.lang = l; setLang(l); this.relabel(); this.turn++; this.persist(); },
+      setLang: (l) => { g.s.settings.lang = l; setLang(l); this.relabel(); g.touched(); },
       toast: (k) => this.toast(t(k)), sound: () => this.audio.ui(),
       storable: () => { const i = this.board.selected; return this.g.canStore(i) ? this.g.cell(i)!.p!.id : null; }, putAway: () => { this.storeAt(this.board.selected); }, cloud: () => this.pf.id !== "standalone",
       cover: (shown) => { this.guard(); if (shown) this.ghosts.fresh(); }, closed: (k) => { this.refresh(); this.playState(); if (k === "shop") void this.adBreak("shop_exit"); },
@@ -300,7 +303,7 @@ export class App {
     document.documentElement.classList.toggle("calm", this.st.reduced);
     this.audio.musicOn = s.music; this.audio.sfxOn = s.sfx; this.audio.forceMute = () => this.pf.isMuted();
     this.audio.apply();
-    if (mine) { this.turn++; this.persist(); }
+    if (mine) this.g.touched();
   }
 
   // ───────── обновление ─────────
@@ -452,7 +455,7 @@ export class App {
     // Поле изменилось: прежняя цель руки могла исчезнуть. Она вернётся после паузы уже по новому состоянию.
     if (!this.g.s.ftue.done && (e.t === "merge" || e.t === "spawn" || e.t === "remove" || e.t === "order" || e.t === "task")) this.board.stopHand();
     switch (e.t) {
-      case "saved": if (e.mine) { this.turn++; this.persist(); } else this.keep(); this.refresh(); break;
+      case "saved": if (e.mine) this.persist(); else this.keep(); this.refresh(); break;
       case "merge": this.audio.merge(e.combo, e.top); if (e.isNew) this.toBook(e.to, e.piece.id); navigator.vibrate?.(12); if (!this.g.s.ftue.done) track("merge", { n: this.g.s.stats.merges }); break;
       case "spawn": this.audio.tap(); break;
       case "cell": if (e.how === "crate") this.audio.crate(); else if (e.how === "web") this.audio.web(); break;
@@ -625,12 +628,11 @@ export class App {
     }
     this.drawCard();
   }
-  /** Показать ролик по просьбе игрока. give — награда: приходит один раз, даже если ролик открылся позже, чем игра его ждала. */
+  /** Показать ролик по просьбе игрока. give — награда: приходит один раз, как только площадка засчитала просмотр. */
   private async watch(placement: string, give: () => void): Promise<void> {
-    const ad = this.ads.rewarded(placement, this.settled(), () => { give(); this.refresh(); });
+    const ad = this.ads.rewarded(placement, () => { give(); this.refresh(); }, this.settled());
     this.refresh(); // кнопка показывает, что ролик открывается
     const r = await ad;
-    if (r === "rewarded") give();
     if (this.moving) this.win.close(); // окно закрыто — игра с другого устройства откроется сразу
     this.refresh();
     if (r === "error") this.toast(t("toast.adError"));
@@ -698,7 +700,7 @@ export class App {
    */
   private async showZone(quiet = false): Promise<boolean> {
     clearTimeout(this.again); this.waits = ""; this.markZones();
-    const zone = this.viewZone, slow = setTimeout(() => { this.waits = zone; this.markZones(); }, 180);
+    const zone = this.viewZone, slow = setTimeout(() => { if (zone === this.viewZone) { this.waits = zone; this.markZones(); } }, 180);
     const ok = await this.manor.show(zone, this.g.s.manor.done);
     clearTimeout(slow);
     if (zone !== this.viewZone) return false; // пока она ехала, открыли другое место
@@ -733,7 +735,7 @@ export class App {
   }
   /** Сеть вернулась: чего не хватает на экране, просим сразу. Сам браузер вторую попытку для картинки не делает. */
   private online() {
-    for (const n of this.frame.querySelectorAll("img")) reask(n, true);
+    for (const n of this.frame.querySelectorAll("img")) reask(n);
     if (this.screen === "manor" && !this.manor.playing && this.manor.shown !== this.viewZone) void this.showZone(true);
   }
   /** Место готово, разговор окончен: открываем то, где следующий ремонт. Игрок ушёл сам — не мешаем. */
@@ -1031,7 +1033,8 @@ export class App {
     this.hit.addEventListener("pointerdown", () => { this.cardLock = 0; this.undoLock = 0; this.holdUntil = 0; });
     const input = (e: Event) => {
       // Палец дошёл до самой игры — значит, рекламы над ней уже нет, даже если площадка забыла это сказать.
-      if (this.hush.has("platform") && e.type === "pointerdown" && this.frame.contains(e.target as Node)) this.pf.touched();
+      const key = e.type === "keydown";
+      if (this.hush.has("platform") && (key || this.frame.contains(e.target as Node))) this.pf.touched(key);
       if (this.cloudOk && !this.slept()) this.away(); this.lastInput = performance.now(); this.quiet("blur", false); this.audio.unlock(); this.board.stopHint(); this.orders.root.classList.remove("nudge");
     };
     addEventListener("pointerdown", input, true); addEventListener("keydown", input, true);
@@ -1051,7 +1054,7 @@ export class App {
         this.hiddenAt = Date.now(); this.cloudWas = this.cloudOk; this.doubt();
         track("session_end", { sec: Math.round((Date.now() - this.sessionAt) / 1000) });
       } else {
-        if (this.cloudWas && Date.now() - this.hiddenAt < AWAY_MS) { this.cloudOk = true; void this.persist(); void this.purchasesInit(true); } else this.recheck();
+        if (this.cloudWas && since(this.hiddenAt) < AWAY_MS) { this.cloudOk = true; void this.persist(); void this.purchasesInit(true); } else this.recheck();
         this.beat = Date.now();
         this.g.tick(); this.quiet("hidden", false); this.refresh();
       }
@@ -1089,36 +1092,37 @@ export class App {
 
   // Облако: cloudOk — прочитано и сверено, можно писать.
   private cloudOk = false; private cloudWas = false; private hiddenAt = 0; private syncing = false;
-  /** Ходов игрока с начала сессии и сколько из них уже в облаке. Равны — писать нечего. */
-  private turn = 1; private sent = 0;
+  /** Сколько ходов уже в облаке. Столько же, сколько в игре, — писать нечего. */
+  private sent = -1;
   /** Когда в последний раз знали, что лежит в облаке: прочитали его или записали. */
   private readAt = 0;
   /** met — облако хоть раз сверено. moving — в нём ушли дальше, и эта игра сейчас сменится. */
   private met = false; private moving = false;
   /** Повтор неудачного чтения: он один, сколько бы раз игру ни сворачивали. */
   private retry = 0; private fails = 0;
-  /** Какой была игра, когда облако перестало быть сверенным: до первого касания после паузы или при запуске. */
-  private base!: Rank;
+  /** Прошлый ответ облака был пустым. */
+  private blank = false;
   /** Облако снова не сверено: пока его не перечитали, писать туда нельзя. */
-  private doubt() { if (this.cloudOk) this.base = rankOf(this.g.s); this.cloudOk = false; }
+  private doubt() { this.cloudOk = false; }
   private loadCloud(): Promise<CloudLoad> { return this.pf.loadSave().catch(() => ({ ok: false as const })); }
   /** Сверить облако с игрой на экране. В облаке ушли дальше — продолжаем оттуда. */
   private async syncCloud(): Promise<void> {
     if (this.syncing || this.wiped) return;
     clearTimeout(this.retry); this.retry = 0;
     this.syncing = true; this.doubt();
-    const asked = Date.now(), r = await this.loadCloud(), away = document.hidden;
-    this.syncing = false;
+    const asked = Date.now(), r = await this.loadCloud(), away = document.hidden, sure = !empty(r) || this.blank;
+    this.syncing = false; this.blank = empty(r);
     if (this.wiped) return;
-    // Не ответило, или ответ пролежал, пока устройство спало. Спрашиваем снова: через секунду, потом всё реже. Свёрнутая игра
-    // спрашивает недолго и только ради ходов, которых в облаке ещё нет.
-    if (!r.ok || Date.now() - asked > AWAY_MS) {
-      if (!away || (this.turn !== this.sent && this.fails < 4)) this.retry = window.setTimeout(() => void this.syncCloud(), Math.min(1000 * 2 ** this.fails++, 10_000));
+    // Не ответило, или ответ пролежал, пока устройство спало. Пустому ответу с первого раза тоже не верим: так выглядит и
+    // сбой, а игра легла бы поверх настоящей. Спрашиваем снова: через секунду, потом всё реже. Свёрнутая игра спрашивает
+    // недолго и только ради ходов, которых в облаке ещё нет.
+    if (!r.ok || !sure || since(asked) > AWAY_MS) {
+      if (!away || (this.g.s.turns !== this.sent && this.fails < 4)) this.retry = window.setTimeout(() => void this.syncCloud(), Math.min(1000 * 2 ** this.fails++, 10_000));
       return;
     }
     this.fails = 0;
-    const cloud = sanitizeSave(r.save, this.now()), bought = this.g.s.purchases.log.length;
-    if (cloud && pickSave(this.g.s, cloud, this.base) === cloud) {
+    const cloud = sanitizeSave(r.save, this.now()), bought = this.g.s.purchases.log.length, lead = cloud ? ahead(this.g.s, cloud) : this.g.s.turns;
+    if (cloud && pickSave(this.g.s, cloud) === cloud) {
       this.readAt = 0; // теперь не глядя не пишем
       if (away) return; // вернутся — перечитаем
       this.moving = true;
@@ -1136,7 +1140,8 @@ export class App {
       return;
     }
     this.cloudOk = this.met = true; this.readAt = Date.now();
-    void this.persist(away ? "leaving" : true);
+    // В облаке та же игра — писать нечего: пока ответ ехал, туда мог лечь ход с другого устройства.
+    if (lead > 0 || this.g.s.purchases.log.length !== bought) void this.persist(away ? "leaving" : true); else this.sent = this.g.s.turns;
     // Свернули, пока облако отвечало: ход записан, а дальше скрытая игра снова не пишет.
     if (away) { this.cloudWas = true; this.doubt(); return; }
     if (this.g.s.purchases.log.length !== bought) this.refresh(); // из облака перешли покупки
@@ -1145,22 +1150,22 @@ export class App {
   /** Устройство спало без события «вкладка скрыта»: прежде чем писать в облако, перечитать его. */
   private beat = Date.now();
   private slept(): boolean {
-    const gap = Date.now() - this.beat; this.beat = Date.now();
+    const gap = since(this.beat); this.beat = Date.now();
     if (gap < AWAY_MS || document.hidden) return false;
     this.recheck();
     return true;
   }
   /** Игрок вернулся после паузы: сначала перечитать облако, потом писать. */
   private away(): boolean {
-    if (Math.min(performance.now() - this.lastInput, Date.now() - this.readAt) < AWAY_MS) return false;
+    if (Math.min(performance.now() - this.lastInput, since(this.readAt)) < AWAY_MS) return false;
     this.recheck();
     return true;
   }
   /** Забыть неотправленное и перечитать облако. */
   private recheck() { this.pf.dropSave(); this.fails = 0; void this.syncCloud(); }
-  /** Облако как раз перечитывают: дождаться ответа, но не дольше двух с половиной секунд. false — эта игра сейчас сменится. */
+  /** Облако как раз перечитывают: дождаться ответа или отказа. false — эта игра сейчас сменится, и награда за ролик пропала бы. */
   private async settled(): Promise<boolean> {
-    for (let i = 0; i < 25 && this.syncing; i++) await wait(100);
+    for (let i = 0; i < 100 && this.syncing; i++) await wait(100);
     return !this.moving;
   }
 
@@ -1180,18 +1185,18 @@ export class App {
     if (!this.keep()) return false;
     clearTimeout(this.cloudTimer);
     // Вернулись после паузы, сделали ход и сразу закрыли, а облако ещё отвечает: другого случая записать ход не будет.
-    const blind = cloudNow === "closing" && (this.syncing || this.retry > 0) && Date.now() - this.readAt < BLIND_MS;
+    const blind = cloudNow === "closing" && (this.syncing || this.retry > 0) && since(this.readAt) < BLIND_MS;
     if (!this.cloudOk && !blind) return false;
     // Игрок ничего не сделал с последней записи. В облаке то же самое или уже ход с другого устройства.
-    if (cloudNow !== true && this.turn === this.sent) return true;
+    if (cloudNow !== true && this.g.s.turns === this.sent) return true;
     const later = (ms: number) => { clearTimeout(this.cloudTimer); this.cloudTimer = window.setTimeout(() => void this.persist(), ms); };
-    const left = this.cloudAt + CLOUD_EVERY_MS - Date.now();
+    const left = CLOUD_EVERY_MS - since(this.cloudAt);
     if (!cloudNow && left > 0) { later(left); return false; }
     if (!blind && (this.slept() || this.away())) return false;
     this.cloudAt = Date.now();
-    const turn = this.turn, ok = await this.pf.saveSave(structuredClone(this.g.s) as SaveData, !!cloudNow, typeof cloudNow === "string").catch(() => false);
-    if (ok) { this.sent = Math.max(this.sent, turn); this.readAt = Date.now(); }
-    else if (this.turn === turn && this.cloudOk && !document.hidden) later(CLOUD_EVERY_MS);
+    const turns = this.g.s.turns, ok = await this.pf.saveSave(structuredClone(this.g.s) as SaveData, !!cloudNow, typeof cloudNow === "string").catch(() => false);
+    if (ok) { this.sent = Math.max(this.sent, turns); this.readAt = Date.now(); }
+    else if (this.g.s.turns === turns && this.cloudOk && !document.hidden) later(CLOUD_EVERY_MS);
     return ok;
   }
   /** Для отладки и тестов: стереть прогресс и не записать его обратно при закрытии. */

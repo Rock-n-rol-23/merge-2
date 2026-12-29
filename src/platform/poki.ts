@@ -54,29 +54,29 @@ export class PokiAdapter extends BaseAdapter {
   }
 
   // https://developers.poki.com/guide/sdk-html5 — true только если награду нужно выдать.
-  override showRewarded(_placement: string, late?: () => void): Promise<"rewarded" | "closed" | "error"> {
-    return this.runBreak<"rewarded" | "closed" | "error">("rewarded", "closed", late, (sdk, open) =>
+  override showRewarded(_placement: string, give: () => void): Promise<"rewarded" | "closed" | "error"> {
+    return this.runBreak<"rewarded" | "closed" | "error">("rewarded", "closed", give, (sdk, open) =>
       sdk.rewardedBreak(open).then((earned) => (earned === true ? "rewarded" : "closed")),
     );
   }
 
   // https://developers.poki.com/guide/sdk-html5 — показывать ли рекламу, решает Poki.
-  override showInterstitial(_placement: string, late?: () => void): Promise<"shown" | "skipped" | "error"> {
-    return this.runBreak<"shown" | "skipped" | "error">("shown", "shown", late, (sdk, open) =>
+  override showInterstitial(_placement: string, seen: () => void): Promise<"shown" | "skipped" | "error"> {
+    return this.runBreak<"shown" | "skipped" | "error">("shown", "shown", seen, (sdk, open) =>
       sdk.commercialBreak(open).then(() => "shown"),
     );
   }
 
   /** "error" — вызов не удался или реклама так и не началась. */
-  private runBreak<R>(done: R, gone: R, late: (() => void) | undefined, call: (sdk: PokiSdk, open: () => void) => Promise<R>): Promise<R | "error"> {
+  private runBreak<R>(done: R, gone: R, counted: () => void, call: (sdk: PokiSdk, open: () => void) => Promise<R>): Promise<R | "error"> {
     const sdk = this.sdk;
     if (!sdk) return Promise.resolve("error" as const);
     return this.runAd<R | "error">({
       failed: "error",
       done,
-      late,
-      gone: () => gone,
-      show: (open, close) => {
+      gone,
+      counted,
+      show: ({ open, close }) => {
         call(sdk, open).then(close, (error: unknown) => {
           warn("ad break failed", error);
           close("error");

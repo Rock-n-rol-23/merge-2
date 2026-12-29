@@ -13,8 +13,8 @@ export const SAVE_VERSION = 1;
 const SEC = 1000, HOUR = 3600 * SEC, DAY = 24 * HOUR;
 const WHO: CharacterId[] = ["mark", "vera", "alice", "vera", "mark"];
 
-/** За что энергию выдают целиком, даже выше потолка: покупка, конец главы, два задания дня. */
-const WHOLE = new Set(["iap", "chapter", "daily_milestone"]);
+/** За что энергию выдают целиком, даже выше потолка: покупка, конец главы, два задания дня, досмотренный ролик. */
+const WHOLE = new Set(["iap", "chapter", "daily_milestone", "rewarded"]);
 export const dayKey = (ms: number) => {
   const d = new Date(ms);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -79,7 +79,7 @@ export class Game {
       this.s.board[at[0]! + at[1]! * COLS] = { s: CellState.Open, p };
     }
     this.trainingOrders();
-    this.commit();
+    this.commit(false);
   }
   /** Обучающие заказы из balance.json: по одному на слот, занятые слоты не трогаем. */
   private trainingOrders() {
@@ -92,14 +92,16 @@ export class Game {
   private make(id: string): Piece { return { uid: ++this.s.uidSeq, id }; }
 
   /**
-   * Состояние изменилось. mine — это ход игрока. То, что случилось само, время хода не двигает: иначе копия, которую
+   * Состояние изменилось. mine — это ход игрока. То, что случилось само, ходом не считается: иначе копия, которую
    * никто не трогал, считалась бы свежее сыгранной на другом устройстве и стёрла бы её (pickSave).
    */
   private commit(mine = true) {
     this.s.seed = this.rng.state;
-    if (mine) this.s.savedAt = this.now;
+    if (mine) { this.s.turns++; this.s.savedAt = this.now; }
     this.emit({ t: "saved", mine });
   }
+  /** Игрок сменил настройку: это тоже его ход. */
+  touched() { this.commit(); }
 
   // ───────── время ─────────
 
@@ -1219,9 +1221,10 @@ export class Game {
     return true;
   }
   rewardedEnergyLeft(): number { return Math.max(0, B.energy.rewardedPerDay - this.s.daily.rewardedEnergy); }
-  rewardedEnergy(): boolean {
+  /** owed — ролик уже досмотрен: награда положена, даже если, пока он открывался, последнюю за день взяли другим. */
+  rewardedEnergy(owed = false): boolean {
     this.tick();
-    if (!this.rewardedEnergyLeft()) return false;
+    if (!owed && !this.rewardedEnergyLeft()) return false;
     this.s.daily.rewardedEnergy++;
     this.earn("energy", B.energy.rewardedAmount, "rewarded");
     this.commit();
@@ -1380,7 +1383,7 @@ export const noRace = (): RaceState => ({ n: 0, startAt: 0, endAt: 0, nextAt: 0,
 
 export function createSave(now: number, seed: number): SaveData {
   return {
-    v: SAVE_VERSION, savedAt: now, uidSeq: 0, orderSeq: 0, seed: seed >>> 0,
+    v: SAVE_VERSION, savedAt: now, turns: 0, uidSeq: 0, orderSeq: 0, seed: seed >>> 0,
     player: { level: 1, xp: 0 },
     wallet: { ...B.start },
     energyAt: now, lastSeenAt: now,

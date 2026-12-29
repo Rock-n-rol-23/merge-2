@@ -142,6 +142,8 @@ export interface SaveData {
   v: number;
   /** Время последнего хода игрока, мс. То, что случилось само (новый день, срочный заказ, гонка), его не двигает. */
   savedAt: number;
+  /** Сколько ходов игрок сделал за всю игру. То, что случилось само, не в счёт. */
+  turns: number;
   uidSeq: number;
   orderSeq: number;
   seed: number;
@@ -189,6 +191,7 @@ export interface SaveData {
     /** Журнал выданного: по нему купленное переносится, если победила другая копия сохранения. */
     log: Purchase[] };
   stats: {
+    /** Когда игру начали. У всех её копий одно и то же: по нему видно, что на телефоне и на компьютере одна игра. */
     firstSeenAt: number;
     sessions: number;
     merges: number;
