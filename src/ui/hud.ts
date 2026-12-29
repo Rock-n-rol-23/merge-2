@@ -2,8 +2,7 @@ import { balance as B, xpForLevel } from "../core/config";
 import type { Game } from "../core/game";
 import type { Currency, Order } from "../core/types";
 import { fmtTime, pieceName, t } from "../i18n";
-import { ASSET } from "../view/stage";
-import { el, icon, item, pulse, tappedAt } from "./dom";
+import { el, icon, item, portrait, pulse, tappedAt } from "./dom";
 
 export const MOOD: Record<string, string> = { alice: "resolve", mark: "calm", vera: "joy", gleb: "smug" };
 
@@ -118,7 +117,7 @@ export class OrdersBar {
         c.el.classList.toggle("ready", !!cells);
         c.el.setAttribute("aria-label", `${o.items.map(pieceName).join(", ")}. ${cells ? t("order.deliver") : ""}`);
         c.el.replaceChildren(
-          el("img", { class: "who", src: ASSET(`portraits/${o.who}_${MOOD[o.who]}.webp`), alt: "", draggable: "false" }),
+          portrait(o.who, MOOD[o.who], "who"),
           el("span", { class: "wants" }, ...o.items.map((id, i) => el("span", { class: have[i] ? "want have" : "want" }, item(id), have[i] && icon("check", "tick")))),
           cells ? el("span", { class: "go" }, el("span", { class: "word" }, t("order.deliver")), prize && icon(prize), prize && el("span", { class: "cnt" }, String(count))) : reward,
         );

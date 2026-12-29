@@ -270,7 +270,8 @@ export class Game {
       this.earn("gems", gems, "level");
       const e = this.s.wallet.energy;
       this.earn("energy", Math.max(0, B.energy.cap - e) + B.levels.energy, "level");
-      this.emit({ t: "level", level: p.level, gems });
+      // Запас сначала восстановлен, потом добавлена награда. Под потолок она могла поместиться не вся: окно назовёт то, что пришло.
+      this.emit({ t: "level", level: p.level, gems, energy: this.s.wallet.energy - Math.max(e, B.energy.cap) });
       const gift = B.generatorLevels.gifts[String(p.level)];
       if (gift && this.hasGenerator(gift)) this.give(this.newGenerator(gift));
     }
@@ -297,7 +298,7 @@ export class Game {
   private give(p: Piece) {
     const i = this.freeCell(Math.floor(CELLS / 2));
     this.found(p.id);
-    if (i < 0) { this.s.pending.push(p); this.emit({ t: "pending" }); return; }
+    if (i < 0) { this.s.pending.push(p); this.emit({ t: "pending" }); this.emit({ t: "toast", key: "toast.gift" }); return; }
     this.s.board[i]!.p = p;
     this.emit({ t: "place", index: i, piece: p, how: "pending" });
     this.chestTip(p);
@@ -1150,11 +1151,13 @@ export class Game {
     this.emit({ t: "collection", id });
     return true;
   }
+  /** Сколько кристаллов дадут за эти находки. */
+  collectionGems(ids: string[]): number { return ids.reduce((n, id) => n + B.collection.gems[parseItem(id).level - 1]!, 0); }
   claimCollection(id: string): boolean {
     const c = this.s.collection;
     if (!c.found.includes(id) || c.claimed.includes(id)) return false;
     c.claimed.push(id);
-    this.earn("gems", B.collection.gems[parseItem(id).level - 1]!, "collection");
+    this.earn("gems", this.collectionGems([id]), "collection");
     this.emit({ t: "collection", id });
     this.commit();
     return true;

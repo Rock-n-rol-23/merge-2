@@ -223,7 +223,7 @@ export type GameEvent =
   | { t: "wallet"; cur: Currency; delta: number; reason: string; at?: number }
   | { t: "orders" }
   | { t: "order"; order: Order; cells: number[] }
-  | { t: "level"; level: number; gems: number }
+  | { t: "level"; level: number; gems: number; energy: number }
   | { t: "xp" }
   | { t: "task"; taskId: string; zoneId: string; chapter: number; zoneDone: boolean; chapterDone: boolean }
   | { t: "unlock"; what: "generator" | "zone" | "shop" | "guests"; id: string }

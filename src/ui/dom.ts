@@ -1,4 +1,4 @@
-import type { Atlas } from "../view/stage";
+import { ASSET, type Atlas } from "../view/stage";
 
 type Attrs = Record<string, string | number | boolean | undefined | ((e: Event) => void)>;
 /** Маленький конструктор DOM: текст всегда через textContent, без innerHTML. */
@@ -18,6 +18,9 @@ export function setAtlases(i: Atlas, u: Atlas) { items = i; ui = u; }
 /** Иконка интерфейса или предмет из атласа; рисованная, не шрифтовая. */
 export const icon = (name: string, cls = "") => el("i", { class: `ic ${cls}`, style: ui.css(name), "aria-hidden": "true" });
 export const item = (id: string, cls = "") => el("i", { class: `ic ${cls}`, style: items.css(id), "aria-hidden": "true" });
+/** Портрет персонажа. Не загрузился — его место остаётся пустым, а не рамкой с битой картинкой. */
+export const portrait = (who: string, mood: string, cls = "") =>
+  el("img", { class: cls, src: ASSET(`portraits/${who}_${mood}.webp`), alt: "", draggable: "false", onerror: (e) => { (e.target as HTMLElement).style.visibility = "hidden"; } });
 /** Центр элемента в координатах фрейма до увеличения: там же рисует холст. */
 export const center = (n: Element, host: HTMLElement) => {
   const a = n.getBoundingClientRect(), b = host.getBoundingClientRect(), k = b.width / host.offsetWidth || 1;
@@ -29,6 +32,35 @@ export const center = (n: Element, host: HTMLElement) => {
  * только если она похожа на правду: у старых WebView там бывает ноль или другие часы, и кнопка перестала бы отвечать.
  */
 export const tappedAt = (e: Event) => { const now = performance.now(), t = e.timeStamp; return t > now - 3000 && t <= now ? t : now; };
+const GHOST_MS = 500, GHOST_PX = 28;
+/**
+ * Второе касание двойного нажатия, которое пришло уже в другую кнопку: экран успел смениться, а палец целился в прежнюю.
+ * Такое касание ничего не делает. Повтор по той же кнопке, реплике, ячейке или полю работает сразу; клавиатуры это не касается.
+ * at — когда было прошлое касание. Экран сменился позже него (грузилась картинка) — отсчёт ведут от смены.
+ */
+export const dropGhosts = () => {
+  const s = { at: -1e9 };
+  /** on — во что попали. Ячейки хранилища перерисовываются после каждого касания, поэтому узнаём их по имени, а не по узлу. */
+  type Tap = { x: number; y: number; on: Element | "slots" };
+  const near = (a: Tap, e: PointerEvent) => Math.hypot(e.clientX - a.x, e.clientY - a.y) < GHOST_PX;
+  /** Пальцев может быть несколько: у каждого своё касание. null — касание отброшено. */
+  const downs = new Map<number, Tap | null>();
+  let last: Tap | null = null, drop = false;
+  addEventListener("pointerdown", (e) => {
+    const n = e.target as Element, on = n.closest?.(".slots") ? "slots" : n.closest?.(".dialog") ?? n.closest?.("button") ?? n;
+    const ghost = !!last && tappedAt(e) - s.at < GHOST_MS && near(last, e) && on !== last.on;
+    downs.set(e.pointerId, ghost ? null : { x: e.clientX, y: e.clientY, on });
+    if (ghost) e.stopImmediatePropagation();
+  }, true);
+  addEventListener("pointerup", (e) => {
+    const d = downs.get(e.pointerId);
+    downs.delete(e.pointerId); drop = d === null;
+    if (d && near(d, e)) { last = d; s.at = tappedAt(e); } // перетаскивание касанием не считается
+  }, true);
+  addEventListener("pointercancel", (e) => { downs.delete(e.pointerId); }, true);
+  addEventListener("click", (e) => { if (drop && e.detail) { e.stopImmediatePropagation(); e.preventDefault(); } drop = false; }, true);
+  return s;
+};
 /**
  * Держат ли сейчас нажатой кнопку внутри root. Пока держат, перерисовывать её нельзя: нажатие пропало бы вместе с кнопкой.
  * :active тут не годится: на сенсорном экране он живёт ещё до 0,7 с после касания, и ответ опаздывал бы на столько же.

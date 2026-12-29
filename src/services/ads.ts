@@ -7,7 +7,10 @@ import { track } from "./analytics";
 export class Ads {
   private sessionStart = performance.now();
   private lastInterstitial = -Infinity;
+  /** Реклама запрошена или идёт. */
   busy = false;
+  /** Её попросил сам игрок: он ждёт ролика. */
+  asked = false;
   /** after — вернуть площадке верное состояние игры: после ролика может быть открыто окно. */
   constructor(private platform: PlatformAdapter, private game: Game, private isBusy: () => boolean, private after: () => void) {}
 
@@ -15,8 +18,9 @@ export class Ads {
 
   /** true — ролик досмотрен. Двойное нажатие второй ролик не запускает. */
   async rewarded(placement: string): Promise<"rewarded" | "closed" | "error"> {
-    if (this.busy) return "closed";
-    this.busy = true;
+    // Площадка ещё ищет рекламу между делами: ролик сейчас недоступен, и игрок об этом узнаёт.
+    if (this.busy) return this.asked ? "closed" : "error";
+    this.busy = this.asked = true;
     track("ad_start", { type: "rewarded", placement });
     this.platform.gameplayStop();
     try {
@@ -24,7 +28,7 @@ export class Ads {
       track(r === "error" ? "ad_error" : "ad_complete", { type: "rewarded", placement, result: r });
       return r;
     } finally {
-      this.busy = false;
+      this.busy = this.asked = false;
       this.after();
     }
   }

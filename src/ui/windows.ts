@@ -2,13 +2,14 @@ import { balance as B, isChainItem, type Reward } from "../core/config";
 import type { Game } from "../core/game";
 import type { Lang, Product } from "../core/types";
 import { fmtTime, getLang, pieceName, t } from "../i18n";
-import { ASSET } from "../view/stage";
-import { el, holding, icon, item, tappedAt } from "./dom";
+import { el, holding, icon, item, portrait, tappedAt } from "./dom";
 import { MOOD } from "./hud";
 
 export interface WinHooks {
   ad(placement: string): Promise<boolean>;
   adsAvailable(): boolean;
+  /** Игрок попросил ролик, площадка его ещё открывает. */
+  adWaits(): boolean;
   canBuy(id: string): boolean;
   buy(id: string): void;
   catalog(): Product[];
@@ -25,6 +26,8 @@ export interface WinHooks {
   /** Есть ли облако площадки: от этого зависит совет про сохранение. */
   cloud(): boolean;
 }
+/** Новый уровень: сколько кристаллов и энергии игрок получил на самом деле. */
+export type LevelUp = { level: number; gems: number; energy: number };
 type Kind = "energy" | "shop" | "storage" | "menu" | "book" | "tasks" | "calendar" | "level" | "guide";
 
 /** Награда значками: сколько чего и сундук. После финала вместо звезды приходит огонёк, так и показываем. */
@@ -56,7 +59,7 @@ export class Windows {
   private openedAt = -1e9; private touch = false; private scrolledAt = -1e9; private later = 0;
   get isOpen() { return !!this.kind; }
 
-  open(kind: Kind, data?: { level: number; gems: number }) {
+  open(kind: Kind, data?: LevelUp) {
     const views: Record<Kind, () => (Node | null)[]> = {
       energy: () => this.energy(), shop: () => this.shop(), storage: () => this.storage(), menu: () => this.menu(),
       book: () => this.book(), tasks: () => this.tasks(), calendar: () => this.calendar(), level: () => this.level(data!), guide: () => this.guide(),
@@ -66,7 +69,7 @@ export class Windows {
       menu: () => t("menu.title"), book: () => t("book.title"), tasks: () => t(this.racing ? "menu.tasks" : "tasks.title"), calendar: () => t("calendar.title"), level: () => t("level.title", { n: data?.level ?? 0 }), guide: () => t("guide.title"),
     };
     if (!this.kind) this.from = document.activeElement;
-    this.kind = kind; this.openedAt = performance.now(); this.touch = false; this.lock = 0;
+    this.kind = kind; this.openedAt = performance.now(); this.touch = false; this.lock.till = 0;
     this.render = () => {
       const scroll = this.body.querySelector(".scroll")?.scrollTop ?? 0;
       const act = document.activeElement, focus = act && this.body.contains(act) ? [...this.body.querySelectorAll("button")].indexOf(act as HTMLButtonElement) : -1;
@@ -103,15 +106,23 @@ export class Windows {
     this.h.sound();
     this.h.closed(k);
   }
-  /** Второе нажатие двойного щелчка не должно тратить кристаллы или запускать ролик. */
-  private lock = 0;
+  /** Второе нажатие двойного щелчка не должно тратить кристаллы или запускать ролик. Другая кнопка рядом работает сразу. */
+  private lock = { till: 0, x: 0, y: 0 };
   /** Двойное касание — одно действие. */
-  private once(act: () => void) { return (e: Event) => { if (tappedAt(e) < this.lock) return; this.lock = performance.now() + 600; this.h.sound(); act(); this.refresh(); }; }
+  private once(act: () => void) {
+    return (e: Event) => {
+      const { clientX: x, clientY: y } = e as MouseEvent, l = this.lock;
+      if (tappedAt(e) < l.till && Math.hypot(x - l.x, y - l.y) < 40) return;
+      this.lock = { till: performance.now() + 600, x, y };
+      this.h.sound(); act(); this.refresh();
+    };
+  }
   private btn(label: (Node | string)[], act: () => void, cls = "", disabled = false) {
     return el("button", { class: `btn ${cls}`, disabled, onclick: this.once(act) }, ...label);
   }
   private adBtn(placement: string, label: string, act: () => void, disabled = false, cls = "") { // act помнит, что было до ролика
-    return this.btn([icon("video"), label], () => { void this.h.ad(placement).then((ok) => { if (ok) act(); this.refresh(); }); }, `ad ${cls}`, disabled);
+    const wait = this.h.adWaits();
+    return this.btn([icon("video"), wait ? t("ad.wait") : label], () => { void this.h.ad(placement).then((ok) => { if (ok) act(); this.refresh(); }); }, `ad ${cls}`, disabled || wait);
   }
   private rewards(r: Reward) { return rewards(r, this.g.guestsOpen()); }
 
@@ -127,7 +138,7 @@ export class Windows {
     const wait = el("div", { class: "opt" }, this.btn([t(full ? "energy.ok" : "energy.wait")], () => this.close(), ad && !adWhy ? "wide" : "cta wide"));
     return [el("div", { class: "now" },
       el("div", { class: "hero" }, icon("energy", "big"), el("b", { class: "huge" }, `${w.energy}`), el("p", {}, full ? t("energy.isFull") : t("energy.next", { t: fmtTime(g.energyNextIn()) })), !full && el("p", { class: "dim" }, t("energy.full", { t: fmtTime(g.energyFullIn()) }))),
-      near && el("p", { class: "goal" }, el("img", { src: ASSET(`portraits/${near.who}_${MOOD[near.who]}.webp`), alt: "" }), t("energy.goal", { who: t(`char.${near.who}`), n: near.left }))),
+      near && el("p", { class: "goal" }, portrait(near.who, MOOD[near.who]), t("energy.goal", { who: t(`char.${near.who}`), n: near.left }))),
       // Три выбора видны всегда: ролик, подождать, кристаллы. Недоступный серый и с причиной. Главный — ролик, без него — «подождать».
       el("div", { class: "opts" }, ad && !adWhy ? ad : null, wait, ad && adWhy ? ad : null,
       el("div", { class: "opt" }, this.btn([t("energy.buy", { n: B.energy.gemAmount }), icon("gem"), String(price)], () => { if (!g.buyEnergy()) this.h.toast("toast.noGems"); }, "gem wide", !!gemWhy), gemWhy ? el("small", {}, gemWhy) : null)),
@@ -146,10 +157,13 @@ export class Windows {
   }
   private shop() {
     const g = this.g, d = g.s.daily, left = g.starterLeft(), out: (Node | null)[] = [];
+    // Удвоить за ролик, когда энергии некуда деться, — посмотреть его зря: кнопка ждёт и говорит почему.
+    const full = d.boxClaimed && !d.boxDoubled && this.h.adsAvailable() && !g.energyFits(B.dailyBox.energy ?? 0);
     out.push(el("div", { class: "box" }, item("giftbox", "mid"), el("div", { class: "grow" }, el("b", {}, t("shop.box")), this.rewards(B.dailyBox)),
       !d.boxClaimed ? this.btn([t("shop.boxFree")], () => g.claimBox(), "cta")
-        : !d.boxDoubled && this.h.adsAvailable() ? this.adBtn("daily_box", t("shop.boxDouble"), () => g.doubleBox(d.day))
-        : el("small", {}, t("shop.boxTomorrow"))));
+        : !d.boxDoubled && this.h.adsAvailable() ? this.adBtn("daily_box", t("shop.boxDouble"), () => g.doubleBox(d.day), full)
+        : el("small", {}, t("shop.boxTomorrow")),
+      full && el("small", { class: "why" }, t("energy.noRoom"))));
     if (left && this.h.canBuy("starter")) out.push(el("div", { class: "box starter" }, item("chest:gold", "mid"), el("div", { class: "grow" }, el("b", {}, t("shop.starter")), this.rewards(B.shop.products.starter!.gives), el("small", {}, t("shop.starterLeft", { t: fmtTime(left) }))), this.btn([this.price("starter")], () => this.h.buy("starter"), "cta")));
     const first = d.shopRefreshes === 0 && this.h.adsAvailable();
     out.push(el("div", { class: "sec" }, el("h3", {}, t("shop.offers")), first
@@ -164,9 +178,11 @@ export class Windows {
     }
     return out;
   }
+  /** Двойное касание ячейки достаёт один предмет: остальные сдвигаются под палец. */
+  private tookAt = -1e9;
   private storage() {
     const g = this.g, st = g.s.storage, price = g.slotPrice(), cells: Node[] = [], put = st.items.length < st.slots ? this.h.storable() : null;
-    for (let i = 0; i < st.slots; i++) { const p = st.items[i]; cells.push(p ? el("button", { class: "slot", "aria-label": pieceName(p.id), onclick: () => { g.takeOut(i); this.refresh(); } }, item(p.id)) : el("span", { class: "slot free" })); }
+    for (let i = 0; i < st.slots; i++) { const p = st.items[i]; cells.push(p ? el("button", { class: "slot", "aria-label": pieceName(p.id), onclick: (e) => { if (tappedAt(e) - this.tookAt < 300) return; this.tookAt = tappedAt(e); g.takeOut(i); this.refresh(); } }, item(p.id)) : el("span", { class: "slot free" })); }
     return [
       put ? this.btn([item(put), t("storage.put")], () => this.h.putAway(), "cta wide") : null,
       el("p", { class: "dim" }, t(st.items.length ? "storage.hint" : "storage.empty")), el("div", { class: "slots" }, ...cells),
@@ -200,7 +216,7 @@ export class Windows {
         : this.btn([icon("rosette"), t("calendar.claim")], () => { g.claimChain(ch); }, tone());
     };
     return [
-      el("div", { class: "sec" }, el("p", { class: "dim" }, t("book.count", { a: c.found.length, b: total })), fresh.length ? this.btn([t("book.claimAll", { n: fresh.length }), icon("gem")], () => fresh.forEach((id) => g.claimCollection(id)), tone()) : null),
+      el("div", { class: "sec" }, el("p", { class: "dim" }, t("book.count", { a: c.found.length, b: total })), fresh.length ? this.btn([t("book.claimAll", { n: g.collectionGems(fresh) }), icon("gem")], () => fresh.forEach((id) => g.claimCollection(id)), tone()) : null),
       // Что дают за цепочку и за весь альбом — один раз наверху, у цепочек остаётся только счёт.
       el("div", { class: "miles" }, el("div", { class: "mile" }, el("small", {}, t("book.chain")), this.rewards(B.collection.chain)),
         el("div", { class: c.album ? "mile got" : "mile" }, el("small", {}, t("book.album")), this.rewards(B.collection.album), c.album && icon("check", "tick"))),
@@ -269,8 +285,8 @@ export class Windows {
       this.h.cloud() ? null : box("save", [icon("check", "one")]),
       this.btn([t("guide.play")], () => this.close(), "cta wide"))];
   }
-  private level(d: { level: number; gems: number }) {
-    return [el("div", { class: "hero" }, icon("star", "big pop"), el("b", { class: "huge" }, String(d.level)), el("p", {}, t("level.full")), el("span", { class: "rws" }, el("span", { class: "rw" }, icon("energy"), `+${B.levels.energy}`), el("span", { class: "rw" }, icon("gem"), `+${d.gems}`))), this.btn([t("level.claim")], () => this.close(), "cta wide")];
+  private level(d: LevelUp) {
+    return [el("div", { class: "hero" }, icon("star", "big pop"), el("b", { class: "huge" }, String(d.level)), el("p", {}, t("level.full")), el("span", { class: "rws" }, d.energy > 0 && el("span", { class: "rw" }, icon("energy"), `+${d.energy}`), el("span", { class: "rw" }, icon("gem"), `+${d.gems}`))), this.btn([t("level.claim")], () => this.close(), "cta wide")];
   }
 }
 
@@ -278,9 +294,9 @@ export class Windows {
  * Карточка выбранного предмета в нижней панели. ask — игра переспросила про продажу предмета, который ждёт заказ.
  * gap — время отмены только что вышло: место «Вернуть» ненадолго остаётся пустым, соседние кнопки не переезжают под палец.
  */
-export function itemCard(g: Game, i: number, act: { do(name: string, e: Event): void; ads: boolean; ask?: boolean; gap?: boolean }): (Node | null)[] {
+export function itemCard(g: Game, i: number, act: { do(name: string, e: Event): void; ads: boolean; wait?: boolean; ask?: boolean; gap?: boolean }): (Node | null)[] {
   const c = g.cell(i), p = c?.p, undo = g.undoLeft > 0, slot = undo || !!act.gap;
-  const b = (name: string, label: string, ic?: string, n?: number, cls = "") => el("button", { class: `mini ${cls}`, onclick: (e) => act.do(name, e) }, el("span", {}, label), ic ? el("span", { class: "cost" }, icon(ic), n ? String(n) : null) : null);
+  const b = (name: string, label: string, ic?: string, n?: number, cls = "") => el("button", { class: `mini ${cls}`, disabled: cls === "ad" && act.wait, onclick: (e) => act.do(name, e) }, el("span", {}, cls === "ad" && act.wait ? t("ad.wait") : label), ic ? el("span", { class: "cost" }, icon(ic), n ? String(n) : null) : null);
   // Рядом с «Вернуть» на телефоне стоя подсказке нет места: soft её прячет.
   if (!p || c.s === 3 || c.s === 2) return [el("span", { class: slot ? "hint grow soft" : "hint grow" }, t(c?.s === 3 ? "toast.locked" : c?.s === 2 ? "toast.crate" : "card.empty")), undo ? el("span", { class: "btns" }, b("undo", t("card.undo"), "back", undefined, "undo")) : null];
   const now = g.now;

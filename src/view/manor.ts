@@ -38,6 +38,8 @@ export class ManorView {
   private patches = new Container();
   private r: Rect = { x: 0, y: 0, w: 300, h: 300 };
   private zone = "";
+  /** Место, картинка которого сейчас на экране. */
+  get shown() { return this.zone; }
   private texOld?: Texture;
   private texNew?: Texture;
   private texClean: Texture | null = null;
@@ -111,11 +113,12 @@ export class ManorView {
   /** Подгрузить зону заранее, чтобы переход был без пустого кадра. */
   preload(zone: string) { return Promise.all([this.tex(`${zone}_old`), this.tex(`${zone}_new`)]).then(([o, n]) => this.eraser(zone, o, n)).then(() => {}, () => {}); }
 
-  async show(zone: string, done: string[]) {
+  /** false — картинка не загрузилась, на экране осталась прежняя. */
+  async show(zone: string, done: string[]): Promise<boolean> {
     const id = ++this.seq; this.want = zone;
     try {
       const [o, n] = await Promise.all([this.tex(`${zone}_old`), this.tex(`${zone}_new`)]);
-      if (id !== this.seq) return;
+      if (id !== this.seq) return true;
       if (zone !== this.zone) { this.cleanTw?.cancel(); this.cleanIn = 1; }
       // Список копируем: игра дописывает в свой сразу, а картинка узнаёт о ремонте, когда доиграет сцену.
       this.zone = zone; this.texOld = o; this.texNew = n; this.texClean = this.erased.get(zone) ?? null; this.done = [...done];
@@ -128,7 +131,8 @@ export class ManorView {
         this.cleanTw?.cancel();
         this.cleanTw = tween(CLEAN_IN_MS, (v) => { this.cleanIn = v; this.tone(this.live?.tone ?? 0); this.st.touch(); }, ease.out);
       });
-    } catch { /* сеть пропала: оставляем прошлую картинку, следующий вход попробует снова */ }
+      return true;
+    } catch { return false; }
   }
   private done: string[] = [];
   private tasks(zone: string) { return TASKS.filter((t) => t.zone === zone).map((t) => t.id); }

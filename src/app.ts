@@ -1,6 +1,6 @@
 import { TASKS, balance as B, isGenerator } from "./core/config";
 import { Game } from "./core/game";
-import { pickSave, sanitizeSave } from "./core/save";
+import { pickSave, rankOf, sanitizeSave, type Rank } from "./core/save";
 import { CellState, type Currency, type GameEvent, type Lang, type Product, type Purchase, type SaveData } from "./core/types";
 import story from "./config/story.json";
 import { fmtTime, getLang, pieceName, setLang, t } from "./i18n";
@@ -8,9 +8,9 @@ import type { CloudLoad, PlatformAdapter } from "./platform/adapter";
 import { Ads } from "./services/ads";
 import { track } from "./services/analytics";
 import { DING_MS, GameAudio } from "./services/audio";
-import { bump, center, el, holding, icon, item, pulse, setAtlases, tappedAt } from "./ui/dom";
+import { bump, center, dropGhosts, el, holding, icon, item, portrait, pulse, setAtlases, tappedAt } from "./ui/dom";
 import { Hud, OrdersBar } from "./ui/hud";
-import { Windows, itemCard, rewards } from "./ui/windows";
+import { Windows, itemCard, rewards, type LevelUp } from "./ui/windows";
 import { BoardView } from "./view/board";
 import { Fx, type Pt } from "./view/fx";
 import { DESK_COL, computeLayout, type Layout } from "./view/layout";
@@ -43,6 +43,8 @@ const ADMIRE_MS = 1000;
 const CARD_MS = 800;
 /** Сколько самое большее ждём, пока площадка откроет рекламу между делами. */
 const AD_HOLD_MS = 1200;
+/** Через сколько снова просить картинку места, если сеть пропала. */
+const AGAIN_MS = 3000;
 /** Новость для поля. still — верна ли она до сих пор: пока ждала, игрок мог сам всё сделать. */
 interface News { text: string; still?: () => boolean }
 const scenes = story.scenes as Record<string, { who: string; mood: string }[]>;
@@ -101,11 +103,12 @@ export class App {
     const [cloud] = await Promise.all([Promise.race([read, wait(CLOUD_START_MS).then((): CloudLoad => ({ ok: false }))]), this.st.init(this.frame, hd)]);
     this.cloudOk = cloud.ok; this.readAt = performance.now();
     // Копия из истории вкладки одноразовая: при возврате «Назад» она была бы старее облака и затёрла бы его.
-    const carried: unknown = history.state?.save;
-    if (carried) history.replaceState(null, "");
+    const passed = history.state as { moved?: boolean; save?: unknown } | null, carried = passed?.save;
+    if (passed?.moved) history.replaceState(null, "");
     const save = pickSave(pickSave(sanitizeSave(this.readLocal(), this.now()), sanitizeSave(carried, this.now())), sanitizeSave(cloud.ok ? cloud.save : null, this.now()));
     const seen = save?.lastSeenAt ?? 0; // до запуска правил: они сразу двигают это время
     this.g = new Game(save, this.now, (Math.random() * 2 ** 32) >>> 0);
+    this.base = rankOf(this.g.s);
     const s = this.g.s;
     s.stats.sessions++;
     setLang(this.forceLang ?? s.settings.lang ?? this.pf.getLanguage());
@@ -120,6 +123,8 @@ export class App {
     track("session_start", { session: s.stats.sessions, returning: !!save });
     if (!save) track("ftue_step", { step: 0 });
     this.persist();
+    // Страница перезагрузилась сама: на другом устройстве ушли дальше. Говорим, что случилось.
+    if (passed?.moved) this.toast(t("toast.moved"), true);
     this.bindSystem();
     for (const s of [2, 6, 12, 25, 60]) setTimeout(() => void this.purchasesInit(), s * 1000);
     if (this.cloudOk) void this.purchasesInit(); else setTimeout(() => void this.syncCloud(), 5000);
@@ -158,7 +163,7 @@ export class App {
     this.frame.prepend(this.hud.root, this.orders.root, this.hit, this.bottom, this.head, this.sceneHit, this.panel);
     this.frame.append(this.gift, this.toasts, this.dialog, this.hold);
     this.win = new Windows(g, {
-      ad: (p) => this.watch(p), adsAvailable: () => this.ads.available, canBuy: (id) => this.canBuy(id),
+      ad: (p) => this.watch(p), adsAvailable: () => this.ads.available, adWaits: () => this.ads.asked, canBuy: (id) => this.canBuy(id),
       buy: (id) => void this.buy(id), catalog: () => this.catalog, settings: () => this.applySettings(),
       setLang: (l) => { g.s.settings.lang = l; setLang(l); this.relabel(); this.turn++; this.persist(); },
       toast: (k) => this.toast(t(k)), sound: () => this.audio.ui(),
@@ -321,6 +326,8 @@ export class App {
       this.shopBtn.classList.toggle("dotted", s.ftue.done && !s.daily.boxClaimed);
       this.shopBtn.classList.toggle("off", !s.ftue.done);
       this.gift.hidden = !s.pending.length;
+      // Поле полно: подарок только напоминает о себе. Он уменьшается и пропускает касания к предмету в углу.
+      this.gift.classList.toggle("wait", !s.board.some((c) => c.s === CellState.Open && !c.p));
       if (s.pending[0]) { const old = this.gift.querySelector(".pic"); old?.remove(); this.gift.prepend(el("i", { class: "ic pic", style: this.st.items.css(s.pending[0].id) })); }
       document.documentElement.style.setProperty("--bloom", String(s.manor.done.length / TASKS.length));
       if (this.win.isOpen) this.win.refresh();
@@ -383,7 +390,7 @@ export class App {
     }
     delete this.card.dataset.tip;
     const cell = this.g.cell(this.told), at = this.board.selected < 0 && cell && cell.s !== CellState.Open ? this.told : this.board.selected;
-    const kids = itemCard(this.g, at, { do: (n, e) => this.cardAction(n, tappedAt(e)), ads: this.ads?.available ?? false, ask, gap }).filter((x): x is Node => !!x);
+    const kids = itemCard(this.g, at, { do: (n, e) => this.cardAction(n, tappedAt(e)), ads: this.ads?.available ?? false, wait: this.ads?.asked, ask, gap }).filter((x): x is Node => !!x);
     if (this.press.held) return;
     this.card.replaceChildren(...kids);
     // Рядом с «Вернуть» вопросу «Продать?» бывает тесно. Обрезанным его не показываем: остаются причина и два ответа.
@@ -400,10 +407,12 @@ export class App {
     const mute = this.pf.isMuted();
     if (mute !== this.muted) { this.muted = mute; this.audio.apply(); }
   }
+  /** Реклама занимает экран или вот-вот займёт. Площадка молчит дольше AD_HOLD_MS — игра идёт дальше, окна и сообщения её не ждут. */
+  private get adOn() { return this.ads.busy && (this.ads.asked || !this.hold.hidden || this.hush.has("platform")); }
   /** Очередь окон и подсказки: только когда игрок не занят. */
   private pump() {
     if (document.hidden) return;
-    const free = !this.board.dragging && !this.win.isOpen && !this.inDialog && !this.manor.playing && !this.ads.busy && !this.buying;
+    const free = !this.board.dragging && !this.win.isOpen && !this.inDialog && !this.manor.playing && !this.adOn && !this.buying;
     if (free && !this.leaving && this.screen === "board" && !this.queue.length && this.toastQueue.length && !this.toasts.firstElementChild) { const n = this.toastQueue.shift()!; if (!n.still || n.still()) this.toast(n.text, true, n.still); }
     if (free && this.queue.length && performance.now() - this.lastInput > 350) { this.queue.shift()!(); return; }
     if (free && this.screen === "manor" && !this.g.s.ftue.done && !this.board.handShown) {
@@ -565,6 +574,7 @@ export class App {
   }
   private storeAt(i: number): boolean {
     const p = this.g.cell(i)?.p, at = this.board.global(i);
+    if (p && !this.g.canStore(i)) this.toast(t("toast.noStore"));
     if (!p || !this.g.store(i)) return false;
     this.audio.put();
     void this.fx.flyOne(this.st.items.tex(p.id), at, center(this.storageBtn, this.frame), this.L.board.cell, 18).then(() => bump(this.storageBtn, this.reduced));
@@ -581,12 +591,14 @@ export class App {
   private holdUntil = 0;
   private cardAction(name: string, at: number) {
     // Кнопки меняются на месте: второе нажатие двойного щелчка попало бы уже в другую, платную. «Вернуть» бесплатна
-    // и нужна сразу после промаха, поэтому она пропускает только сам двойной щелчок.
+    // и нужна сразу после промаха, поэтому она пропускает только сам двойной щелчок, пусть и неторопливый.
     if (at < (name === "undo" ? this.undoLock : this.cardLock)) return;
-    const now = performance.now(); this.cardLock = now + 700; this.undoLock = now + 350; setTimeout(() => this.drawCard(), 720);
+    const now = performance.now(); this.cardLock = now + 700; this.undoLock = now + 600; setTimeout(() => this.drawCard(), 720);
     this.audio.unlock();
     const i = this.board.selected, g = this.g, p = g.cell(i)?.p, uid = p?.uid;
     const same = () => g.cell(i)?.p?.uid === uid;
+    // Срок мог выйти в самый миг нажатия: тогда платить уже не за что, и кристаллы тут ни при чём.
+    const poor = (price: number) => { if (price > g.s.wallet.gems) this.toast(t("toast.noGems")); };
     if (name !== "sell") this.askSell = 0;
     switch (name) {
       case "sell": g.sell(i); break; // нужное заказу игра не продаст, а переспросит: см. событие ask
@@ -597,21 +609,24 @@ export class App {
       case "store": this.storeAt(i); break;
       case "collect": g.collect(i); break;
       case "open": this.openChest(i); break;
-      case "skip": if (!g.skipChest(i)) this.toast(t("toast.noGems")); break;
-      case "speed": if (!g.speedup(i, "gems")) this.toast(t("toast.noGems")); break;
-      case "bubble": { const price = g.bubblePrice(i); if (g.buyBubble(i, "gems", uid)) track("bubble_buy", { how: "gems", price }); else this.toast(t("toast.noGems")); break; }
+      case "skip": { const price = g.chestSkipPrice(i); if (!g.skipChest(i)) poor(price); break; }
+      case "speed": { const price = g.speedupPrice(i); if (!g.speedup(i, "gems")) poor(price); break; }
+      case "bubble": { const price = g.bubblePrice(i); if (g.buyBubble(i, "gems", uid)) track("bubble_buy", { how: "gems", price }); else poor(price); break; }
       case "speedAd": void this.watch("generator").then((ok) => { if (ok && same()) g.speedup(i, "ad"); }); break;
       case "bubbleAd": g.held = uid ?? 0; void this.watch("bubble").then((ok) => { g.held = 0; if (ok) { if (g.buyBubble(i, "ad", uid)) track("bubble_buy", { how: "ad", price: 0 }); } else g.tick(); }); break;
     }
     this.drawCard();
   }
   private async watch(placement: string): Promise<boolean> {
-    const r = await this.ads.rewarded(placement);
+    const ad = this.ads.rewarded(placement);
+    this.refresh(); // кнопка показывает, что ролик открывается
+    const r = await ad;
+    this.refresh();
     if (r === "error") this.toast(t("toast.adError"));
     this.playState();
     return r === "rewarded";
   }
-  open(kind: Parameters<Windows["open"]>[0], data?: { level: number; gems: number }) {
+  open(kind: Parameters<Windows["open"]>[0], data?: LevelUp) {
     this.audio.unlock();
     if (kind === "shop" && !this.g.s.ftue.done) { this.toast(t("shop.locked")); return; }
     if (kind === "energy" && this.ads.available) track("ad_offer", { placement: "energy" });
@@ -656,10 +671,23 @@ export class App {
     this.leaving = true;
     // Картинка места ещё качается: кнопка показывает, что нажатие принято.
     const slow = setTimeout(() => this.manorBtn.setAttribute("aria-busy", "true"), 180);
-    await this.manor.show(this.viewZone, this.g.s.manor.done).finally(() => { this.leaving = false; clearTimeout(slow); this.manorBtn.removeAttribute("aria-busy"); });
+    await this.showZone().finally(() => { this.leaving = false; clearTimeout(slow); this.manorBtn.removeAttribute("aria-busy"); });
     this.board.abortDrag(); // пока ждали, игрок мог снова взять предмет
     this.drawManor();
     this.swap("manor");
+  }
+  private again = 0;
+  /** Показать место. Сеть пропала — остаётся прежняя картинка, а новая встанет сама, когда сеть вернётся. */
+  private async showZone(retry = false): Promise<void> {
+    clearTimeout(this.again);
+    const zone = this.viewZone, ok = await this.manor.show(zone, this.g.s.manor.done);
+    if (zone !== this.viewZone) return; // пока она ехала, открыли другое место
+    if (!ok) {
+      if (!retry) this.toast(t("toast.noNet"));
+      this.again = window.setTimeout(() => { if (this.screen === "manor" && !this.manor.playing) void this.showZone(true); }, AGAIN_MS);
+    }
+    // Вместе с картинкой просим заново и плитки мест.
+    else if (retry && this.screen === "manor") { this.strip.key = ""; this.drawManor(); }
   }
   goBoard() {
     if (this.screen === "board" || this.manor.playing || this.inDialog) return;
@@ -667,7 +695,7 @@ export class App {
   }
   /** Переход 320 мс: слои сменяются без чёрного экрана. */
   private swap(to: "board" | "manor") {
-    this.screen = to; this.showScreen(); this.playState();
+    this.screen = to; this.showScreen(); this.playState(); this.ghosts.at = performance.now();
     if (to === "manor") this.holdNews();
     const layer = to === "manor" ? this.manor.root : this.st.board;
     if (this.reduced) return;
@@ -688,7 +716,7 @@ export class App {
       // Картинка места теплеет с каждым ремонтом, как и плитка усадьбы у поля. Нетронутому и готовому месту хватает одной картинки.
       const pic = (v: "old" | "new") => `url("${ASSET(`zones/${z.id}_${v}.webp`)}")`;
       return el("button", { class: "zone", disabled: !open, style: `--old:${pic(full ? "new" : "old")};--new:${n && !full ? pic("new") : "none"};--warm:${n / (zt.length || 1)}`,
-        onclick: () => { if (this.manor.playing) return; this.audio.ui(); this.viewZone = z.id; void this.manor.show(z.id, g.s.manor.done); this.drawManor(); } },
+        onclick: () => { if (this.manor.playing) return; this.audio.ui(); this.viewZone = z.id; void this.showZone(); this.drawManor(); } },
         el("span", {}, t(`zone.${z.id}`)), open ? el("small", {}, full ? icon("check") : `${n}/${zt.length}`) : item("lock"));
     })) };
     chapter.zones.forEach((z, i) => { const b = this.strip.root.children[i]!; b.classList.toggle("on", z.id === this.viewZone); b.setAttribute("aria-pressed", String(z.id === this.viewZone)); });
@@ -724,25 +752,36 @@ export class App {
     this.audio.unlock();
     const b = this.panel.querySelector(".welcome");
     this.rewardFrom = b ? center(b, this.frame) : null;
-    const r = this.g.welcomeGuests();
+    const waiting = this.g.s.pending.length, r = this.g.welcomeGuests();
     this.rewardFrom = null;
     if (!r) return;
     this.panelLock = performance.now() + 600;
     this.audio.level();
     this.drawManor();
     pulse(this.panel.querySelector(".guests small")!, this.reduced, 1.12);
-    // Сундук встал на поле, а поля сейчас не видно.
-    if (r.chest) this.toast(t("toast.chestWaits"));
+    // Сундук встал на поле, а поля сейчас не видно. Не поместился — игра уже сказала, что он ждёт свободной клетки.
+    if (r.chest && this.g.s.pending.length === waiting) this.toast(t("toast.chestWaits"));
   }
   private async repair(id: string) {
     if (this.manor.playing || this.inDialog) return;
     this.audio.unlock();
     const next = this.g.nextTask();
     if (!next || next.id !== id) return;
-    if (this.viewZone !== next.zone) { this.viewZone = next.zone; await this.manor.show(next.zone, this.g.s.manor.done); }
+    if (this.viewZone !== next.zone || this.manor.shown !== next.zone) {
+      // Картинка этого места ещё в пути: кнопка показывает, что нажатие принято.
+      const b = this.panel.querySelector(".repair"), slow = setTimeout(() => b?.setAttribute("aria-busy", "true"), 180);
+      this.viewZone = next.zone;
+      await this.showZone();
+      clearTimeout(slow); b?.removeAttribute("aria-busy");
+      // Пока она ехала, игрок ушёл на поле или открыл другое место: такой ремонт он бы не увидел.
+      if (this.screen !== "manor" || this.viewZone !== next.zone) return;
+    }
     this.rewardFrom = null; this.board.stopHand();
     // Сначала логика и сохранение, потом кино: закрытая вкладка ремонт не потеряет.
     if (!this.g.repair(id)) return;
+    // Пока идёт сцена, заранее грузим то, что понадобится сразу после неё: портреты разговора и картинку следующего места.
+    for (const l of scenes[this.pendingScene() ?? ""] ?? []) new Image().src = ASSET(`portraits/${l.who}_${l.mood}.webp`);
+    void this.manor.preload(this.zoneNow());
     if (TASKS.filter((x) => x.chapter === next.chapter).at(-1)!.id === id) void this.loadPic(next.chapter);
     this.frame.classList.add("cinema");
     await this.manor.restore(id, { dust: () => this.audio.dust(), restore: () => this.audio.restore() });
@@ -758,7 +797,7 @@ export class App {
     const at = this.zoneNow(); void this.manor.preload(at);
     await this.adBreak("repair");
     // Пока она шла, игрок мог уйти на поле или открыть другое место сам.
-    if (at !== next.zone && this.viewZone === next.zone && this.screen === "manor" && this.g.nextTask()) { this.viewZone = at; await this.manor.show(at, this.g.s.manor.done); this.drawManor(); }
+    if (at !== next.zone && this.viewZone === next.zone && this.screen === "manor" && this.g.nextTask()) { this.viewZone = at; await this.showZone(); this.drawManor(); }
   }
 
   /**
@@ -832,7 +871,7 @@ export class App {
         this.dialog.className = `dialog ${night ? "night" : ""} ${right ? "right" : ""}`;
         this.vista(night ? "night" : "");
         this.dialog.replaceChildren(
-          el("img", { class: "face", src: ASSET(`portraits/${l.who}_${l.mood}.webp`), alt: "", draggable: "false" }),
+          portrait(l.who, l.mood, "face"),
           el("button", { class: "bubble" }, el("b", {}, t(`char.${l.who}`)), el("p", {}, t(`story.${id}.${i}`)), el("i", { class: "more", "aria-hidden": "true" })));
         this.dialog.hidden = false;
         (this.dialog.querySelector("button") as HTMLElement).focus({ preventScroll: true });
@@ -916,10 +955,12 @@ export class App {
   private playState() {
     if (this.screen === "board" && !this.win?.isOpen && !this.inDialog && !document.hidden && !this.ads?.busy && !this.buying && !this.wiped) this.pf.gameplayStart(); else this.pf.gameplayStop();
   }
+  private ghosts = { at: 0 };
   private bindSystem() {
     this.hit.addEventListener("pointerdown", () => { this.cardLock = 0; this.undoLock = 0; this.holdUntil = 0; });
-    const input = () => { if (this.cloudOk) this.away(); this.lastInput = performance.now(); this.quiet("blur", false); this.audio.unlock(); this.board.stopHint(); this.orders.root.classList.remove("nudge"); };
+    const input = () => { if (this.cloudOk && !this.slept()) this.away(); this.lastInput = performance.now(); this.quiet("blur", false); this.audio.unlock(); this.board.stopHint(); this.orders.root.classList.remove("nudge"); };
     addEventListener("pointerdown", input, true); addEventListener("keydown", input, true);
+    this.ghosts = dropGhosts();
     addEventListener("pointermove", (e) => { if (e.buttons) this.lastInput = performance.now(); }, true);
     const pause = (why: string) => { this.quiet(why, true); this.board.abortDrag(); };
     this.pf.onPause(() => pause("platform")); this.pf.onResume(() => this.quiet("platform", false));
@@ -929,7 +970,7 @@ export class App {
       if (document.hidden) {
         pause("hidden"); this.persist("leaving");
         // Фоновая вкладка в облако не пишет: там уже может быть игра с другого устройства.
-        this.hiddenAt = Date.now(); this.cloudWas = this.cloudOk; this.cloudOk = false;
+        this.hiddenAt = Date.now(); this.cloudWas = this.cloudOk; this.doubt();
         track("session_end", { sec: Math.round((Date.now() - this.sessionAt) / 1000) });
       } else {
         if (this.cloudWas && Date.now() - this.hiddenAt < AWAY_MS) { this.cloudOk = true; void this.persist(); void this.purchasesInit(true); } else { this.pf.dropSave(); void this.syncCloud(); }
@@ -974,23 +1015,31 @@ export class App {
   private turn = 1; private sent = 0;
   /** Когда облако прочитано в последний раз. */
   private readAt = 0;
+  /** Какой была игра, когда облако перестало быть сверенным: до первого касания после паузы или при запуске. */
+  private base!: Rank;
+  /** Облако снова не сверено: пока его не перечитали, писать туда нельзя. */
+  private doubt() { if (this.cloudOk) this.base = rankOf(this.g.s); this.cloudOk = false; }
   private loadCloud(): Promise<CloudLoad> { return this.pf.loadSave().catch(() => ({ ok: false as const })); }
   /** Сверить облако с игрой на экране. В облаке ушли дальше — продолжаем оттуда. */
   private async syncCloud(): Promise<void> {
     if (this.syncing || this.wiped) return;
-    this.syncing = true; this.cloudOk = false;
+    this.syncing = true; this.doubt();
     const r = await this.loadCloud();
     this.syncing = false; this.readAt = performance.now();
     if (this.wiped) return;
     if (document.hidden) { this.cloudWas = false; return; }
     if (!r.ok) { setTimeout(() => void this.syncCloud(), 10_000); return; }
     const cloud = sanitizeSave(r.save, this.now()), bought = this.g.s.purchases.log.length;
-    if (cloud && pickSave(this.g.s, cloud) === cloud) {
+    if (cloud && pickSave(this.g.s, cloud, this.base) === cloud) {
       this.queue.push(() => {
         if (this.wiped) return;
-        // Хранилище браузера закрыто: передаём копию через историю вкладки, иначе после перезагрузки
-        // медленное облако снова не успеет, и так по кругу. Не вышло и это — остаёмся в текущей игре.
-        if (this.ownsTab()) try { localStorage.setItem(KEY, JSON.stringify(cloud)); } catch { try { history.replaceState({ save: cloud }, ""); } catch { return; } }
+        if (this.ownsTab()) {
+          // Хранилище браузера закрыто: передаём копию через историю вкладки, иначе после перезагрузки
+          // медленное облако снова не успеет, и так по кругу. Не вышло и это — остаёмся в текущей игре.
+          let save: SaveData | undefined;
+          try { localStorage.setItem(KEY, JSON.stringify(cloud)); } catch { save = cloud; }
+          try { history.replaceState({ moved: true, save }, ""); } catch { if (save) return; }
+        }
         this.wiped = true; location.reload();
       });
       return;

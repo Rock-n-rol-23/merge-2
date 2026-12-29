@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import balanceRaw from "../src/config/balance.json";
 import { TASKS, balance as B, parseItem } from "../src/core/config";
 import { Game, neighbours } from "../src/core/game";
-import { pickSave, sanitizeSave } from "../src/core/save";
+import { pickSave, rankOf, sanitizeSave } from "../src/core/save";
 import { CELLS, CellState, type Cell, type GameEvent, type Order } from "../src/core/types";
 import { ACTION_SEC, RESERVE_DAYS, playToEnd, type BotMetrics } from "./bot";
 import baseline from "./bot-baseline.json";
@@ -750,6 +750,11 @@ describe("сохранение", () => {
       const again = new Game(sanitizeSave(raw, clock.t)!, clock.now);
       expect(again.drop(30, web), JSON.stringify(lost)).toBe("move"); expect(again.s.board[web]!.p!.id).toBe("tools.1");
     }
+    // То же под замком: ремонт его снимает, и паутины без предмета под ним нет.
+    const shut = g.s.board.findIndex((c) => c.s === CellState.Locked && c.zs === CellState.Web), raw = JSON.parse(JSON.stringify(g.s)); expect(shut).toBeGreaterThan(-1); raw.board[shut].p = null;
+    const again = new Game(sanitizeSave(raw, clock.t)!, clock.now);
+    while (again.s.board[shut]!.s === CellState.Locked) { const t = again.nextTask()!; again.s.wallet.stars = t.stars; again.s.wallet.coins = t.coins; again.repair(t.id); }
+    expect(again.s.board[shut]!.s).not.toBe(CellState.Web);
   });
   it("испорчено любое одно поле: сохранение чинится, игра идёт дальше, генераторы оживают", () => {
     // Настоящие сохранения посреди игры и после финала. Каждое поле по очереди заменяется мусором; в списках хватает одной записи каждого вида.
@@ -773,6 +778,7 @@ describe("сохранение", () => {
         try {
           if (s.manor.done.length > 1 && !s.ftue.done) bad.push(`${at} — обучение началось заново`);
           if (s.board.some((c, i) => c.s === CellState.Locked && String(c.z) !== zones[i])) bad.push(`${at} — клетка приписана к чужому месту`);
+          if (last === "z" && s.board[Number(path[1])]!.s !== CellState.Locked) bad.push(`${at} — закрытая клетка открылась до ремонта`);
           if (s.orders.some((o) => o.items.some((id) => !B.chains[parseItem(id).chain]))) bad.push(`${at} — заказ просит сундук`);
           // Каждая покупка отключает рекламу. Пока цел журнал, купленное не пропадает и второй раз не выдаётся.
           if (s.purchases.log.length && (!s.purchases.noAds || !s.purchases.starter || !s.purchases.processed.includes("S"))) bad.push(`${at} — купленное пропало`);
@@ -795,7 +801,8 @@ describe("сохранение", () => {
           if (new Set(uids).size !== uids.length || uids.some((u) => !Number.isInteger(u) || u < 1)) bad.push(`${at} — номера предметов повторяются`);
           const lost = Object.entries(B.generators).filter(([id, x]) => (x.unlock.level ?? 0) <= g.s.player.level && (x.unlock.chapter ?? 0) <= g.chapter() && !g.hasGenerator(id));
           if (lost.length) bad.push(`${at} — пропал ящик ${lost[0]![0]}`);
-          const os = g.s.orders; if (os.length > B.orders.slots + 1 || new Set(os.map((o) => o.slot)).size !== os.length || new Set(os.map((o) => o.id)).size !== os.length || os.some((o) => !o.who || !Number.isInteger(o.id))) bad.push(`${at} — заказ без лица, лишний или с чужим номером`);
+          // Заказы из сохранения и те, что придут после: номер каждому выдаёт счётчик, он тоже мог быть испорчен.
+          for (const fresh of [false, true]) { if (fresh) { g.s.orders.length = 0; g.tick(); } const os = g.s.orders; if (!os.length || os.length > B.orders.slots + 1 || new Set(os.map((o) => o.slot)).size !== os.length || new Set(os.map((o) => o.id)).size !== os.length || os.some((o) => !o.who || !Number.isInteger(o.id))) bad.push(`${at} — ${fresh ? "новый " : ""}заказ без лица, лишний или с чужим номером`); }
           const nan = JSON.stringify(g.s, (_, v) => (typeof v === "number" && !Number.isFinite(v) ? "НЕ ЧИСЛО" : v)); if (nan.includes("НЕ ЧИСЛО")) bad.push(`${at} — в сохранении не число`);
         } catch (e) { bad.push(`${at} — ${String(e).slice(0, 90)}`); }
       }
@@ -833,6 +840,19 @@ describe("сохранение", () => {
     phone.stats.taps += 40; phone.stats.merges += 25; phone.stats.orders += 3; phone.savedAt = clock.t + 1000;
     laptop.stats.taps += 1; laptop.savedAt = clock.t + 3600e3; // облако ответило поздно, игрок уже нажал на ящик
     expect(pickSave(laptop, phone)).toBe(phone); expect(pickSave(phone, laptop)).toBe(phone);
+  });
+  it("конфликт копий: один ремонт в проснувшейся игре не стирает вечер на телефоне", () => {
+    const { g, clock } = game(3); g.s.manor.done = ["porch.steps"]; g.s.player.level = 3;
+    const copy = (merges: number, at: number) => { const c = structuredClone(g.s); c.stats.merges += merges; c.savedAt = clock.t + at; return c; };
+    const base = rankOf(g.s), phone = copy(150, 1000), pc = copy(0, 3600e3); pc.manor.done.push("porch.door"); pc.player.level = 4;
+    pc.purchases.log.push({ productId: "gems1", token: "t1" });
+    // Первым же касанием после паузы сделали ремонт, облако перечитали уже после него.
+    expect(pickSave(pc, phone, base)).toBe(phone); expect(phone.purchases.log.map((p) => p.token)).toEqual(["t1"]);
+    // С тех пор здесь сыграли больше, чем там, — остаётся эта игра. Без общей точки решает прогресс.
+    expect(pickSave({ ...pc, stats: { ...pc.stats, merges: pc.stats.merges + 200 } }, phone, base)).not.toBe(phone); expect(pickSave(pc, phone)).toBe(pc);
+    // В облаке наша же прежняя запись или чужая игра, где нажимали много, а прошли меньше: ремонт на месте.
+    expect(pickSave(pc, copy(0, 0), base)).toBe(pc);
+    const other = copy(5000, 9e6); other.manor.done = []; expect(pickSave(pc, other, base)).toBe(pc);
   });
   it("то, что случилось само, копию новее не делает: игра, которую никто не трогал, не стирает ход с другого устройства", () => {
     const { g, clock } = game(5), HOUR = 3600;
