@@ -13,6 +13,8 @@ export const SAVE_VERSION = 1;
 const SEC = 1000, HOUR = 3600 * SEC, DAY = 24 * HOUR;
 const WHO: CharacterId[] = ["mark", "vera", "alice", "vera", "mark"];
 
+/** За что энергию выдают целиком, даже выше потолка: покупка, конец главы, два задания дня. */
+const WHOLE = new Set(["iap", "chapter", "daily_milestone"]);
 export const dayKey = (ms: number) => {
   const d = new Date(ms);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -223,8 +225,8 @@ export class Game {
     if (n <= 0) return;
     const w = this.s.wallet;
     const before = w[cur];
-    // Купленное за деньги выдаётся целиком, потолок только для бесплатных наград.
-    w[cur] = cur === "energy" && reason !== "iap" ? Math.max(before, Math.min(B.energy.hardCap, before + n)) : before + n;
+    // Потолок не режет купленное за деньги и награды, которые приходят сами: подождать, пока энергия потратится, они не могут.
+    w[cur] = cur === "energy" && !WHOLE.has(reason) ? Math.max(before, Math.min(B.energy.hardCap, before + n)) : before + n;
     this.emit({ t: "wallet", cur, delta: w[cur] - before, reason, at });
   }
   private spend(cur: Currency, n: number, reason: string): boolean {

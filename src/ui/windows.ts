@@ -20,7 +20,8 @@ export interface WinHooks {
   sound(): void;
   closed(kind: string): void;
   /** Окно встало или ушло: кнопки под ним перестают или снова начинают слушать. */
-  cover(): void;
+  /** shown — окно появилось, false — закрылось. */
+  cover(shown: boolean): void;
   /** Предмет, выбранный на поле, если его можно убрать в хранилище. */
   storable(): string | null;
   putAway(): void;
@@ -78,14 +79,17 @@ export class Windows {
       this.body.className = `win w-${kind}`;
       this.body.setAttribute("aria-label", titles[kind]());
       this.body.replaceChildren(el("h2", {}, titles[kind]()), el("button", { class: "x", "aria-label": t("win.close"), onclick: () => this.close() }, icon("close")), sc);
-      if (focus >= 0) this.body.querySelectorAll("button")[focus]?.focus({ preventScroll: true }); // с клавиатуры иначе не дойти до товаров
+      if (focus >= 0) { // С клавиатуры иначе не дойти до товаров. Купленный товар гаснет и фокус не примет: берём соседний.
+        const all = [...this.body.querySelectorAll("button")];
+        (all.slice(focus).find((b) => !b.disabled) ?? all.filter((b) => !b.disabled).at(-1))?.focus({ preventScroll: true });
+      }
       if (scroll) { sc.scrollTop = scroll; requestAnimationFrame(() => requestAnimationFrame(() => { this.scrolledAt = -1e9; })); } // это прокрутил не игрок
     };
     this.body.replaceChildren(); // новое окно открывается с начала, а не с прокрутки прежнего
     this.render();
     this.root.hidden = false;
     this.root.classList.remove("out");
-    this.h.cover();
+    this.h.cover(true);
     this.body.focus({ preventScroll: true });
     clearInterval(this.timer);
     if (kind === "energy" || kind === "shop" || kind === "tasks") this.timer = window.setInterval(() => this.refresh(), 1000);
@@ -102,7 +106,7 @@ export class Windows {
     this.kind = null; clearInterval(this.timer);
     this.root.classList.add("out");
     setTimeout(() => { if (!this.kind) { this.root.hidden = true; this.root.classList.remove("out"); } }, 160);
-    this.h.cover(); // раньше фокуса: кнопка под окном его ещё не приняла бы
+    this.h.cover(false); // раньше фокуса: кнопка под окном его ещё не приняла бы
     if (this.from instanceof HTMLElement) this.from.focus({ preventScroll: true });
     this.h.sound();
     this.h.closed(k);

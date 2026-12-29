@@ -48,16 +48,21 @@ export const center = (n: Element, host: HTMLElement) => {
  * только если она похожа на правду: у старых WebView там бывает ноль или другие часы, и кнопка перестала бы отвечать.
  */
 export const tappedAt = (e: Event) => { const now = performance.now(), t = e.timeStamp; return t > now - 3000 && t <= now ? t : now; };
-const GHOST_MS = 500, GHOST_PX = 28;
+const GHOST_MS = 500, GHOST_PX = 28, BEAT_MS = 900, GUARD_MAX = 1500;
 /**
  * Второе касание двойного нажатия, которое пришло уже в другую кнопку: экран успел смениться, а палец целился в прежнюю.
  * Такое касание ничего не делает. Повтор по той же кнопке, реплике, ячейке или полю работает сразу; клавиатуры это не касается.
- * at — когда было прошлое касание. Экран сменился позже него (грузилась картинка) — отсчёт ведут от первого кадра,
- * который игрок увидел (fresh): на занятом телефоне он приходит заметно позже, а палец ещё метит в старую кнопку.
+ * at — когда было прошлое касание. Экран, окно или разговор появились позже него (грузилась картинка, окно ждало паузы) —
+ * отсчёт ведут от первого кадра, который игрок увидел (fresh): до него палец ещё метит в старую кнопку.
+ * Палец, который стучит, остановиться сразу не может: по ящику бьют раз в 0,3–0,6 с, энергия кончается, окно открывается
+ * прямо под ударом, и следующий купил бы энергию за кристаллы. Поэтому отброшенное касание продлевает защиту на шаг, с
+ * которым игрок стучит, с запасом (×1,4), но не дальше полутора секунд от первого кадра (shown): потом кнопка обязана
+ * отвечать. Реже раза в 0,9 с — это уже не стук, а отдельные касания: их защита не продлевает.
  */
 export const dropGhosts = () => {
   let screen = 0;
-  const s = { at: -1e9, fresh() { screen++; s.at = Infinity; requestAnimationFrame(() => setTimeout(() => { if (s.at === Infinity) s.at = performance.now(); })); } };
+  /** Экран сменился. more — на сколько мс защита длиннее обычной: разговор листают ритмично, и он кончается прямо под ударом. */
+  const s = { at: -1e9, shown: -1e9, fresh(more = 0) { screen++; s.at = Infinity; requestAnimationFrame(() => setTimeout(() => { s.shown = performance.now(); if (s.at === Infinity) s.at = s.shown + more; })); } };
   type Tap = { x: number; y: number; on: Element | "slots"; screen: number };
   /** Во что попали. Ячейки хранилища перерисовываются после каждого касания, поэтому узнаём их по имени, а не по узлу. */
   const hit = (e: Event): Tap["on"] => { const n = e.target as Element; return n.closest?.(".slots") ? "slots" : n.closest?.(".dialog") ?? n.closest?.("button") ?? n; };
@@ -65,10 +70,14 @@ export const dropGhosts = () => {
   /** Пальцев может быть несколько: у каждого своё касание. null — касание отброшено. */
   const downs = new Map<number, Tap | null>();
   let last: Tap | null = null, up: Tap | null | undefined; // up — касание, щелчок которого ещё не пришёл
+  let was = -1e9; // когда было прошлое касание, принятое или отброшенное: из него виден шаг стука
   addEventListener("pointerdown", (e) => {
-    const on = hit(e), ghost = !!last && tappedAt(e) - s.at < GHOST_MS && near(last, e) && on !== last.on;
+    const T = tappedAt(e), beat = T - was, on = hit(e), ghost = !!last && T - s.at < GHOST_MS && near(last, e) && on !== last.on;
+    was = T;
     downs.set(e.pointerId, ghost ? null : { x: e.clientX, y: e.clientY, on, screen });
-    if (ghost) e.stopImmediatePropagation();
+    if (!ghost) return;
+    e.stopImmediatePropagation();
+    if (beat < BEAT_MS) s.at = Math.max(s.at, Math.min(T + beat * 1.4, s.shown + GUARD_MAX) - GHOST_MS);
   }, true);
   addEventListener("pointerup", (e) => {
     const d = up = downs.get(e.pointerId);

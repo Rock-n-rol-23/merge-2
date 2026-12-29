@@ -174,7 +174,7 @@ export class App {
       setLang: (l) => { g.s.settings.lang = l; setLang(l); this.relabel(); this.turn++; this.persist(); },
       toast: (k) => this.toast(t(k)), sound: () => this.audio.ui(),
       storable: () => { const i = this.board.selected; return this.g.canStore(i) ? this.g.cell(i)!.p!.id : null; }, putAway: () => { this.storeAt(this.board.selected); }, cloud: () => this.pf.id !== "standalone",
-      cover: () => this.guard(), closed: (k) => { this.refresh(); this.playState(); if (k === "shop") void this.adBreak("shop_exit"); },
+      cover: (shown) => { this.guard(); if (shown) this.ghosts.fresh(); }, closed: (k) => { this.refresh(); this.playState(); if (k === "shop") void this.adBreak("shop_exit"); },
     });
     this.frame.append(this.win.root);
     this.host.append(this.frame);
@@ -929,7 +929,7 @@ export class App {
   /** Пора один раз рассказать про гостей: ремонты кончились, а карточку игрок ещё не видел. */
   private guestsDue() { return this.g.guestsOpen() && !this.g.s.story.seen.includes("guests"); }
   /** На время разговора панель задачи уходит и не ловит нажатий: портрет и реплика ничего под собой не обрезают. */
-  private tuckPanel(on: boolean) { this.frame.classList.toggle("talking", on); this.guard(); }
+  private tuckPanel(on: boolean) { this.frame.classList.toggle("talking", on); this.guard(); this.ghosts.fresh(on ? 0 : 250); }
   private talk(id: string): Promise<void> {
     const lines = scenes[id]!, night = id === "ch1.end";
     return new Promise((res) => {
@@ -1026,7 +1026,7 @@ export class App {
   private playState() {
     if (this.screen === "board" && !this.win?.isOpen && !this.inDialog && !document.hidden && !this.ads?.busy && !this.buying && !this.wiped && !this.hush.has("platform")) this.pf.gameplayStart(); else this.pf.gameplayStop();
   }
-  private ghosts = { at: 0, fresh() {} };
+  private ghosts: Pick<ReturnType<typeof dropGhosts>, "at" | "fresh"> = { at: 0, fresh() {} };
   private bindSystem() {
     this.hit.addEventListener("pointerdown", () => { this.cardLock = 0; this.undoLock = 0; this.holdUntil = 0; });
     const input = (e: Event) => {
