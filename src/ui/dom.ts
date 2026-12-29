@@ -62,9 +62,16 @@ export const center = (n: Element, host: HTMLElement) => {
  * Когда палец нажал на самом деле, по часам performance.now(). На занятом телефоне обработчик опаздывает: считая от него,
  * второе касание двойного нажатия придёт уже «после» защиты и купит ещё раз или отменит продажу. Метке события верим,
  * только если она похожа на правду: у старых WebView там бывает ноль или другие часы, и кнопка перестала бы отвечать.
+ * Касание бывает старым и по делу: занятая страница добирается до него через несколько секунд, и таймеры её при этом идут.
+ * Поэтому возраст метки ни о чём не говорит, и часы сверяем прямо: у события, созданного сейчас, метка должна равняться
+ * performance.now(). Разошлись — поправляем на разницу. Старше десяти секунд не верим вовсе: иначе кнопки молчали бы долго.
  */
-export const tappedAt = (e: Event) => { const now = performance.now(), t = e.timeStamp; return t > now - 3000 && t <= now ? t : now; };
-const GHOST_MS = 500, GHOST_PX = 28, BEAT_MS = 900, GUARD_MAX = 1500;
+export const tappedAt = (e: Event) => {
+  const now = performance.now(), t = e.timeStamp + now - new Event("now").timeStamp;
+  return e.timeStamp > 0 && t <= now && now - t < LATE_MS ? t : now;
+};
+const LATE_MS = 10000;
+const GHOST_MS = 500, GHOST_PX = 28, BEAT_MS = 900, GUARD_MAX = 1500, WAIT_MS = 5000, SAME_MS = 4;
 /**
  * Второе касание двойного нажатия, которое пришло уже в другую кнопку: экран успел смениться, а палец целился в прежнюю.
  * Такое касание ничего не делает. Повтор по той же кнопке, реплике, ячейке или полю работает сразу; клавиатуры это не касается.
@@ -85,13 +92,23 @@ export const dropGhosts = () => {
   const near = (a: Tap, e: PointerEvent) => Math.hypot(e.clientX - a.x, e.clientY - a.y) < GHOST_PX;
   /** Пальцев может быть несколько: у каждого своё касание. null — касание отброшено. */
   const downs = new Map<number, Tap | null>();
-  let last: Tap | null = null, up: Tap | null | undefined; // up — касание, щелчок которого ещё не пришёл
+  let last: Tap | null = null;
+  /**
+   * Отпущенные касания, щелчки которых ещё не пришли: tap — само касание (null — отброшенное), t — метка события, at — когда
+   * его обработали. Когда страница висит, Chrome отдаёт оба касания двойного нажатия раньше обоих щелчков, и последнее
+   * касание для первого щелчка уже чужое. Щелчок несёт метку времени своего касания (Chrome) или более позднюю (Safari),
+   * поэтому его касание — последнее из тех, что не позже щелчка. Номеру касания не верим: в Firefox и у пера он у всех один,
+   * в старом Safari у щелчка свой. Касание без щелчка (поле, погашенная кнопка, палец съехал) чужой щелчок так не заберёт:
+   * у следующего щелчка есть своё касание, и оно позже. Щелчок забирает только своё: остальные щелчки могут быть ещё в пути.
+   */
+  let ups: { tap: Tap | null; t: number; at: number }[] = [];
   let was = -1e9; // когда было прошлое касание, принятое или отброшенное: из него виден шаг стука
   let dead = false; // последнее касание отброшено
   addEventListener("pointerdown", (e) => {
     const T = tappedAt(e), beat = T - was, on = hit(e), ghost = !!last && T - s.at < GHOST_MS && near(last, e) && on !== last.on;
     was = T; dead = ghost;
     downs.set(e.pointerId, ghost ? null : { x: e.clientX, y: e.clientY, on, screen });
+    const now = performance.now(); ups = ups.filter((u) => now - u.at < WAIT_MS); // щелчка так и не было
     if (!ghost) return;
     e.stopImmediatePropagation();
     if (beat < BEAT_MS) s.at = Math.max(s.at, Math.min(T + beat * 1.4, s.shown + GUARD_MAX) - GHOST_MS);
@@ -99,16 +116,20 @@ export const dropGhosts = () => {
   // Отброшенное касание не уводит и фокус: иначе Enter перестал бы листать разговор, который открылся под пальцем.
   addEventListener("mousedown", (e) => { if (dead) e.preventDefault(); }, true);
   addEventListener("pointerup", (e) => {
-    const d = up = downs.get(e.pointerId);
+    const d = downs.get(e.pointerId);
     downs.delete(e.pointerId);
+    if (d !== undefined) ups.push({ tap: d, t: e.timeStamp, at: performance.now() });
     if (d && near(d, e)) { last = d; if (s.at !== Infinity) s.at = tappedAt(e); } // перетаскивание касанием не считается
   }, true);
   addEventListener("pointercancel", (e) => { downs.delete(e.pointerId); }, true);
   addEventListener("click", (e) => {
     // Экран сменился между касанием и щелчком: щелчок пришёл в кнопку, которой под пальцем ещё не было.
-    const late = !!up && up.screen !== screen && hit(e) !== up.on;
-    if ((up === null || late) && e.detail) { e.stopImmediatePropagation(); e.preventDefault(); }
-    up = undefined;
+    if (!e.detail) return; // клавиша или el.click(): касания у такого щелчка нет, чужое он не забирает
+    let k = ups.length - 1; while (k >= 0 && ups[k].t > e.timeStamp + SAME_MS) k--;
+    if (k < 0) k = ups.length - 1; // часы щелчка другие (старый WebView): его касание — последнее, как было всегда
+    const tap = ups.splice(k, 1)[0]?.tap;
+    const late = !!tap && tap.screen !== screen && hit(e) !== tap.on;
+    if (tap === null || late) { e.stopImmediatePropagation(); e.preventDefault(); }
   }, true);
   return s;
 };
