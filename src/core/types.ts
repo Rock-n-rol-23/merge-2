@@ -63,6 +63,8 @@ export interface Order {
   coins: number;
   xp: number;
   stars: number;
+  /** Заказ гостей маяка (после финала): огоньки вместо звёзд. У обычных заказов поля нет. */
+  lights?: number;
   /** Бонусный заказ: время (мс), когда исчезнет. */
   expiresAt?: number;
 }
@@ -74,8 +76,52 @@ export interface Wallet {
   coins: number;
   gems: number;
   stars: number;
+  /** Огоньки маяка: валюта после финала, тратится на уровни гостеприимства. В шапке её нет. */
+  lights: number;
 }
-export type Currency = keyof Wallet;
+/** Валюты шапки: об их изменении сообщает событие wallet. Огоньки идут отдельным событием lights. */
+export type Currency = Exclude<keyof Wallet, "lights">;
+
+/** Награда: что выдаётся за задание, уровень, место в гонке, цепочку альбома. */
+export interface Reward {
+  energy?: number;
+  coins?: number;
+  gems?: number;
+  stars?: number;
+  chest?: string;
+  noAds?: boolean;
+}
+
+/** Сосед в гонке заказов: персонаж игры, а не живой игрок. Его счёт показывает Game.raceTable(). */
+export interface RaceRival {
+  /** Прозвище: ключ текста race.rival.<id>. */
+  id: string;
+  /** Сила: доля от нормы гонки, которую сосед набирает сам к её концу. Выдаётся при старте. */
+  power: number;
+  /** На сколько очков сосед может быть впереди игрока. */
+  lead: number;
+  /** Последний показанный счёт: ниже него счёт не опускается. */
+  pts: number;
+}
+/** Гонка заказов. Сервера нет: всё состояние лежит в сохранении. */
+export interface RaceState {
+  /** Номер гонки, с 1; 0 — гонок ещё не было. */
+  n: number;
+  /** Начало и конец текущей или последней гонки, мс; 0 — гонки нет. */
+  startAt: number;
+  endAt: number;
+  /** Когда можно начать следующую, мс. */
+  nextAt: number;
+  /** Норма: сколько очков набирает за гонку сосед с силой 1. Задаётся при старте: по очкам игрока в прошлой гонке. */
+  par: number;
+  /** Очки игрока. */
+  points: number;
+  rivals: RaceRival[];
+  /** Итог последней гонки показан и награда выдана. */
+  claimed: boolean;
+}
+export type RacePhase = "none" | "run" | "over";
+export interface RaceRow { id: string; me: boolean; points: number; place: number }
 
 export interface DailyTaskState {
   id: string;
@@ -113,7 +159,17 @@ export interface SaveData {
   orderCycle: number;
   manor: { done: string[] };
   story: { seen: string[] };
-  collection: { found: string[]; claimed: string[] };
+  collection: {
+    found: string[];
+    claimed: string[];
+    /** Цепочки, за которые награда альбома уже выдана. */
+    chains: string[];
+    /** Награда за весь альбом выдана. */
+    album: boolean;
+  };
+  /** «Маяк принимает гостей»: сколько уровней гостеприимства взято. */
+  guests: { level: number };
+  race: RaceState;
   daily: {
     day: string;
     boxClaimed: boolean;
@@ -170,7 +226,15 @@ export type GameEvent =
   | { t: "level"; level: number; gems: number }
   | { t: "xp" }
   | { t: "task"; taskId: string; zoneId: string; chapter: number; zoneDone: boolean; chapterDone: boolean }
-  | { t: "unlock"; what: "generator" | "zone" | "shop"; id: string }
+  | { t: "unlock"; what: "generator" | "zone" | "shop" | "guests"; id: string }
+  /** Огоньки маяка изменились: delta > 0 — получены (reason "order"), < 0 — потрачены ("guests"). */
+  | { t: "lights"; delta: number; reason: string }
+  /** Взят уровень гостеприимства: level — новый уровень, reward уже выдана. */
+  | { t: "guests"; level: number; reward: Reward }
+  /** Гонка заказов: началась, изменился счёт, закончилась (place — место игрока), итог забран. */
+  | { t: "race"; phase: "start" | "score" | "end" | "claim"; place?: number; reward?: Reward | null }
+  /** Награда альбома выдана: chain — цепочка, null — весь альбом. */
+  | { t: "album"; chain: string | null; reward: Reward }
   | { t: "storage" }
   | { t: "pending" }
   | { t: "collection"; id: string }

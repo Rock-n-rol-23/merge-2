@@ -1,16 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import balanceRaw from "../src/config/balance.json";
 import { TASKS, balance as B, parseItem } from "../src/core/config";
 import { Game, neighbours } from "../src/core/game";
 import { pickSave, sanitizeSave } from "../src/core/save";
-import { CellState, type GameEvent } from "../src/core/types";
-import { ACTION_SEC, playToEnd, type BotMetrics } from "./bot";
+import { CELLS, CellState, type GameEvent, type Order } from "../src/core/types";
+import { ACTION_SEC, RESERVE_DAYS, playToEnd, type BotMetrics } from "./bot";
 import baseline from "./bot-baseline.json";
 import oldSaves from "./fixtures/save-0.1.0.json";
 import { Clock, empty, game, put, table } from "./helpers";
 
 const SEEDS = [1, 2, 3, 4, 5];
 /** База метрик бота, снятая до правок: с ней сравниваются инварианты «не хуже текущего». */
-const BASE = baseline.seeds as Record<string, BotMetrics | undefined>;
+const BASE = baseline.seeds as unknown as Record<string, BotMetrics | undefined>; // чисел про игру после финала в базе нет: она снята до MECH-03
 /** «Один заказ» в действиях: самый трудоёмкий простой заказ — тапы, мерджи и сдача. */
 const ONE_ORDER = 2 ** B.orders.easy.levels[1]!;
 /** Столько секунд с начала игры сундук не должен появляться: он отвлёк бы от первого ремонта (MECH-01, п. 7). */
@@ -36,14 +37,21 @@ const METRICS: [string, (m: BotMetrics) => string][] = [
   ["Тупиков", (m) => `${m.deadlocks}`],
   ["Продано нужного заказам, раз", (m) => `${m.soldWanted}`],
   ["Финал, день", (m) => f1(m.finaleDay)],
-  ["Запас контента после финала, дней", (m) => `${m.contentReserveDays}`],
+  ["Запас контента: дней после финала, в которые выполнена хотя бы одна цель", (m) => `${m.contentReserveDays}`],
+  ["После финала: сыграно дней (заказов гостей в день)", (m) => after(m, () => `${m.reservePlayedDays} (${f1(m.guestOrders / Math.max(1, m.reservePlayedDays))})`)],
+  ["Гостеприимство: уровень (дольше всего без уровня, дней)", (m) => after(m, () => `${m.guestLevel} (${f1(m.guestGapDays)})`)],
+  ["Гонок за игру (мест: 1-е / 2-е / 3-е / ниже)", (m) => after(m, () => `${m.races} (${m.racePlaces.slice(0, 3).join(" / ")} / ${m.racePlaces.slice(3).reduce((a, n) => a + n, 0)})`)],
+  ["Альбом: наград за цепочки (весь альбом)", (m) => after(m, () => `${m.albumChains} (${m.albumDone ? "да" : "нет"})`)],
+  ["После финала: поле полно, раз (продано нужного)", (m) => after(m, () => `${m.reserveFullBoard} (${m.reserveSoldWanted})`)],
   ["Нет энергии при готовом генераторе, раз в день", (m) => f1(m.energyShortPerDay)],
   ["Из них заказ со звёздами близко", (m) => pct(m.nearGoalShare)],
 ];
+/** Строки про игру после финала: в базе, снятой до MECH-03, этих чисел ещё нет. */
+function after(m: BotMetrics, show: () => string): string { return m.reservePlayedDays === undefined ? "—" : show(); }
 function metricsReport(runs: Record<string, BotMetrics>): string {
   const head = ["", ...SEEDS.map((s) => `сид ${s}`)];
   const now = METRICS.map(([name, show]) => [name, ...SEEDS.map((s) => show(runs[s]!))]);
-  const out = [`Метрики бота: без покупок и рекламы, 4 сессии в день, одно действие — ${ACTION_SEC} с`, table([head, ...now])];
+  const out = [`Метрики бота: без покупок и рекламы, 4 сессии в день, одно действие — ${ACTION_SEC} с, после финала ещё ${RESERVE_DAYS} дней`, table([head, ...now])];
   if (SEEDS.every((s) => BASE[s])) {
     const was = METRICS.map(([name, show]) => [name, ...SEEDS.map((s) => show(BASE[s]!))]);
     const diff = was.filter((r, k) => r.join() !== now[k]!.join());
@@ -548,7 +556,7 @@ describe("пузырь, хранилище, сундук, покупки", () =>
     const { g } = empty();
     g.s.wallet.energy = 60; g.applyPurchase({ productId: "energy2", token: "e2" });
     expect(g.s.wallet.energy).toBe(360);
-    g.s.wallet = { energy: 199, coins: 0, gems: 50, stars: 0 };
+    g.s.wallet = { energy: 199, coins: 0, gems: 50, stars: 0, lights: 0 };
     expect(g.buyEnergy()).toBe(false); expect(g.s.wallet.gems).toBe(50);
     g.s.wallet.energy = 100; expect(g.buyEnergy()).toBe(true); expect(g.s.wallet.energy).toBe(200);
   });
@@ -617,7 +625,7 @@ describe("сохранение", () => {
     broken.board[0] = { s: 9, p: { id: "tools.99" } }; broken.board[1] = null; broken.wallet = { coins: "много", gems: -5 };
     broken.orders = [{ id: 1 }, null]; broken.daily = "?"; broken.manor = { done: ["lighthouse.lamp"] };
     const s = sanitizeSave(broken, clock.t)!;
-    expect(s.wallet).toEqual({ energy: 100, coins: 0, gems: 0, stars: 0 });
+    expect(s.wallet).toEqual({ energy: 100, coins: 0, gems: 0, stars: 0, lights: 0 });
     expect(s.manor.done).toEqual([]);
     expect(() => new Game(s, clock.now).tick()).not.toThrow();
   });
@@ -786,7 +794,7 @@ describe("первые минуты", () => {
       clock.add(1); g.tick();
       // Ничего не пропало и не задвоилось: заказы, кошелёк, ремонты, поле, хранилище.
       expect(g.s.orders, name).toEqual(raw.orders);
-      expect(g.s.wallet, name).toEqual(raw.wallet);
+      expect(g.s.wallet, name).toEqual({ ...raw.wallet, lights: 0 }); // огоньков в версии 0.1.0 ещё не было: начинаются с нуля
       expect(g.s.manor, name).toEqual(raw.manor);
       expect(g.s.player, name).toEqual(raw.player);
       expect(g.s.board.map((c) => c.p?.id ?? null), name).toEqual(raw.board.map((c: { p?: { id: string } | null }) => c.p?.id ?? null));
@@ -905,6 +913,579 @@ describe("первые минуты", () => {
   });
 });
 
+describe("после финала", () => {
+  const DAY = 86400;
+  /**
+   * Игра сразу после последнего ремонта: все задачи сделаны через repair(), обучение пройдено.
+   * Поле расчищено, на нём только генераторы: предметы для заказов проверки кладут руками.
+   */
+  const finished = (seed = 7) => {
+    const r = game(seed), g = r.g;
+    g.s.ftue = { step: 7, done: true };
+    for (const t of TASKS) { g.s.wallet.stars = t.stars; g.s.wallet.coins = t.coins; expect(g.repair(t.id)).toBe(true); }
+    const gens = [...g.s.board.map((c) => c.p), ...g.s.pending].filter((p) => p?.id.startsWith("gen:"));
+    g.s.board = Array.from({ length: CELLS }, (_, i) => ({ s: CellState.Open, p: gens[i] ?? null }));
+    g.s.pending = [];
+    return r;
+  };
+  /** Сдать заказ: нужные предметы кладём на свободные клетки. */
+  const give = (g: Game, o: Order) => {
+    for (const id of o.items) put(g, g.freeCell(31), id);
+    expect(g.deliver(o.id)).toBe(true);
+  };
+  const events = (g: Game) => { const list: GameEvent[] = []; g.on((e) => list.push(e)); return list; };
+  const chests = (g: Game, kind: string) => [...g.s.board.map((c) => c.p), ...g.s.pending].filter((p) => p?.id === `chest:${kind}`).length;
+  /** Что добавила награда: кошелёк и сундуки до и после. */
+  const gained = (g: Game, act: () => void) => {
+    const w = { ...g.s.wallet }, wood = chests(g, "wood"), gold = chests(g, "gold");
+    act();
+    const out: Record<string, number | string> = {};
+    for (const k of ["energy", "coins", "gems", "stars"] as const) if (g.s.wallet[k] !== w[k]) out[k] = g.s.wallet[k] - w[k];
+    if (chests(g, "wood") > wood) out.chest = "wood";
+    if (chests(g, "gold") > gold) out.chest = "gold";
+    return out;
+  };
+
+  it("режим гостей открывается последним ремонтом: заказы сразу дают огоньки, а не звёзды", () => {
+    const { g } = game(9);
+    g.s.ftue = { step: 7, done: true };
+    const seen = events(g);
+    for (const t of TASKS.slice(0, -1)) { g.s.wallet.stars = t.stars; g.s.wallet.coins = t.coins; expect(g.repair(t.id)).toBe(true); }
+    expect(g.guestsOpen()).toBe(false);
+    expect(g.canWelcomeGuests()).toBe(false);
+    expect(g.s.orders.every((o) => !o.lights), "до финала огоньков в заказах нет").toBe(true);
+    expect(g.s.orders[0]!.stars, "сюжетный заказ даёт звёзды").toBeGreaterThan(0);
+    expect(seen.some((e) => e.t === "unlock" && e.what === "guests")).toBe(false);
+    const items = g.s.orders.map((o) => o.items), last = TASKS.at(-1)!;
+    g.s.wallet.stars = last.stars; g.s.wallet.coins = last.coins;
+    expect(g.repair(last.id)).toBe(true);
+    expect(g.nextTask()).toBeNull();
+    expect(g.guestsOpen()).toBe(true);
+    expect(g.chapter()).toBe(B.chapters.at(-1)!.id);
+    expect(seen.filter((e) => e.t === "unlock" && e.what === "guests")).toHaveLength(1);
+    // Заказы, что были на панели, просят то же самое, но платят огоньками: игрок ничего не теряет.
+    expect(g.s.orders.map((o) => o.items)).toEqual(items);
+    for (const o of g.s.orders) { expect(o.lights).toBe(B.guests.lights[o.diff]); expect(o.stars).toBe(0); }
+  });
+  it("заказы гостей: огоньки по сложности, без звёзд, на уровень выше обычного и только из открытых цепочек", () => {
+    const up = B.guests.levelUp, top: Record<string, number> = { easy: 0, medium: 0, hard: 0 };
+    let urgent = 0;
+    for (let seed = 1; seed < 40; seed++) {
+      const { g, clock } = finished(seed);
+      // У части игроков нет двух последних генераторов: их цепочки просить нельзя.
+      const few = seed % 3 === 0;
+      if (few) for (const c of g.s.board) if (c.p && ["gen:pantry", "gen:wardrobe"].includes(c.p.id)) c.p = null;
+      const open = g.openChains();
+      expect(open.length).toBe(few ? 4 : Object.keys(B.generators).length);
+      for (let k = 0; k < 4; k++) {
+        g.s.orders = []; clock.add(3 * 3600); g.tick();
+        expect(g.s.orders.filter((o) => o.slot < B.orders.slots)).toHaveLength(B.orders.slots);
+        urgent += g.s.orders.filter((o) => o.slot === B.orders.slots).length;
+        for (const o of g.s.orders) {
+          expect(o.lights, `seed ${seed}: огоньки`).toBe(B.guests.lights[o.diff]);
+          expect(o.stars, `seed ${seed}: звёзд нет`).toBe(0);
+          expect(o.coins).toBeGreaterThan(0);
+          for (const id of o.items) {
+            const { chain, level } = parseItem(id), len = B.chains[chain]!.levels, cfg = B.orders[o.diff];
+            expect(open, `seed ${seed}: ${id} не собрать`).toContain(chain);
+            expect(level, `seed ${seed}: ${id} ниже обычного + ${up}`).toBeGreaterThanOrEqual(Math.min(cfg.levels[0]! + up, len));
+            expect(level, `seed ${seed}: ${id} выше потолка`).toBeLessThanOrEqual(Math.min(cfg.levels[1]! + up, len));
+            top[o.diff] = Math.max(top[o.diff]!, level);
+          }
+        }
+        const ids = g.s.orders.flatMap((o) => o.items);
+        expect(new Set(ids).size).toBe(ids.length);
+      }
+    }
+    expect(urgent, "срочные заказы после финала тоже приходят и тоже с огоньками").toBeGreaterThan(0);
+    // Уровень действительно выше: у обычных простых и средних заказов потолок на единицу меньше.
+    expect(top.easy).toBe(B.orders.easy.levels[1]! + up);
+    expect(top.medium).toBe(B.orders.medium.levels[1]! + up);
+  });
+  it("огоньки: заказ гостей начисляет, уровень гостеприимства списывает; цена растёт до потолка, награды идут по кругу", () => {
+    const { g } = finished(3);
+    const P = B.guests.price, R = B.guests.rewards, seen = events(g);
+    expect(g.s.wallet.lights).toBe(0);
+    expect(g.s.guests.level).toBe(0);
+    // Заказ: огоньки по сложности, звёзды не меняются.
+    const o = g.s.orders[0]!, stars = g.s.wallet.stars;
+    give(g, o);
+    expect(g.s.wallet.lights).toBe(o.lights);
+    expect(g.s.wallet.stars).toBe(stars);
+    expect(seen.filter((e) => e.t === "lights")).toEqual([{ t: "lights", delta: o.lights, reason: "order" }]);
+    expect(seen.some((e) => e.t === "wallet" && (e.cur as string) === "lights"), "огоньки не идут событием wallet").toBe(false);
+    // Не хватает огоньков — ничего не происходит.
+    g.s.wallet.lights = g.guestPrice() - 1;
+    expect(g.canWelcomeGuests()).toBe(false);
+    expect(g.welcomeGuests()).toBeNull();
+    expect(g.s.guests.level).toBe(0);
+    expect(g.s.wallet.lights).toBe(P.base - 1);
+    // Уровни: цена base + step за каждый взятый, не выше cap; награды по кругу и действительно выдаются.
+    seen.length = 0;
+    for (let level = 0; level < R.length * 2 + 20; level++) {
+      const price = Math.min(P.cap, P.base + P.step * level), reward = R[level % R.length]!;
+      expect(g.guestPrice(), `цена уровня ${level + 1}`).toBe(price);
+      expect(g.guestReward()).toEqual(reward);
+      g.s.wallet.lights = price + 2; g.s.wallet.energy = 0;
+      g.s.board.forEach((c) => { if (c.p?.id.startsWith("chest:")) c.p = null; });
+      expect(gained(g, () => expect(g.welcomeGuests()).toEqual(reward)), `награда уровня ${level + 1}`).toEqual(reward);
+      expect(g.s.wallet.lights).toBe(2);
+      expect(g.s.guests.level).toBe(level + 1);
+    }
+    expect(P.base + P.step * (g.s.guests.level - 1), "потолок цены в этой проверке достигнут").toBeGreaterThan(P.cap);
+    expect(g.guestPrice()).toBe(P.cap);
+    const ups = seen.filter((e) => e.t === "guests");
+    expect(ups).toHaveLength(g.s.guests.level);
+    expect(ups.at(-1)).toMatchObject({ level: g.s.guests.level });
+    expect(seen.filter((e) => e.t === "lights").every((e) => e.t === "lights" && e.delta < 0 && e.reason === "guests")).toBe(true);
+    // До финала огоньки не тратятся, даже если они есть.
+    const early = game(3).g;
+    early.s.wallet.lights = 999;
+    expect(early.canWelcomeGuests()).toBe(false);
+    expect(early.welcomeGuests()).toBeNull();
+    expect(early.s.wallet.lights).toBe(999);
+  });
+  it("гонка: начинается не раньше конца главы 1 и конца обучения, соседи — персонажи из balance.json", () => {
+    const ch1 = TASKS.filter((t) => t.chapter <= B.race.afterChapter);
+    const fix = (g: Game, list: typeof TASKS) => { for (const t of list) { g.s.wallet.stars = t.stars; g.s.wallet.coins = t.coins; expect(g.repair(t.id)).toBe(true); } };
+    // Обучение пройдено, а глава 1 ещё нет.
+    const a = game(4);
+    a.g.s.ftue = { step: 7, done: true };
+    fix(a.g, ch1.slice(0, -1));
+    a.clock.add(DAY); a.g.tick();
+    expect(a.g.racePhase()).toBe("none");
+    expect(a.g.raceNextIn()).toBe(-1);
+    expect(a.g.raceTable()).toEqual([]);
+    expect(a.g.racePlace()).toBe(0);
+    expect(a.g.claimRace()).toBeNull();
+    // Глава 1 пройдена, а обучение ещё нет (ремонты сделаны, но игрок ни разу не слил и не нажал на генератор).
+    const b = game(4);
+    fix(b.g, ch1);
+    b.clock.add(DAY); b.g.tick();
+    expect(b.g.s.ftue.done).toBe(false);
+    expect(b.g.racePhase()).toBe("none");
+    // Оба условия выполнены: гонка начинается сама.
+    const seen = events(a.g);
+    fix(a.g, ch1.slice(-1));
+    a.clock.add(1); a.g.tick();
+    expect(a.g.racePhase()).toBe("run");
+    expect(seen.filter((e) => e.t === "race" && e.phase === "start")).toHaveLength(1);
+    const r = a.g.s.race;
+    expect(r.n).toBe(1);
+    expect(r.endAt - r.startAt).toBe(B.race.hours * 3600 * 1000);
+    expect(r.nextAt - r.startAt).toBe(B.race.everyDays * DAY * 1000);
+    expect(r.par).toBe(B.race.par.first);
+    expect(r.rivals.map((x) => x.id)).toEqual(B.race.rivals);
+    for (const x of r.rivals) {
+      expect(x.power).toBeGreaterThanOrEqual(B.race.power[0]!); expect(x.power).toBeLessThanOrEqual(B.race.power[1]!);
+      expect(x.lead).toBeGreaterThanOrEqual(1); expect(x.lead).toBeLessThanOrEqual(B.race.lead);
+    }
+    expect(a.g.raceLeft()).toBe(r.endAt - a.g.now);
+    expect(a.g.raceNextIn()).toBe(0);
+    expect(a.g.raceTable().map((x) => x.points)).toEqual([0, 0, 0, 0, 0]);
+    expect(a.g.racePlace(), "все на нуле: игрок первый").toBe(1);
+    // Сила соседей берётся из генератора игры: та же игра — те же соседи, другой сид — другие. Основная
+    // последовательность случайных чисел при этом не сдвигается.
+    const [c, c2, d] = [game(4), game(4), game(5)];
+    for (const x of [c, c2, d]) { x.g.s.ftue = { step: 7, done: true }; fix(x.g, ch1); }
+    const seed = c.g.s.seed;
+    for (const x of [c, c2, d]) { x.clock.add(1); x.g.tick(); expect(x.g.racePhase()).toBe("run"); }
+    expect(c2.g.s.race.rivals).toEqual(c.g.s.race.rivals);
+    expect(d.g.s.race.rivals).not.toEqual(c.g.s.race.rivals);
+    expect(c.g.s.seed, "старт гонки не тратит случайные числа игры").toBe(seed);
+  });
+  it("гонка: очки за заказы по сложности; счёт соседей не убывает и не уходит в отрыв; при равенстве игрок выше", () => {
+    for (const pace of [0, 1, 4, 12]) {
+      const { g, clock } = finished(11 + pace);
+      clock.add(1); g.tick();
+      expect(g.racePhase()).toBe("run");
+      const r = g.s.race, last: Record<string, number> = {};
+      let mine = 0;
+      // Игрок сдаёт pace заказов каждые два часа; смотрим таблицу каждые полчаса до конца гонки и ещё день после.
+      for (let step = 0; step < (B.race.hours + 24) * 2; step++) {
+        clock.add(1800); g.tick();
+        if (step % 4 === 0 && g.racePhase() === "run") for (let k = 0; k < pace; k++) {
+          const o = g.s.orders[k % g.s.orders.length]!;
+          mine += B.race.points[o.diff];
+          give(g, o);
+          expect(r.points, "очки игрока").toBe(mine);
+        }
+        const table = g.raceTable(), me = table.find((x) => x.me)!;
+        expect(table).toHaveLength(B.race.rivals.length + 1);
+        expect(table.map((x) => x.place)).toEqual([1, 2, 3, 4, 5]);
+        expect(me.points).toBe(mine);
+        for (let k = 1; k < table.length; k++) expect(table[k]!.points, "таблица по убыванию").toBeLessThanOrEqual(table[k - 1]!.points);
+        // При равных очках игрок стоит выше соседа.
+        expect(me.place).toBe(1 + table.filter((x) => !x.me && x.points > mine).length);
+        expect(g.racePlace()).toBe(me.place);
+        for (const x of table) {
+          if (x.me) continue;
+          const rival = r.rivals.find((q) => q.id === x.id)!;
+          expect(x.points, `${x.id}: счёт убыл`).toBeGreaterThanOrEqual(last[x.id] ?? 0);
+          expect(x.points, `${x.id}: ушёл в отрыв`).toBeLessThanOrEqual(mine + Math.min(rival.lead, B.race.lead));
+          // Сосед не отстаёт безнадёжно: держит свою долю от очков игрока.
+          expect(x.points, `${x.id}: отстал`).toBeGreaterThanOrEqual(Math.floor(rival.power * B.race.follow * mine + 1e-9));
+          last[x.id] = x.points;
+        }
+      }
+      expect(g.racePhase()).toBe("over");
+      // После конца гонки заказы очков не дают, счёт соседей застыл.
+      const frozen = g.raceTable();
+      give(g, g.s.orders[0]!);
+      clock.add(5 * DAY); g.tick();
+      expect(g.raceTable()).toEqual(frozen);
+      // Кто не играл — соседи впереди, но не дальше lead; кто играл много — первый.
+      if (pace === 0) expect(frozen.filter((x) => !x.me).every((x) => x.points >= 1 && x.points <= B.race.lead)).toBe(true);
+      if (pace === 12) expect(g.racePlace()).toBe(1);
+    }
+    // Равенство очков: игрок выше; места и награды — по balance.json.
+    const { g, clock } = finished(2);
+    clock.add(1); g.tick();
+    g.s.race.points = 10;
+    [12, 10, 10, 3].forEach((pts, k) => Object.assign(g.s.race.rivals[k]!, { pts, power: 0.01 }));
+    expect(g.raceTable().map((x) => [x.me ? "me" : x.id, x.points, x.place])).toEqual([
+      [B.race.rivals[0], 12, 1], ["me", 10, 2], [B.race.rivals[1], 10, 3], [B.race.rivals[2], 10, 4], [B.race.rivals[3], 3, 5],
+    ]);
+    expect(g.racePlace()).toBe(2);
+    expect(g.raceReward()).toEqual(B.race.rewards[1]);
+    expect([1, 2, 3, 4, 5].map((place) => g.raceReward(place))).toEqual([...B.race.rewards, ...Array.from({ length: 5 - B.race.rewards.length }, () => null)]);
+  });
+  it("гонка: награда за место один раз, следующая гонка — через everyDays дней и по очкам прошлой", () => {
+    const { g, clock } = finished(6);
+    clock.add(1); g.tick();
+    const seen = events(g), start = g.s.race.startAt;
+    for (let k = 0; k < 30; k++) give(g, g.s.orders[0]!);
+    const points = g.s.race.points;
+    expect(points).toBeGreaterThan(B.race.par.first * B.race.power[1]!);
+    expect(g.claimRace(), "гонка ещё идёт").toBeNull();
+    clock.add(B.race.hours * 3600); g.tick(); g.tick();
+    expect(g.racePhase()).toBe("over");
+    expect(g.raceLeft()).toBe(0);
+    expect(seen.filter((e) => e.t === "race" && e.phase === "end")).toEqual([{ t: "race", phase: "end", place: 1, reward: B.race.rewards[0] }]);
+    // Пока итог не забран, новая гонка не начинается, сколько ни жди: награда не пропадёт.
+    clock.add(3 * B.race.everyDays * DAY); g.tick();
+    expect(g.racePhase()).toBe("over");
+    expect(g.s.race.n).toBe(1);
+    g.s.wallet.energy = 0;
+    g.s.board.forEach((c) => { if (c.p?.id.startsWith("chest:")) c.p = null; });
+    let got: ReturnType<Game["claimRace"]> = null;
+    expect(gained(g, () => { got = g.claimRace(); })).toEqual(B.race.rewards[0]);
+    expect(got).toEqual({ place: 1, reward: B.race.rewards[0] });
+    expect(seen.filter((e) => e.t === "race" && e.phase === "claim")).toEqual([{ t: "race", phase: "claim", place: 1, reward: B.race.rewards[0] }]);
+    expect(g.s.race.claimed).toBe(true);
+    expect(g.racePhase()).toBe("none");
+    // После загрузки сохранения награду тоже не забрать второй раз.
+    const again = new Game(sanitizeSave(JSON.parse(JSON.stringify(g.s)), clock.t)!, clock.now);
+    expect(gained(again, () => expect(again.claimRace()).toBeNull()), "после загрузки награды нет").toEqual({});
+    expect(gained(g, () => expect(g.claimRace()).toBeNull()), "второй раз награды нет").toEqual({});
+    expect(seen.filter((e) => e.t === "race" && e.phase === "claim")).toHaveLength(1);
+    // Следующая гонка: срок от старта прошлой уже прошёл, она начинается сразу; норма — очки игрока в прошлой.
+    expect(g.racePhase()).toBe("run");
+    expect(g.s.race.n).toBe(2);
+    expect(g.s.race.points).toBe(0);
+    expect(g.s.race.par).toBe(Math.max(B.race.par.min, Math.min(B.race.par.max, Math.round(points * B.race.parShare))));
+    expect(g.s.race.startAt).toBeGreaterThanOrEqual(start + B.race.everyDays * DAY * 1000);
+    // Игрок не сдал ни одного заказа: место ниже призовых, награды нет, гонка закрывается, следующая — в срок.
+    const second = g.s.race.startAt;
+    clock.add(B.race.hours * 3600 + 1); g.tick();
+    expect(g.racePlace()).toBe(B.race.rivals.length + 1);
+    expect(gained(g, () => { got = g.claimRace(); })).toEqual({});
+    expect(got).toEqual({ place: B.race.rivals.length + 1, reward: null });
+    expect(g.racePhase()).toBe("none");
+    expect(g.raceNextIn()).toBe(second + B.race.everyDays * DAY * 1000 - g.now);
+    clock.add(g.raceNextIn() / 1000 - 60); g.tick();
+    expect(g.racePhase()).toBe("none");
+    clock.add(61); g.tick();
+    expect(g.racePhase()).toBe("run");
+    expect(g.s.race.n).toBe(3);
+    expect(g.s.race.par, "после пропущенной гонки норма — нижняя").toBe(B.race.par.min);
+  });
+  it("гонка переживает сохранение, загрузку и перевод часов назад", () => {
+    const { g, clock } = finished(8);
+    clock.add(1); g.tick();
+    for (let k = 0; k < 5; k++) give(g, g.s.orders[0]!);
+    clock.add(10 * 3600); g.tick();
+    const table = g.raceTable(), left = g.raceLeft(), race = JSON.parse(JSON.stringify(g.s.race));
+    expect(table.some((x) => !x.me && x.points > 0)).toBe(true);
+    // Сохранение и загрузка: та же гонка, та же таблица, дальше идёт так же.
+    const copy = new Game(sanitizeSave(JSON.parse(JSON.stringify(g.s)), clock.t)!, clock.now);
+    expect(copy.s.race).toEqual(race);
+    expect(copy.racePhase()).toBe("run");
+    expect(copy.raceTable()).toEqual(table);
+    // Часы перевели на пять часов назад: остаток гонки тот же, счёт не убыл, время в игре назад не идёт.
+    clock.add(-5 * 3600); g.tick();
+    expect(g.racePhase()).toBe("run");
+    expect(Math.abs(g.raceLeft() - left)).toBeLessThan(2000);
+    expect(g.raceTable()).toEqual(table);
+    clock.add(3600); g.tick();
+    const later = g.raceTable();
+    for (const x of later) expect(x.points).toBeGreaterThanOrEqual(table.find((q) => q.id === x.id)!.points);
+    // Гонка заканчивается в свой срок по новым часам, итог забирается один раз.
+    clock.add(left / 1000 - 3600 + 2); g.tick();
+    expect(g.racePhase()).toBe("over");
+    expect(g.claimRace()).not.toBeNull();
+    expect(g.claimRace()).toBeNull();
+    // Пауза до следующей гонки тоже не сокращается и не растёт от перевода часов.
+    const wait = g.raceNextIn();
+    expect(wait).toBeGreaterThan(0);
+    clock.add(-DAY); g.tick();
+    expect(Math.abs(g.raceNextIn() - wait)).toBeLessThan(2000);
+    // Битая гонка в сохранении не роняет игру: считается, что гонок ещё не было.
+    for (const bad of ["x", 7, null, [], { n: 2 }, { n: 1, startAt: 5, endAt: 5, rivals: [{ id: B.race.rivals[0] }] }, { n: 1, startAt: 1, endAt: 9, rivals: [{ id: "никто" }, 3] }]) {
+      const s = sanitizeSave({ ...JSON.parse(JSON.stringify(g.s)), race: bad }, clock.t)!;
+      expect(s.race).toEqual({ n: 0, startAt: 0, endAt: 0, nextAt: 0, par: 0, points: 0, rivals: [], claimed: true });
+      expect(() => new Game(s, clock.now).tick()).not.toThrow();
+    }
+  });
+  it("альбом: прогресс цепочки, награда за цепочку и за весь альбом — по одному разу", () => {
+    const { g, clock } = empty();
+    const seen = events(g), all = Object.entries(B.chains);
+    const find = (chain: string, upTo: number) => { for (let l = 1; l <= upTo; l++) if (!g.s.collection.found.includes(`${chain}.${l}`)) g.s.collection.found.push(`${chain}.${l}`); };
+    expect(g.chainProgress("tools")).toEqual({ found: 0, total: 8 });
+    expect(g.chainProgress("нет такой")).toEqual({ found: 0, total: 0 });
+    // Предметы находятся в игре: мердж открывает следующий уровень.
+    put(g, 0, "tools.1"); put(g, 1, "tools.1");
+    g.s.collection.found.push("tools.1");
+    g.drop(0, 1);
+    expect(g.chainProgress("tools")).toEqual({ found: 2, total: 8 });
+    find("tools", 5); find("garden", 3);
+    expect(g.chainProgress("tools")).toEqual({ found: 5, total: 8 });
+    expect(g.chainProgress("garden")).toEqual({ found: 3, total: 8 });
+    expect(g.albumChains()).toEqual([]);
+    expect(g.claimChain("tools"), "цепочка не собрана").toBe(false);
+    expect(g.claimChain("нет такой")).toBe(false);
+    // Цепочка собрана целиком: награда один раз.
+    find("tools", 8); find("gems", B.chains.gems!.levels);
+    expect(g.albumChains()).toEqual(["tools", "gems"]);
+    g.s.wallet.energy = 0;
+    expect(gained(g, () => expect(g.claimChain("tools")).toBe(true))).toEqual(B.collection.chain);
+    expect(gained(g, () => expect(g.claimChain("tools")).toBe(false)), "второй раз награды нет").toEqual({});
+    expect(g.albumChains()).toEqual(["gems"]);
+    expect(seen.filter((e) => e.t === "album")).toEqual([{ t: "album", chain: "tools", reward: B.collection.chain }]);
+    // После загрузки сохранения взятая награда остаётся взятой, невзятая — доступной.
+    const copy = new Game(sanitizeSave(JSON.parse(JSON.stringify(g.s)), clock.t)!, clock.now);
+    expect(copy.claimChain("tools")).toBe(false);
+    expect(copy.albumChains()).toEqual(["gems"]);
+    expect(copy.claimChain("gems")).toBe(true);
+    // Весь альбом: пока не хватает хоть одного предмета, награды нет.
+    for (const [chain, cfg] of all) find(chain, cfg.levels);
+    g.s.collection.found = g.s.collection.found.filter((id) => id !== "sea.4");
+    expect(g.albumReady()).toBe(false);
+    expect(g.claimAlbum()).toBe(false);
+    g.s.collection.found.push("sea.4");
+    expect(g.albumReady()).toBe(true);
+    expect(g.albumChains()).toEqual(all.map(([chain]) => chain).filter((chain) => chain !== "tools"));
+    g.s.wallet.energy = 0;
+    g.s.board.forEach((c) => { if (c.p?.id.startsWith("chest:")) c.p = null; });
+    expect(gained(g, () => expect(g.claimAlbum()).toBe(true))).toEqual(B.collection.album);
+    expect(g.albumReady()).toBe(false);
+    expect(gained(g, () => expect(g.claimAlbum()).toBe(false)), "альбом второй раз не награждается").toEqual({});
+    expect(seen.filter((e) => e.t === "album").at(-1)).toEqual({ t: "album", chain: null, reward: B.collection.album });
+    // Награда за альбом не отменяет наград за цепочки, и каждая всё равно одна.
+    for (const [chain] of all) expect(g.claimChain(chain)).toBe(chain !== "tools");
+    expect(g.albumChains()).toEqual([]);
+    expect(seen.filter((e) => e.t === "album")).toHaveLength(all.length + 1);
+    expect(new Game(sanitizeSave(JSON.parse(JSON.stringify(g.s)), clock.t)!, clock.now).claimAlbum()).toBe(false);
+  });
+  it("задание дня: до финала — ремонт, после финала вместо него заказы гостей", () => {
+    const swap = B.dailyTasks.afterFinale.repair!;
+    const ids = (g: Game) => g.s.daily.tasks.map((x) => x.id);
+    // До финала: задания на заказы гостей нет, задание на ремонт встречается.
+    const a = game(5);
+    let repairs = 0;
+    for (let d = 0; d < 30; d++) { a.clock.add(DAY); a.g.tick(); expect(ids(a.g)).not.toContain(swap.id); expect(ids(a.g)).toHaveLength(B.dailyTasks.perDay); if (ids(a.g).includes("repair")) repairs++; }
+    expect(repairs).toBeGreaterThan(0);
+    // После финала: ремонта в заданиях нет, на его месте — заказы гостей; заданий по-прежнему столько же.
+    const { g, clock } = finished(5);
+    let guests = 0;
+    for (let d = 0; d < 30; d++) {
+      clock.add(DAY); g.tick();
+      expect(ids(g)).not.toContain("repair");
+      expect(ids(g)).toHaveLength(B.dailyTasks.perDay);
+      expect(new Set(ids(g)).size).toBe(B.dailyTasks.perDay);
+      if (ids(g).includes(swap.id)) guests++;
+    }
+    expect(guests).toBeGreaterThan(0);
+    // Задание выполняется заказами гостей и даёт обычную награду задания.
+    for (let d = 0; d < 30 && !ids(g).includes(swap.id); d++) { clock.add(DAY); g.tick(); }
+    const task = g.s.daily.tasks.find((x) => x.id === swap.id)!;
+    expect(task).toEqual({ id: swap.id, goal: swap.goal, progress: 0, done: false });
+    const seen = events(g);
+    for (let k = 1; k <= swap.goal; k++) { give(g, g.s.orders[0]!); expect(task.progress).toBe(k); }
+    expect(task.done).toBe(true);
+    expect(seen.some((e) => e.t === "toast" && e.key === "toast.dailyDone")).toBe(true);
+    give(g, g.s.orders[0]!);
+    expect(task.progress, "сверх цели не считается").toBe(swap.goal);
+  });
+  it("глава 4 — заготовка: выключена и в игру не входит", () => {
+    const draft = balanceRaw.chapters.find((c) => "draft" in c && c.draft)!;
+    expect(draft, "в balance.json есть место под главу 4").toBeTruthy();
+    expect(draft.id).toBe(4);
+    expect(B.chapters.map((c) => c.id)).toEqual([1, 2, 3]);
+    expect(TASKS).toHaveLength(54);
+    expect(TASKS.some((t) => t.chapter === draft.id || draft.zones.some((z) => z.id === t.zone))).toBe(false);
+    const { g } = finished(4);
+    expect(g.nextTask()).toBeNull();
+    expect(g.chapter()).toBe(3);
+    expect(g.guestsOpen()).toBe(true);
+  });
+  it("глава 4 — заготовка: если её включить, ничего не падает", async () => {
+    // Сохранение игрока, который закончил три главы и уже принимает гостей.
+    const old = finished(4);
+    give(old.g, old.g.s.orders[0]!);
+    old.g.s.wallet.lights = B.guests.price.base + 3;
+    expect(old.g.welcomeGuests()).not.toBeNull();
+    const save = JSON.parse(JSON.stringify(old.g.s));
+    // Тот же balance.json, но выключатель снят: так глава будет включена, когда появятся арт и сюжет.
+    vi.resetModules();
+    vi.doMock("../src/config/balance.json", async (orig) => {
+      const b = structuredClone(((await orig()) as { default: typeof balanceRaw }).default);
+      for (const c of b.chapters) delete (c as { draft?: boolean }).draft;
+      return { default: b };
+    });
+    try {
+      const cfg = await import("../src/core/config"), { Game: Game4 } = await import("../src/core/game"), save4 = await import("../src/core/save");
+      const draft = balanceRaw.chapters.find((c) => "draft" in c && c.draft)!;
+      const extra = draft.zones.flatMap((z) => z.tasks.map(([id]) => `${z.id}.${id}`));
+      expect(cfg.balance.chapters.map((c) => c.id)).toEqual([1, 2, 3, 4]);
+      expect(cfg.TASKS).toHaveLength(54 + extra.length);
+      expect(cfg.TASKS.slice(54).map((t) => [t.id, t.chapter])).toEqual(extra.map((id) => [id, 4]));
+      // Новая игра: главы идут по порядку, конец главы 3 — уже не финал, финал — конец главы 4.
+      const clock = new Clock(), g = new Game4(null, clock.now, 4), seen: GameEvent[] = [];
+      g.s.ftue = { step: 7, done: true };
+      g.on((e) => seen.push(e));
+      const chestsNow = () => [...g.s.board.map((c) => c.p), ...g.s.pending].filter((p) => p?.id.startsWith("chest:")).length;
+      for (const t of cfg.TASKS) {
+        expect(g.nextTask()!.id).toBe(t.id);
+        expect(g.chapter()).toBe(t.chapter);
+        expect(g.guestsOpen()).toBe(false);
+        g.s.wallet.stars = t.stars; g.s.wallet.coins = t.coins;
+        const had = chestsNow(), last = cfg.TASKS.filter((x) => x.chapter === t.chapter).at(-1)!.id === t.id;
+        expect(g.repair(t.id)).toBe(true);
+        // Конец каждой главы: событие с chapterDone (по нему экран играет сцену конца главы) и награда главы.
+        expect(seen.filter((e) => e.t === "task").at(-1)).toMatchObject({ taskId: t.id, chapter: t.chapter, chapterDone: last });
+        if (last && cfg.balance.chapters.find((c) => c.id === t.chapter)!.reward.chest) expect(chestsNow()).toBe(had + 1);
+        clock.add(60); g.tick();
+      }
+      expect(g.nextTask()).toBeNull();
+      expect(g.chapter()).toBe(4);
+      expect(g.guestsOpen()).toBe(true);
+      expect(seen.filter((e) => e.t === "unlock" && e.what === "guests")).toHaveLength(1);
+      expect(g.s.orders.every((o) => !!o.lights && o.stars === 0)).toBe(true);
+      // Старое сохранение с тремя главами: ремонты и нажитое у гостей на месте, режим гостей ждёт конца главы 4,
+      // заказы снова дают звёзды — игрок не застрял.
+      const s = save4.sanitizeSave(save, old.clock.t)!;
+      expect(s.manor.done).toHaveLength(54);
+      const g2 = new Game4(s, old.clock.now);
+      expect(g2.nextTask()!.id).toBe(extra[0]);
+      expect(g2.chapter()).toBe(4);
+      expect(g2.guestsOpen()).toBe(false);
+      expect(g2.canWelcomeGuests()).toBe(false);
+      expect(g2.s.guests.level).toBe(1);
+      expect(g2.s.wallet.lights).toBe(old.g.s.wallet.lights);
+      const slot0 = g2.s.orders.find((o) => o.slot === 0)!;
+      for (const id of slot0.items) g2.s.board[g2.freeCell(31)]!.p = { uid: ++g2.s.uidSeq, id };
+      expect(g2.deliver(slot0.id)).toBe(true);
+      expect(g2.s.wallet.lights, "уже выданный заказ гостей платит огоньками").toBe(old.g.s.wallet.lights + slot0.lights!);
+      const next = g2.s.orders.find((o) => o.slot === 0)!;
+      expect(next.stars, "новый сюжетный заказ даёт звёзды").toBeGreaterThan(0);
+      expect(next.lights).toBeUndefined();
+      for (const id of extra) { const t = g2.nextTask()!; expect(t.id).toBe(id); g2.s.wallet.stars = t.stars; g2.s.wallet.coins = t.coins; expect(g2.repair(id)).toBe(true); }
+      expect(g2.guestsOpen()).toBe(true);
+      expect(g2.s.guests.level, "гостеприимство не сбросилось").toBe(1);
+    } finally {
+      vi.doUnmock("../src/config/balance.json");
+      vi.resetModules();
+    }
+    expect(TASKS).toHaveLength(54);
+  });
+  it("битое время гонки чинится: она всё равно закончится, и следующая начнётся в срок", () => {
+    const { g, clock } = finished(5);
+    g.tick();
+    expect(g.racePhase()).toBe("run");
+    const save = JSON.parse(JSON.stringify(g.s)) as Record<string, unknown> & { race: Record<string, number> }, H = 3600e3;
+    for (const spoil of [{ endAt: 1e300 }, { nextAt: 1e300 }, { startAt: 1e15, endAt: 1e15 + 5, nextAt: 1e15 + 9 }, { startAt: 9e15, endAt: 9.1e15 }]) {
+      const s = sanitizeSave({ ...save, race: { ...save.race, ...spoil } }, clock.t)!;
+      expect(s, JSON.stringify(spoil)).toBeTruthy();
+      expect(s.race.endAt - clock.t, `${JSON.stringify(spoil)}: гонка кончится в срок`).toBeLessThanOrEqual(B.race.hours * H);
+      expect(s.race.nextAt - clock.t, `${JSON.stringify(spoil)}: следующая начнётся в срок`).toBeLessThanOrEqual(B.race.everyDays * 24 * H);
+    }
+    // Целое сохранение от этой починки не меняется.
+    expect(sanitizeSave(save, clock.t)!.race).toEqual(save.race);
+  });
+  it("старые сохранения: новые поля получают значения по умолчанию, мусор в них чинится", () => {
+    for (const [name, raw] of [["посреди обучения", oldSaves.mid], ["после обучения", oldSaves.after]] as const) {
+      for (const key of ["guests", "race"]) expect(key in raw, `${name}: в сохранении 0.1.0 поля ${key} ещё нет`).toBe(false);
+      expect("lights" in raw.wallet || "chains" in raw.collection || "album" in raw.collection).toBe(false);
+      const clock = new Clock(raw.lastSeenAt), s = sanitizeSave(JSON.parse(JSON.stringify(raw)), clock.t)!;
+      expect(s.wallet.lights, name).toBe(0);
+      expect(s.guests, name).toEqual({ level: 0 });
+      expect(s.race, name).toEqual({ n: 0, startAt: 0, endAt: 0, nextAt: 0, par: 0, points: 0, rivals: [], claimed: true });
+      expect(s.collection.chains, name).toEqual([]);
+      expect(s.collection.album, name).toBe(false);
+      expect(s.collection.found, name).toEqual(raw.collection.found);
+      const g = new Game(s, clock.now);
+      clock.add(1); g.tick();
+      expect(g.guestsOpen(), name).toBe(false);
+      expect(g.s.orders.every((o) => !("lights" in o)), `${name}: до финала заказы прежние`).toBe(true);
+      expect(g.racePhase(), name).toBe("none");
+    }
+    // Мусор в новых полях: сохранение чинится, а не роняет игру.
+    const { g, clock } = finished(3);
+    const broken = JSON.parse(JSON.stringify(g.s));
+    broken.wallet.lights = -5; broken.guests = { level: "много" }; broken.race = "?";
+    broken.collection.chains = ["tools", "tools", 7, "нет такой"]; broken.collection.album = "да";
+    broken.orders[0].lights = "много"; broken.orders[1].lights = 99; broken.orders[2].diff = "страшный";
+    const s = sanitizeSave(broken, clock.t)!;
+    expect(s.wallet.lights).toBe(0);
+    expect(s.guests).toEqual({ level: 0 });
+    expect(s.race.n).toBe(0);
+    expect(s.collection.chains).toEqual(["tools"]);
+    expect(s.collection.album).toBe(false);
+    expect("lights" in s.orders[0]!).toBe(false);
+    expect(s.orders[1]!.lights).toBe(10);
+    expect(s.orders[2]!.diff).toBe("easy");
+    expect(() => new Game(s, clock.now).tick()).not.toThrow();
+    // Конфликт копий после финала: при равных ремонтах и уровне побеждает та, где гостеприимство выше.
+    const x = finished(3).g.s, y = finished(3).g.s;
+    x.player.level = y.player.level; x.guests.level = 3; x.savedAt = 5; y.savedAt = 9;
+    expect(pickSave(x, y)).toBe(x); expect(pickSave(y, x)).toBe(x);
+  });
+  it("сохранение с пройденной главой 3, сделанное до обновления: игрок сразу видит заказы гостей", () => {
+    const { g, clock } = finished(12);
+    clock.add(700); g.tick();
+    // Так сохранение выглядело до MECH-03: огоньков, гостеприимства, гонки и наград альбома в нём нет,
+    // заказы после финала давали звёзды только за трудные.
+    const raw = JSON.parse(JSON.stringify(g.s));
+    delete raw.wallet.lights; delete raw.guests; delete raw.race; delete raw.collection.chains; delete raw.collection.album;
+    for (const o of raw.orders) { delete o.lights; o.stars = o.diff === "hard" ? 2 : 0; }
+    raw.wallet.stars = 4;
+    const items = raw.orders.map((o: Order) => o.items);
+    expect(items.length).toBeGreaterThanOrEqual(B.orders.slots);
+    const s = sanitizeSave(JSON.parse(JSON.stringify(raw)), clock.t)!;
+    expect(s.manor.done).toHaveLength(TASKS.length);
+    const g2 = new Game(s, clock.now);
+    // Без единого действия игрока: режим открыт, заказы те же, но уже с огоньками.
+    expect(g2.guestsOpen()).toBe(true);
+    expect(g2.s.orders.map((o) => o.items)).toEqual(items);
+    for (const o of g2.s.orders) { expect(o.lights).toBe(B.guests.lights[o.diff]); expect(o.stars).toBe(0); }
+    // Ничего не потеряно: кошелёк, поле, уровень, найденные предметы.
+    expect(g2.s.wallet).toEqual({ ...raw.wallet, lights: 0 });
+    expect(g2.s.player).toEqual(raw.player);
+    expect(g2.s.board.map((c) => c.p?.id ?? null)).toEqual(raw.board.map((c: { p?: { id: string } | null }) => c.p?.id ?? null));
+    expect(g2.s.collection.found).toEqual(raw.collection.found);
+    expect(g2.s.guests.level).toBe(0);
+    // Дальше всё работает: заказ даёт огоньки, их хватает на первый уровень гостеприимства, гонка начинается.
+    for (let k = 0; k < B.guests.price.base && !g2.canWelcomeGuests(); k++) give(g2, g2.s.orders[0]!);
+    expect(g2.s.wallet.lights).toBeGreaterThanOrEqual(B.guests.price.base);
+    expect(g2.welcomeGuests()).toEqual(B.guests.rewards[0]);
+    expect(g2.s.guests.level).toBe(1);
+    expect(g2.racePhase()).toBe("run");
+    // Цепочки, собранные до обновления, сразу дают награду альбома.
+    for (const chain of g2.albumChains()) expect(g2.claimChain(chain)).toBe(true);
+  });
+});
+
 describe("прохождение", () => {
   it("FTUE: три мерджа, генератор, заказ, ремонт, тайна", () => {
     const { g } = game(11);
@@ -951,6 +1532,13 @@ describe("прохождение", () => {
       ["сундук до первого ремонта", () => ({ firstChestRepairs: 0 }), /сундук до первого ремонта/],
       ["сундука нет до конца главы 1", () => ({ firstChestRepairs: ch1 + 1 }), /позже конца главы 1/],
       ["сундук в первые секунды", () => ({ firstChestSec: QUIET_SEC - 1 }), /сундук в первые/],
+      ["после финала цели кончились", () => ({ reservePlayedDays: RESERVE_DAYS - 1 }), /цели кончились раньше/],
+      ["день после финала без цели", () => ({ contentReserveDays: RESERVE_DAYS - 1 }), /без единой выполненной цели/],
+      ["заказы гостей не сдаются", () => ({ guestOrders: 0 }), /заказы гостей не сдаются/],
+      ["гостеприимство стоит", () => ({ guestLevel: 0 }), /гостеприимство не растёт/],
+      ["итоги гонок не забраны", () => ({ races: 0 }), /итоги гонок/],
+      ["места в гонках не сходятся", (m) => ({ races: m.races + 1 }), /места в гонках/],
+      ["награды альбома не забраны", () => ({ albumChains: 0 }), /награды альбома/],
     ];
     for (const seed of SEEDS) for (const [name, spoil, caught] of worse) {
       const bad = { ...runs, [seed]: { ...runs[seed]!, ...spoil(runs[seed]!, BASE[seed]!) } };
@@ -975,7 +1563,7 @@ function botRun(seed: number) {
   if (!run) {
     const clock = new Clock();
     const { g } = game(seed, clock);
-    botRuns.set(seed, (run = { r: playToEnd(g, clock), g }));
+    botRuns.set(seed, (run = { r: playToEnd(g, clock, { maxDays: 60, sessionsPerDay: 4, reserveDays: RESERVE_DAYS }), g }));
   }
   return run;
 }
@@ -1001,6 +1589,15 @@ function checkRun(m: BotMetrics, was: BotMetrics | undefined, at: string) {
   expect(m.firstChestRepairs, `${at}: сундук до первого ремонта`).toBeGreaterThanOrEqual(1);
   expect(m.firstChestRepairs, `${at}: первый сундук позже конца главы 1`).toBeLessThanOrEqual(TASKS.filter((t) => t.chapter === 1).length);
   expect(m.firstChestSec, `${at}: сундук в первые ${QUIET_SEC} секунд`).toBeGreaterThanOrEqual(QUIET_SEC);
+  // Запас контента (MECH-03): после финала бот играет ещё RESERVE_DAYS дней, и в каждый из них выполняет
+  // хотя бы одну цель: заказ гостей, уровень гостеприимства, задание дня, награду альбома или гонки.
+  expect(m.reservePlayedDays, `${at}: после финала цели кончились раньше срока`).toBe(RESERVE_DAYS);
+  expect(m.contentReserveDays, `${at}: после финала есть дни без единой выполненной цели`).toBeGreaterThanOrEqual(RESERVE_DAYS);
+  expect(m.guestOrders, `${at}: заказы гостей не сдаются`).toBeGreaterThanOrEqual(RESERVE_DAYS);
+  expect(m.guestLevel, `${at}: гостеприимство не растёт`).toBeGreaterThanOrEqual(B.guests.rewards.length);
+  expect(m.races, `${at}: итоги гонок не забираются`).toBeGreaterThan(0);
+  expect(m.racePlaces.reduce((a, n) => a + n, 0), `${at}: места в гонках`).toBe(m.races);
+  expect(m.albumChains, `${at}: награды альбома не забираются`).toBeGreaterThan(0);
 }
 /** Все сиды против базы и то, что видно только в среднем. */
 function checkRuns(runs: Record<string, BotMetrics>, base: Record<string, BotMetrics | undefined>) {

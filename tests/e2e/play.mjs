@@ -153,7 +153,7 @@ const compare = (p, shots) => S(p, async (list) => {
 }, shots);
 const frames2 = (p) => S(p, () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
 /** Места и их ремонты в порядке сюжета — из баланса, как в игре. */
-const ZONES = JSON.parse(readFileSync(new URL("../../src/config/balance.json", import.meta.url), "utf8")).chapters.flatMap((c) => c.zones.map((z) => ({ id: z.id, tasks: z.tasks.map(([t]) => z.id + "." + t) })));
+const ZONES = JSON.parse(readFileSync(new URL("../../src/config/balance.json", import.meta.url), "utf8")).chapters.filter((c) => !c.draft).flatMap((c) => c.zones.map((z) => ({ id: z.id, tasks: z.tasks.map(([t]) => z.id + "." + t) })));
 /**
  * Кадр посреди анимации. Страница получает window.__grab(): холст на фоне цвета поля, как картинка. Сценарий сам двигает часы
  * анимаций и снимает кадр в том же шаге, поэтому он не зависит от скорости машины. save кладёт кадр рядом со снимками.

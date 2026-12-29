@@ -1,6 +1,6 @@
 import { TASKS, balance as B, isChest, isGenerator, isKnownPiece } from "./config";
 import { SAVE_VERSION, createSave } from "./game";
-import { CELLS, CellState, type Cell, type Order, type Piece, type Purchase, type SaveData } from "./types";
+import { CELLS, CellState, type Cell, type Difficulty, type Order, type Piece, type Purchase, type RaceRival, type SaveData } from "./types";
 
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
 const num = (x: unknown, def: number, min = 0, max = 1e9) =>
@@ -40,6 +40,8 @@ export function sanitizeSave(raw: unknown, now: number): SaveData | null {
   s.wallet = {
     energy: Math.floor(num(w.energy, B.energy.cap, 0, 100000)), coins: Math.floor(num(w.coins, 0)),
     gems: Math.floor(num(w.gems, 0)), stars: Math.floor(num(w.stars, 0)),
+    // Огоньков в сохранениях до MECH-03 нет: начинаем с нуля.
+    lights: Math.floor(num(w.lights, 0)),
   };
   s.board = raw.board.map((c): Cell => {
     if (!isObj(c)) return { s: CellState.Open, p: null };
@@ -59,16 +61,26 @@ export function sanitizeSave(raw: unknown, now: number): SaveData | null {
   s.pending = (Array.isArray(raw.pending) ? raw.pending : []).map(piece).filter((p): p is Piece => !!p);
   s.orders = (Array.isArray(raw.orders) ? raw.orders : []).filter((o): o is Order & Record<string, unknown> =>
     isObj(o) && typeof o.id === "number" && typeof o.slot === "number" && Array.isArray(o.items) &&
-    o.items.length > 0 && o.items.every(isKnownPiece)).map((o) => ({
-    ...o, coins: num(o.coins, 5), xp: num(o.xp, 4), stars: num(o.stars, 0, 0, 10),
-  }));
+    o.items.length > 0 && o.items.every(isKnownPiece)).map((o) => {
+    const out = { ...o, coins: num(o.coins, 5), xp: num(o.xp, 4), stars: num(o.stars, 0, 0, 10) };
+    // По сложности считаются огоньки и очки гонки: неизвестная сложность — простая.
+    if (!DIFFS.includes(o.diff)) out.diff = "easy";
+    const lights = Math.floor(num(o.lights, 0, 0, 10));
+    if (lights > 0) out.lights = lights; else delete out.lights;
+    return out;
+  });
   // Ремонт идёт строго по порядку: берём непрерывное начало списка.
   const done = strings(isObj(raw.manor) ? raw.manor.done : []);
   s.manor = { done: [] };
   for (const t of TASKS) { if (!done.includes(t.id)) break; s.manor.done.push(t.id); }
   s.story = { seen: strings(isObj(raw.story) ? raw.story.seen : []) };
   const col = isObj(raw.collection) ? raw.collection : {};
-  s.collection = { found: strings(col.found).filter(isKnownPiece), claimed: strings(col.claimed).filter(isKnownPiece) };
+  s.collection = {
+    found: strings(col.found).filter(isKnownPiece), claimed: strings(col.claimed).filter(isKnownPiece),
+    chains: strings(col.chains).filter((c) => c in B.chains), album: col.album === true,
+  };
+  s.guests = { level: Math.round(num(isObj(raw.guests) ? raw.guests.level : 0, 0, 0, 1e6)) };
+  s.race = race(raw.race, d.race, s.lastSeenAt);
   for (const k of ["daily", "calendar", "ftue", "purchases", "stats", "settings"] as const) {
     const src = raw[k];
     if (isObj(src)) Object.assign(s[k], pickKnown(src, d[k] as unknown as Record<string, unknown>, k === "settings"));
@@ -103,6 +115,25 @@ function openedChests(s: SaveData): number {
   return Math.max(0, got - left);
 }
 
+const DIFFS: readonly Difficulty[] = ["easy", "medium", "hard"];
+
+/** Гонка из сохранения. Нет её (сохранение до MECH-03) или она битая — гонок ещё не было, первая начнётся сама. */
+function race(x: unknown, def: SaveData["race"], seen: number): SaveData["race"] {
+  if (!isObj(x)) return def;
+  // Начаться позже, чем игру видели в последний раз, гонка не могла, а длится она и ждёт следующую не дольше, чем
+  // велит balance.json. Иначе с битым временем она шла бы вечно или больше никогда не началась.
+  const T = Number.MAX_SAFE_INTEGER, HOUR = 3600e3, n = Math.round(num(x.n, 0)), startAt = Math.min(num(x.startAt, 0, 0, T), seen);
+  const endAt = Math.min(num(x.endAt, 0, 0, T), startAt + B.race.hours * HOUR), nextAt = Math.min(num(x.nextAt, 0, 0, T), startAt + B.race.everyDays * 24 * HOUR);
+  const rivals = (Array.isArray(x.rivals) ? x.rivals : []).filter(isObj).map((r): RaceRival => ({
+    id: typeof r.id === "string" ? r.id : "", power: num(r.power, 1, 0, 2), lead: Math.round(num(r.lead, 1, 0, 100)), pts: Math.floor(num(r.pts, 0)),
+  })).filter((r, i, all) => B.race.rivals.includes(r.id) && all.findIndex((q) => q.id === r.id) === i);
+  if (n < 1 || !rivals.length || endAt <= startAt) return def;
+  return {
+    n, startAt, endAt, nextAt, par: num(x.par, B.race.par.first, 0, 1e6),
+    points: Math.floor(num(x.points, 0)), rivals, claimed: x.claimed === true,
+  };
+}
+
 /** Копирует только известные поля с совпадающим типом. */
 function pickKnown(src: Record<string, unknown>, def: Record<string, unknown>, extra: boolean) {
   const out: Record<string, unknown> = {};
@@ -124,13 +155,14 @@ function carry(s: SaveData, p: Purchase) {
 }
 
 /**
- * Конфликт копий. Ремонты и уровень в одной игре только растут, поэтому у более поздней копии их
- * не меньше. Если меньше — это другая, начатая заново игра (сбой облака, новое устройство), и
+ * Конфликт копий. Ремонты, уровень и гостеприимство в одной игре только растут, поэтому у более
+ * поздней копии их не меньше. Если меньше — это другая, начатая заново игра (сбой облака, новое устройство), и
  * сравнение по одному времени стёрло бы настоящий прогресс. При равенстве — позже сохранённая.
  */
 export function pickSave(a: SaveData | null, b: SaveData | null): SaveData | null {
   if (!a || !b) return a ?? b;
-  const d = b.manor.done.length - a.manor.done.length || b.player.level - a.player.level || b.savedAt - a.savedAt;
+  const d = b.manor.done.length - a.manor.done.length || b.player.level - a.player.level ||
+    b.guests.level - a.guests.level || b.savedAt - a.savedAt;
   const [win, lose] = d > 0 ? [b, a] : [a, b];
   for (const p of lose.purchases.log) carry(win, p);
   win.purchases.noAds ||= lose.purchases.noAds;

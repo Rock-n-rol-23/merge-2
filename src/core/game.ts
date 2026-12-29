@@ -6,11 +6,11 @@ import { Rng } from "./rng";
 import {
   CELLS, COLS, CellState, ROWS,
   type Cell, type Currency, type Difficulty, type GameEvent, type Order, type Piece,
-  type Purchase, type SaveData, type CharacterId,
+  type Purchase, type SaveData, type CharacterId, type RacePhase, type RaceRival, type RaceRow, type RaceState,
 } from "./types";
 
 export const SAVE_VERSION = 1;
-const SEC = 1000;
+const SEC = 1000, HOUR = 3600 * SEC, DAY = 24 * HOUR;
 const WHO: CharacterId[] = ["mark", "vera", "alice", "vera", "mark"];
 
 export const dayKey = (ms: number) => {
@@ -37,6 +37,8 @@ export class Game {
   private lastMergeAt = 0;
   /** uid пузыря, за который сейчас смотрят ролик: он не лопнет, пока ролик идёт. */
   held = 0;
+  /** Номер гонки, о конце которой уже сообщено событием: в сохранение не идёт. */
+  private raceOver = 0;
 
   constructor(save: SaveData | null, private clock: () => number, seed = 1) {
     this.s = save ?? createSave(clock(), seed);
@@ -117,6 +119,8 @@ export class Game {
       if (s.daily.day > today) s.daily.day = today;
       if (s.calendar.lastDay > today) s.calendar.lastDay = today;
       if (s.purchases.starterOfferAt > t) s.purchases.starterOfferAt = t;
+      // Гонка: остаток времени и пауза до следующей сохраняются, счёт соседей не меняется.
+      for (const k of ["startAt", "endAt", "nextAt"] as const) if (s.race[k]) s.race[k] -= back;
       s.lastSeenAt = t;
     } else {
       s_max(this.s, t);
@@ -153,6 +157,7 @@ export class Game {
     if (this.undoState && this.undoState.until <= t) this.clearUndo();
     this.rollDay();
     this.tickOrders();
+    this.tickRace();
   }
 
   energyNextIn(): number {
@@ -176,9 +181,11 @@ export class Game {
     };
     const pool = [...B.dailyTasks.pool];
     while (s.daily.tasks.length < B.dailyTasks.perDay && pool.length) {
-      const [d] = pool.splice(this.rng.int(0, pool.length - 1), 1);
-      if (d!.id === "repair" && !this.nextTask()) continue;
-      s.daily.tasks.push({ id: d!.id, goal: d!.goal, progress: 0, done: false });
+      const [drawn] = pool.splice(this.rng.int(0, pool.length - 1), 1);
+      // После финала чинить нечего: задание на ремонт заменяется заданием на заказы гостей (dailyTasks.afterFinale).
+      const d = this.guestsOpen() ? B.dailyTasks.afterFinale[drawn!.id] ?? drawn! : drawn!;
+      if (d.id === "repair" && !this.nextTask()) continue;
+      s.daily.tasks.push({ id: d.id, goal: d.goal, progress: 0, done: false });
     }
     this.rollOffers();
     this.emit({ t: "daily" });
@@ -221,6 +228,12 @@ export class Game {
     w[cur] -= n;
     if (n > 0) this.emit({ t: "wallet", cur, delta: -n, reason });
     return true;
+  }
+  /** Огоньки маяка: в шапке их нет, поэтому у них своё событие, а не wallet. */
+  private lights(n: number, reason: string) {
+    if (!n) return;
+    this.s.wallet.lights += n;
+    this.emit({ t: "lights", delta: n, reason });
   }
   private grant(r: Reward, reason: string) {
     if (r.energy) this.earn("energy", r.energy, reason);
@@ -714,9 +727,10 @@ export class Game {
   }
   private tickOrders() {
     const s = this.s, t = this.now;
-    const before = s.orders.length;
-    s.orders = s.orders.filter((o) => !o.expiresAt || o.expiresAt > t);
-    let changed = s.orders.length !== before;
+    // Срочный заказ истёк. Список пересобирается, только когда есть что убрать: tick идёт перед каждым действием.
+    let changed = false;
+    for (const o of s.orders) if (o.expiresAt && o.expiresAt <= t) changed = true;
+    if (changed) s.orders = s.orders.filter((o) => !o.expiresAt || o.expiresAt > t);
     // До первого ремонта на панели только обучающие заказы, новые не выдаются: не отвлекаем от
     // первого ремонта. Дальше слоты открываются ступенями, см. orderSlots(). Заказ в слоте, который
     // ещё не открыт (сохранение до этого правила), остаётся до сдачи и больше не пополняется.
@@ -726,6 +740,14 @@ export class Game {
       const n = s.orders.length;
       this.trainingOrders();
       changed ||= s.orders.length !== n;
+    }
+    // Режим гостей открыт: заказы, оставшиеся со времён ремонта (и из сохранения до обновления), просят
+    // то же, что просили, но вместо звёзд дают огоньки. Игрок сразу видит заказы гостей и ничего не теряет.
+    if (this.guestsOpen()) for (const o of s.orders) {
+      if (o.lights) continue;
+      o.lights = B.guests.lights[o.diff] ?? B.guests.lights.easy;
+      o.stars = 0;
+      changed = true;
     }
     for (let slot = 0; slot < slots; slot++) {
       if (s.orders.some((o) => o.slot === slot)) continue;
@@ -765,7 +787,10 @@ export class Game {
     let diff = this.pickDiff(slot);
     const cfg = B.orders[diff];
     const used = new Set(s.orders.flatMap((o) => o.items));
-    const cap = this.levelCap();
+    // Гости просят предметы на уровень выше обычного, но не выше длины цепочки: заказ всегда собирается
+    // из того, что дают открытые генераторы.
+    const guests = this.guestsOpen(), up = guests ? B.guests.levelUp : 0;
+    const cap = this.levelCap() + up;
     const items: string[] = [];
     let cost = 0;
     const chains = this.openChains();
@@ -773,8 +798,8 @@ export class Game {
     for (let tries = 0; items.length < want && tries < 40; tries++) {
       const chain = this.rng.pick(chains);
       const len = B.chains[chain]!.levels;
-      const lo = Math.min(cfg.levels[0]!, len), hi = Math.min(cfg.levels[1]!, cap, len);
-      const target = Math.round(this.averageLevel(chain)) + this.rng.int(1, 2);
+      const lo = Math.min(cfg.levels[0]! + up, len), hi = Math.min(cfg.levels[1]! + up, cap, len);
+      const target = Math.round(this.averageLevel(chain)) + this.rng.int(1, 2) + up;
       const level = Math.max(lo, Math.min(hi, target));
       const id = `${chain}.${level}`;
       const c = 2 ** (level - 1);
@@ -802,14 +827,16 @@ export class Game {
     const k = Math.min(1, cost / maxCost);
     const lerp = (r: number[]) => Math.round(r[0]! + (r[1]! - r[0]!) * k);
     const story = slot === 0 && !!this.nextTask();
-    const stars = Math.max(
+    const stars = guests ? 0 : Math.max(
       diff === "hard" ? lerp(range.stars) : 0,
       story ? (diff === "easy" ? B.orders.storyStars[0]! : B.orders.storyStars[1]!) : 0,
     );
-    return {
+    const o: Order = {
       id: ++s.orderSeq, slot, who: WHO[s.orderSeq % WHO.length]!, items, diff,
       coins: lerp(range.coins), xp: lerp(range.xp), stars,
     };
+    if (guests) o.lights = B.guests.lights[diff];
+    return o;
   }
   private averageLevel(chain: string): number {
     const lv = this.s.board
@@ -820,10 +847,14 @@ export class Game {
 
   /** Клетки, из которых можно собрать заказ; null — чего-то не хватает. */
   orderCells(o: Order): number[] | null {
-    const used: number[] = [];
+    // Простые циклы: бот и панель заказов спрашивают это перед каждым действием.
+    const used: number[] = [], board = this.s.board, open = CellState.Open;
     for (const id of o.items) {
-      const i = this.s.board.findIndex((c, k) =>
-        c.s === CellState.Open && c.p?.id === id && !c.p.bubbleUntil && !used.includes(k));
+      let i = -1;
+      for (let k = 0; k < board.length && i < 0; k++) {
+        const c = board[k]!;
+        if (c.s === open && c.p?.id === id && !c.p.bubbleUntil && !used.includes(k)) i = k;
+      }
       if (i < 0) return null;
       used.push(i);
     }
@@ -874,6 +905,8 @@ export class Game {
     this.emit({ t: "order", order: o, cells });
     this.earn("coins", o.coins, "order");
     this.earn("stars", o.stars, "order");
+    if (o.lights) { this.lights(o.lights, "order"); this.dailyProgress("guests"); }
+    this.racePoints(o);
     this.addXp(o.xp);
     this.dailyProgress("order");
     this.advanceFtue();
@@ -886,8 +919,8 @@ export class Game {
   // ───────── усадьба ─────────
 
   nextTask(): FlatTask | null { return TASKS[this.s.manor.done.length] ?? null; }
-  /** Текущая глава; после финала остаётся 3. */
-  chapter(): number { return this.nextTask()?.chapter ?? B.chapters.length; }
+  /** Текущая глава; после финала остаётся последняя. */
+  chapter(): number { return this.nextTask()?.chapter ?? B.chapters.at(-1)!.id; }
   canRepair(): boolean {
     const t = this.nextTask();
     return !!t && this.s.wallet.stars >= t.stars && this.s.wallet.coins >= t.coins;
@@ -905,6 +938,7 @@ export class Game {
     const zoneDone = next?.zone !== task.zone;
     const chapterDone = next?.chapter !== task.chapter;
     this.emit({ t: "task", taskId: task.id, zoneId: task.zone, chapter: task.chapter, zoneDone, chapterDone });
+    if (!next) this.emit({ t: "unlock", what: "guests", id: "guests" });
     for (const [z, trigger] of Object.entries(B.board.zoneUnlocks)) if (trigger === task.id) this.openZone(Number(z));
     this.addXp(B.taskXp);
     if (chapterDone) this.grant(B.chapters.find((c) => c.id === task.chapter)!.reward, "chapter");
@@ -929,6 +963,135 @@ export class Game {
     if (this.s.story.seen.includes(id)) return;
     this.s.story.seen.push(id);
     this.commit();
+  }
+
+  // ───────── маяк принимает гостей ─────────
+
+  /** Режим после финала: ремонтов не осталось. Открыт и у того, кто закончил усадьбу до обновления. */
+  guestsOpen(): boolean { return !this.nextTask(); }
+  /** Цена следующего уровня гостеприимства в огоньках: растёт с уровнем до потолка. */
+  guestPrice(): number {
+    const p = B.guests.price;
+    return Math.min(p.cap, p.base + p.step * this.s.guests.level);
+  }
+  /** Награда за следующий уровень гостеприимства: награды идут по кругу, поэтому цель есть всегда. */
+  guestReward(): Reward {
+    const r = B.guests.rewards;
+    return r[this.s.guests.level % r.length]!;
+  }
+  canWelcomeGuests(): boolean { return this.guestsOpen() && this.s.wallet.lights >= this.guestPrice(); }
+  /** Принять гостей: огоньки списаны, уровень гостеприимства поднят, награда выдана. null — не хватило огоньков. */
+  welcomeGuests(): Reward | null {
+    this.tick();
+    if (!this.canWelcomeGuests()) return null;
+    const reward = this.guestReward();
+    this.lights(-this.guestPrice(), "guests");
+    this.s.guests.level++;
+    this.grant(reward, "guests");
+    this.emit({ t: "guests", level: this.s.guests.level, reward });
+    this.commit();
+    return reward;
+  }
+
+  // ───────── гонка заказов ─────────
+
+  /** run — идёт; over — закончилась, итог ждёт игрока; none — гонки нет. */
+  racePhase(): RacePhase {
+    const r = this.s.race;
+    return !r.n || r.claimed ? "none" : this.now < r.endAt ? "run" : "over";
+  }
+  /** Сколько осталось до конца гонки, мс. */
+  raceLeft(): number { return this.racePhase() === "run" ? this.s.race.endAt - this.now : 0; }
+  /** Гонки открыты: обучение пройдено и глава из balance.json (race.afterChapter) закончена. */
+  raceUnlocked(): boolean {
+    if (!this.s.ftue.done) return false;
+    const first = TASKS.findIndex((t) => t.chapter > B.race.afterChapter);
+    return this.s.manor.done.length >= (first < 0 ? TASKS.length : first);
+  }
+  /** Через сколько начнётся следующая гонка, мс: 0 — идёт или начнётся с ближайшим tick; -1 — гонки ещё закрыты. */
+  raceNextIn(): number {
+    if (!this.raceUnlocked()) return -1;
+    return this.racePhase() === "none" ? Math.max(0, this.s.race.nextAt - this.now) : 0;
+  }
+  /**
+   * Счёт соседа. Чистая функция времени, очков игрока и состояния гонки: сам сосед набирает к концу
+   * гонки power × par очков; если игрок ушёл вперёд, держится на доле follow × power от его очков;
+   * впереди игрока не больше чем на lead. Ниже уже показанного счёт не опускается.
+   */
+  private rivalScore(x: RaceRival, at: number): number {
+    const r = this.s.race, span = r.endAt - r.startAt;
+    const k = span > 0 ? Math.max(0, Math.min(1, (at - r.startAt) / span)) : 1;
+    const own = x.power * r.par * k, chase = x.power * B.race.follow * r.points;
+    // 1e-9: 0.6 × 20 не должно стать 11 из-за двоичной дроби.
+    return Math.max(x.pts, Math.min(Math.floor(Math.max(own, chase) + 1e-9), r.points + x.lead));
+  }
+  /** Таблица гонки: игрок (id "me") и соседи по убыванию очков. При равенстве игрок выше, соседи — в порядке списка. */
+  raceTable(): RaceRow[] {
+    const r = this.s.race;
+    if (!r.n) return [];
+    const at = Math.min(this.now, r.endAt);
+    const rows = [{ id: "me", me: true, points: r.points }, ...r.rivals.map((x) => ({ id: x.id, me: false, points: this.rivalScore(x, at) }))];
+    // Сортировка устойчивая: игрок стоит первым и остаётся выше соседей с тем же счётом.
+    return rows.sort((a, b) => b.points - a.points).map((x, i) => ({ ...x, place: i + 1 }));
+  }
+  /** Место игрока в текущей или последней гонке; 0 — гонок ещё не было. */
+  racePlace(): number { return this.raceTable().find((x) => x.me)?.place ?? 0; }
+  /** Награда за место: только первым местам из balance.json. */
+  raceReward(place = this.racePlace()): Reward | null { return B.race.rewards[place - 1] ?? null; }
+  /** Закрыть законченную гонку: награда за место выдаётся один раз. null — забирать нечего. */
+  claimRace(): { place: number; reward: Reward | null } | null {
+    this.tick();
+    if (this.racePhase() !== "over") return null;
+    const place = this.racePlace(), reward = this.raceReward(place);
+    this.s.race.claimed = true;
+    if (reward) this.grant(reward, "race");
+    this.emit({ t: "race", phase: "claim", place, reward });
+    this.commit();
+    return { place, reward };
+  }
+  /** Норма новой гонки: в первой — из balance.json, дальше — сколько очков игрок набрал в прошлой. */
+  private racePar(): number {
+    const r = this.s.race, P = B.race.par;
+    return r.n ? Math.round(Math.max(P.min, Math.min(P.max, r.points * B.race.parShare))) : P.first;
+  }
+  private startRace() {
+    const s = this.s, R = B.race, t = this.now, n = s.race.n + 1;
+    // Сила соседей — от генератора игры, но отдельной веткой: основная последовательность не сдвигается,
+    // и заказы с находками после старта гонки те же, что были бы без неё.
+    const rng = new Rng((this.rng.state ^ Math.imul(n, 0x9e3779b1)) >>> 0);
+    const rivals = R.rivals.map((id): RaceRival => ({
+      id, power: Math.round((R.power[0]! + (R.power[1]! - R.power[0]!) * rng.next()) * 100) / 100, lead: rng.int(1, R.lead), pts: 0,
+    }));
+    s.race = { n, startAt: t, endAt: t + R.hours * HOUR, nextAt: t + R.everyDays * DAY, par: this.racePar(), points: 0, rivals, claimed: false };
+    this.raceOver = 0;
+    this.emit({ t: "race", phase: "start" });
+    this.commit();
+  }
+  private tickRace() {
+    const r = this.s.race, t = this.now;
+    if (!r.n || r.claimed) {
+      if (t >= r.nextAt && this.raceUnlocked()) this.startRace();
+      return;
+    }
+    const at = Math.min(t, r.endAt);
+    let moved = false;
+    for (const x of r.rivals) {
+      const v = this.rivalScore(x, at);
+      if (v !== x.pts) { x.pts = v; moved = true; }
+    }
+    if (moved) this.emit({ t: "race", phase: "score" });
+    if (t >= r.endAt && this.raceOver !== r.n) {
+      this.raceOver = r.n;
+      this.emit({ t: "race", phase: "end", place: this.racePlace(), reward: this.raceReward() });
+      this.commit();
+    }
+  }
+  /** Очки за сданный заказ, пока гонка идёт. */
+  private racePoints(o: Order) {
+    if (this.racePhase() !== "run") return;
+    this.s.race.points += B.race.points[o.diff] ?? B.race.points.easy;
+    for (const x of this.s.race.rivals) x.pts = this.rivalScore(x, this.now);
+    this.emit({ t: "race", phase: "score" });
   }
 
   // ───────── FTUE ─────────
@@ -965,6 +1128,42 @@ export class Game {
     c.claimed.push(id);
     this.earn("gems", B.collection.gems[parseItem(id).level - 1]!, "collection");
     this.emit({ t: "collection", id });
+    this.commit();
+    return true;
+  }
+  /** Альбом: сколько предметов цепочки найдено из скольких («5/8» в книге коллекций). */
+  chainProgress(chain: string): { found: number; total: number } {
+    const total = B.chains[chain]?.levels ?? 0;
+    return { found: this.s.collection.found.filter((id) => parseItem(id).chain === chain).length, total };
+  }
+  /** Цепочки, собранные целиком, за которые награда ещё не взята. */
+  albumChains(): string[] {
+    return Object.keys(B.chains).filter((c) => !this.s.collection.chains.includes(c) && this.chainDone(c));
+  }
+  private chainDone(chain: string): boolean {
+    const p = this.chainProgress(chain);
+    return p.total > 0 && p.found >= p.total;
+  }
+  /** Награда за цепочку, собранную целиком: один раз. */
+  claimChain(chain: string): boolean {
+    const c = this.s.collection;
+    if (c.chains.includes(chain) || !this.chainDone(chain)) return false;
+    c.chains.push(chain);
+    this.grant(B.collection.chain, "album");
+    this.emit({ t: "album", chain, reward: B.collection.chain });
+    this.commit();
+    return true;
+  }
+  /** Все цепочки собраны, а награда за альбом ещё не взята. */
+  albumReady(): boolean {
+    return !this.s.collection.album && Object.keys(B.chains).every((c) => this.chainDone(c));
+  }
+  /** Награда за весь альбом: один раз. */
+  claimAlbum(): boolean {
+    if (!this.albumReady()) return false;
+    this.s.collection.album = true;
+    this.grant(B.collection.album, "album");
+    this.emit({ t: "album", chain: null, reward: B.collection.album });
     this.commit();
     return true;
   }
@@ -1094,21 +1293,37 @@ export class Game {
 
   /** Пара для мерджа; паутина в приоритете, она открывает поле. */
   hint(): [number, number] | null {
-    const seen = new Map<string, number[]>();
-    this.s.board.forEach((c, i) => {
-      if (!c.p || c.p.bubbleUntil || (c.s !== CellState.Open && c.s !== CellState.Web)) return;
-      const key = c.p.id + ":" + (c.p.lvl ?? 1);
-      seen.set(key, [...(seen.get(key) ?? []), i]);
-    });
+    const board = this.s.board, open = CellState.Open, web = CellState.Web, crate = CellState.Crate;
+    // Одинаковые фишки одного уровня собираются в списки; списки идут в порядке своей первой клетки.
+    const first = new Map<string, number>(), lists = new Map<string, number[]>();
+    for (let i = 0; i < board.length; i++) {
+      const c = board[i]!, p = c.p;
+      if (!p || p.bubbleUntil || (c.s !== open && c.s !== web)) continue;
+      // Уровень выше первого бывает только у генераторов.
+      const key = (p.lvl ?? 1) > 1 ? p.id + ":" + p.lvl : p.id, f = first.get(key);
+      if (f === undefined) { first.set(key, i); continue; }
+      const list = lists.get(key);
+      if (list) list.push(i); else lists.set(key, [f, i]);
+    }
+    if (!lists.size) return null;
+    const done = this.s.ftue.done;
     let best: [number, number] | null = null, score = -1;
-    for (const list of seen.values()) {
+    for (const list of [...lists.values()].sort((x, y) => x[0]! - y[0]!)) {
+      // В списке фишки одинаковые, и сливаются они все или никакие (сундуки и верх цепочки — никакие): хватает одной
+      // проверки. Внутри списка пара годится, если первая фишка лежит на открытой клетке.
+      const from = list.find((i) => board[i]!.s === open);
+      if (from === undefined || !this.canMerge(from, list[0] === from ? list[1]! : list[0]!)) continue;
       for (const a of list) for (const b of list) {
-        if (!this.canMerge(a, b)) continue;
-        const web = this.s.board[b]!.s === CellState.Web ? 10 : 0;
-        const crates = neighbours(b).filter((n) => this.s.board[n]!.s === CellState.Crate).length;
-        // В обучении ведём по соседним открытым предметам: паутина и ящики подождут.
-        const far = Math.hypot((a % COLS) - (b % COLS), Math.floor(a / COLS) - Math.floor(b / COLS));
-        const v = this.s.ftue.done ? web + crates : 20 - far - web;
+        if (a === b || board[a]!.s !== open) continue;
+        const w = board[b]!.s === web ? 10 : 0;
+        let v: number;
+        if (done) {
+          v = w;
+          for (const n of neighbours(b)) if (board[n]!.s === crate) v++;
+        } else {
+          // В обучении ведём по соседним открытым предметам: паутина и ящики подождут.
+          v = 20 - Math.hypot((a % COLS) - (b % COLS), Math.floor(a / COLS) - Math.floor(b / COLS)) - w;
+        }
         if (v > score) { score = v; best = [a, b]; }
       }
     }
@@ -1117,6 +1332,9 @@ export class Game {
 }
 
 function s_max(s: SaveData, t: number) { if (t > s.lastSeenAt) s.lastSeenAt = t; }
+
+/** Гонок ещё не было. */
+export const noRace = (): RaceState => ({ n: 0, startAt: 0, endAt: 0, nextAt: 0, par: 0, points: 0, rivals: [], claimed: true });
 
 export function createSave(now: number, seed: number): SaveData {
   return {
@@ -1127,7 +1345,9 @@ export function createSave(now: number, seed: number): SaveData {
     board: [], storage: { slots: B.storage.start, items: [] }, pending: [],
     orders: [], orderCycle: 0,
     manor: { done: [] }, story: { seen: [] },
-    collection: { found: [], claimed: [] },
+    collection: { found: [], claimed: [], chains: [], album: false },
+    guests: { level: 0 },
+    race: noRace(),
     daily: {
       day: "", boxClaimed: false, boxDoubled: false, rewardedEnergy: 0, gemEnergyBuys: 0, bonusOrders: 0,
       nextBonusAt: 0, tasks: [], milestones: 0, shopRefreshes: 0, offers: [],
