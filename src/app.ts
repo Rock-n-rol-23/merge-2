@@ -695,7 +695,7 @@ export class App {
   }
   /** Переход 320 мс: слои сменяются без чёрного экрана. */
   private swap(to: "board" | "manor") {
-    this.screen = to; this.showScreen(); this.playState(); this.ghosts.at = performance.now();
+    this.screen = to; this.showScreen(); this.playState(); this.ghosts.fresh();
     if (to === "manor") this.holdNews();
     const layer = to === "manor" ? this.manor.root : this.st.board;
     if (this.reduced) return;
@@ -955,7 +955,7 @@ export class App {
   private playState() {
     if (this.screen === "board" && !this.win?.isOpen && !this.inDialog && !document.hidden && !this.ads?.busy && !this.buying && !this.wiped) this.pf.gameplayStart(); else this.pf.gameplayStop();
   }
-  private ghosts = { at: 0 };
+  private ghosts = { at: 0, fresh() {} };
   private bindSystem() {
     this.hit.addEventListener("pointerdown", () => { this.cardLock = 0; this.undoLock = 0; this.holdUntil = 0; });
     const input = () => { if (this.cloudOk && !this.slept()) this.away(); this.lastInput = performance.now(); this.quiet("blur", false); this.audio.unlock(); this.board.stopHint(); this.orders.root.classList.remove("nudge"); };

@@ -36,10 +36,11 @@ const GHOST_MS = 500, GHOST_PX = 28;
 /**
  * Второе касание двойного нажатия, которое пришло уже в другую кнопку: экран успел смениться, а палец целился в прежнюю.
  * Такое касание ничего не делает. Повтор по той же кнопке, реплике, ячейке или полю работает сразу; клавиатуры это не касается.
- * at — когда было прошлое касание. Экран сменился позже него (грузилась картинка) — отсчёт ведут от смены.
+ * at — когда было прошлое касание. Экран сменился позже него (грузилась картинка) — отсчёт ведут от первого кадра,
+ * который игрок увидел (fresh): на занятом телефоне он приходит заметно позже, а палец ещё метит в старую кнопку.
  */
 export const dropGhosts = () => {
-  const s = { at: -1e9 };
+  const s = { at: -1e9, fresh() { s.at = Infinity; requestAnimationFrame(() => setTimeout(() => { if (s.at === Infinity) s.at = performance.now(); })); } };
   /** on — во что попали. Ячейки хранилища перерисовываются после каждого касания, поэтому узнаём их по имени, а не по узлу. */
   type Tap = { x: number; y: number; on: Element | "slots" };
   const near = (a: Tap, e: PointerEvent) => Math.hypot(e.clientX - a.x, e.clientY - a.y) < GHOST_PX;
@@ -55,7 +56,7 @@ export const dropGhosts = () => {
   addEventListener("pointerup", (e) => {
     const d = downs.get(e.pointerId);
     downs.delete(e.pointerId); drop = d === null;
-    if (d && near(d, e)) { last = d; s.at = tappedAt(e); } // перетаскивание касанием не считается
+    if (d && near(d, e)) { last = d; if (s.at !== Infinity) s.at = tappedAt(e); } // перетаскивание касанием не считается
   }, true);
   addEventListener("pointercancel", (e) => { downs.delete(e.pointerId); }, true);
   addEventListener("click", (e) => { if (drop && e.detail) { e.stopImmediatePropagation(); e.preventDefault(); } drop = false; }, true);
