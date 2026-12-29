@@ -37,7 +37,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
+      # Сервер пакетов иногда еле отвечает: больше четырёх минут не ждём, пробуем заново.
+      - run: for i in 1 2 3; do timeout 240 npx playwright install --with-deps chromium && exit 0; done; exit 1
       - run: node tests/e2e/play.mjs ${{ matrix.scenario }}
   # Те же сценарии в движке Safari и в Firefox: короткий набор, который задевает графику, вёрстку и первые минуты.
   browsers:
@@ -55,7 +56,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npx playwright install --with-deps ${{ matrix.engine }}
+      # Сервер пакетов иногда еле отвечает: больше четырёх минут не ждём, пробуем заново.
+      - run: for i in 1 2 3; do timeout 240 npx playwright install --with-deps ${{ matrix.engine }} && exit 0; done; exit 1
       - run: node tests/e2e/play.mjs ${{ matrix.scenario }}
         env:
           ENGINE: ${{ matrix.engine }}

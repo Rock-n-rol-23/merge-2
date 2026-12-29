@@ -26,11 +26,15 @@ const AWAY_MS = 30_000;
 /** Сколько старт ждёт облако. Не ответило — играем, сверим позже. */
 const CLOUD_START_MS = 3500;
 /** Боковые картины большого экрана: ширина к высоте и где по ширине стоит главное (усадьба от левого края, маяк от правого). */
-const SIDE_ASPECT = 1024 / 1531, SIDE_MANOR = 0.3, SIDE_LIGHT = 0.26;
+const SIDE_H = 1531, SIDE_ASPECT = 1024 / SIDE_H, SIDE_MANOR = 0.3, SIDE_LIGHT = 0.26;
+/** Растянутую сильнее картину заменяет копия вдвое крупнее (…2x.webp): так бывает на больших экранах с высокой плотностью. */
+const FINE = 1.4;
+/** Когда за ней идти: сначала пусть запустится игра. */
+const FINE_MS = 2000;
 /** С какой клетки в точках экрана нужен крупный атлас: обычный рисует предмет в 144 точки. */
 const HD_CELL = 200;
 /** С какой стороны сцены усадьбы в точках экрана нужны крупные картинки мест: обычные — 768 px. */
-const HD_SCENE = 1000;
+const HD_SCENE = 900;
 /** Пауза на любование после ремонта: видно только обновлённое место, окна и разговор ждут. Касание пропускает. */
 const ADMIRE_MS = 1000;
 /** Через сколько на карточке во весь экран появляется и начинает слушать «Дальше». */
@@ -131,6 +135,7 @@ export class App {
     setInterval(() => this.second(), 1000);
     setInterval(() => this.pump(), 200);
     void this.manor.preload(this.zoneNow());
+    setTimeout(() => { this.late = true; this.vista(); }, FINE_MS);
   }
 
   // ───────── сборка экрана ─────────
@@ -156,7 +161,7 @@ export class App {
       setLang: (l) => { g.s.settings.lang = l; setLang(l); this.relabel(); this.persist(); },
       toast: (k) => this.toast(t(k)), sound: () => this.audio.ui(),
       storable: () => { const i = this.board.selected; return this.g.canStore(i) ? this.g.cell(i)!.p!.id : null; }, putAway: () => { this.storeAt(this.board.selected); }, cloud: () => this.pf.id !== "standalone",
-      closed: (k) => { this.refresh(); this.playState(); if (k === "shop") void this.adBreak("shop_exit"); },
+      cover: () => this.guard(), closed: (k) => { this.refresh(); this.playState(); if (k === "shop") void this.adBreak("shop_exit"); },
     });
     this.frame.append(this.win.root);
     this.host.append(this.frame);
@@ -222,7 +227,20 @@ export class App {
     if (!s) return;
     const iw = innerHeight * SIDE_ASPECT, strip = L.frame.x, at = (k: number) => Math.round(Math.min(0, strip / 2 - iw * k));
     // --vs: во сколько раз картины вырастают, когда вдвоём занимают всё окно (карточка главы). Очень широкое окно оставляет между ними просто море.
-    s.style.cssText = `--iw:${Math.round(iw)}px;--lx:${at(SIDE_MANOR)}px;--rx:${at(SIDE_LIGHT)}px;--vs:${Math.min(1.9, Math.max(1, innerWidth * 0.55 / iw)).toFixed(3)}`;
+    this.grown = Math.min(1.9, Math.max(1, innerWidth * 0.55 / iw));
+    s.style.cssText = `--iw:${Math.round(iw)}px;--lx:${at(SIDE_MANOR)}px;--rx:${at(SIDE_LIGHT)}px;--vs:${this.grown.toFixed(3)}`;
+  }
+  private grown = 1; private late = false;
+  /** Каким картинам нужна копия вдвое крупнее: боковым (side), конца главы (pic) или никаким. Боковую, раз уж пришла, оставляем. */
+  private fine(pic = this.pic): string[] {
+    const L = this.L, wide = L.mode === "wide", dots = devicePixelRatio || 1, d = document.body.dataset, out: string[] = [];
+    if (!L.air) return out;
+    // Узкая полоска по бокам планшета лишних полмегабайта не стоит; в конце главы боковые картины занимают всё окно.
+    const full = pic === "coast" && wide, h0 = innerHeight * dots / SIDE_H;
+    if (d.fine?.includes("side") || (this.late && (full ? h0 * this.grown > FINE : L.frame.x >= 80 && h0 > FINE))) out.push("side");
+    const [w, h] = pic === "night" && !wide ? [1024, 1536] : [1536, 1024];
+    if (Math.max(innerWidth / w, innerHeight / h) * dots > FINE) out.push("pic");
+    return out;
   }
   /** Разговор встаёт относительно картинки зоны: над панелью задачи, а если панель сбоку — поверх самой картинки (правила в style.css). */
   private placeDialog(L: Layout) {
@@ -235,21 +253,30 @@ export class App {
   private vista(pic = this.pic) {
     this.pic = pic;
     const d = document.body.dataset;
+    d.fine = this.fine().join(" ");
     if (pic && this.L.air > 0) { d.vista = ""; d.pic = this.L.mode === "wide" ? pic : `${pic}-tall`; } else delete d.vista;
   }
   /** Картина конца главы: грузится, пока идёт ремонт. Перед самой сценой её ждём не дольше полутора секунд. */
   private loadPic(chapter: number) {
-    const im = new Image(), pic = chapterPic(chapter); im.src = ASSET(`bg/${pic === "night" && this.L.mode === "wide" ? "night_wide" : pic}.webp`);
-    return Promise.race([im.decode().catch(() => {}), new Promise<void>((r) => setTimeout(r, 1500))]);
+    const pic = chapterPic(chapter), wide = this.L.mode === "wide", fine = this.fine(pic), x2 = (part: string) => (fine.includes(part) ? "2x" : "");
+    // Закат на широком экране складывается из боковых картин, остальные приходят отдельным файлом.
+    const names = pic === "coast" && wide && this.L.air ? [`side_l${x2("side")}`, `side_r${x2("side")}`] : [(pic === "night" && wide ? "night_wide" : pic) + x2("pic")];
+    const all = names.map((n) => { const im = new Image(); im.src = ASSET(`bg/${n}.webp`); return im.decode().catch(() => {}); });
+    return Promise.race([Promise.all(all), new Promise<void>((r) => setTimeout(r, 1500))]);
   }
   private showScreen() {
     const m = this.screen === "manor";
     this.frame.dataset.screen = this.screen;
     this.st.board.visible = !m; this.manor.root.visible = m;
-    for (const n of [this.orders.root, this.hit, this.bottom]) n.inert = m;
-    for (const n of [this.head, this.panel, this.sceneHit]) n.inert = !m;
-    if (this.frame.classList.contains("talking")) this.panel.inert = true;
-    this.st.touch();
+    this.guard(); this.st.touch();
+  }
+  /** Что не на этом экране или лежит под окном и разговором, не нажимается и с клавиатуры: Tab увёл бы на кнопки, которых не видно. */
+  private guard() {
+    const m = this.screen === "manor", win = !!this.win?.isOpen, over = win || this.frame.classList.contains("talking");
+    for (const n of [this.hud.root, this.gift]) n.inert = over;
+    for (const n of [this.orders.root, this.bottom]) n.inert = m || over;
+    for (const n of [this.head, this.panel, this.sceneHit]) n.inert = !m || over;
+    this.hit.inert = m; this.dialog.inert = win;
   }
   private get reduced() { return this.st.reduced; }
   private applySettings() {
@@ -793,7 +820,7 @@ export class App {
   /** Пора один раз рассказать про гостей: ремонты кончились, а карточку игрок ещё не видел. */
   private guestsDue() { return this.g.guestsOpen() && !this.g.s.story.seen.includes("guests"); }
   /** На время разговора панель задачи уходит и не ловит нажатий: портрет и реплика ничего под собой не обрезают. */
-  private tuckPanel(on: boolean) { this.frame.classList.toggle("talking", on); this.panel.inert = on || this.screen !== "manor"; }
+  private tuckPanel(on: boolean) { this.frame.classList.toggle("talking", on); this.guard(); }
   private talk(id: string): Promise<void> {
     const lines = scenes[id]!, night = id === "ch1.end";
     return new Promise((res) => {

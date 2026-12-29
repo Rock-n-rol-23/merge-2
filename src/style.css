@@ -24,6 +24,8 @@ h1,h2,h3,p{margin:0}h1,h2,h3{font-weight:900;line-height:1.1;text-wrap:balance}s
 .sides .scenery :is(.l,.r){background:no-repeat 0 0/100% 100%}
 .sides .scenery .l{left:var(--lx);background-image:url("/assets/bg/side_l.webp");-webkit-mask-image:linear-gradient(to right,#000 84%,#0000);mask-image:linear-gradient(to right,#000 84%,#0000)}
 .sides .scenery .r{right:var(--rx);background-image:url("/assets/bg/side_r.webp");-webkit-mask-image:linear-gradient(to left,#000 84%,#0000);mask-image:linear-gradient(to left,#000 84%,#0000)}
+/* большой экран с высокой плотностью: копия вдвое крупнее ложится поверх обычной, когда загрузится */
+[data-fine~=side] .scenery .l{background-image:url("/assets/bg/side_l2x.webp"),url("/assets/bg/side_l.webp")}[data-fine~=side] .scenery .r{background-image:url("/assets/bg/side_r2x.webp"),url("/assets/bg/side_r.webp")}
 .frame{position:fixed;overflow:hidden;transform-origin:0 0}
 .frame::before{content:"";position:absolute;inset:0;border-radius:inherit;background:linear-gradient(var(--cream),var(--sand))}
 .sides .frame{box-shadow:0 0 0 3px var(--walnut),0 0 46px #3b2a1e80}
@@ -35,8 +37,11 @@ h1,h2,h3,p{margin:0}h1,h2,h3{font-weight:900;line-height:1.1;text-wrap:balance}s
 [data-vista][data-pic=coast] .scenery{--k:var(--vs)}[data-vista][data-pic=coast] .scenery .l{transform:translateX(calc(-1*var(--lx))) scale(var(--k))}[data-vista][data-pic=coast] .scenery .r{transform:translateX(var(--rx)) scale(var(--k))}
 .scenery .n{inset:0;width:auto;opacity:0;transition:opacity .5s;background:center/cover}[data-vista]:not([data-pic=coast]) .scenery .n{opacity:1}
 [data-pic=night] .scenery .n{background-image:url("/assets/bg/night_wide.webp");background-position:21% 14%}
-[data-pic=night-tall] .scenery .n{background-image:url("/assets/bg/night.webp");background-position:40% center}
+[data-pic=night-tall] .scenery .n{background-image:url("/assets/bg/night.webp");background-position:40% 0}
 [data-pic=coast-tall] .scenery .n{background-image:url("/assets/bg/coast.webp");background-position:100% center}[data-vista] .scenery{cursor:pointer}
+[data-fine~=pic][data-pic=night] .scenery .n{background-image:url("/assets/bg/night_wide2x.webp"),url("/assets/bg/night_wide.webp")}
+[data-fine~=pic][data-pic=night-tall] .scenery .n{background-image:url("/assets/bg/night2x.webp"),url("/assets/bg/night.webp")}
+[data-fine~=pic][data-pic=coast-tall] .scenery .n{background-image:url("/assets/bg/coast2x.webp"),url("/assets/bg/coast.webp")}
 .frame,.frame::before,.frame>:not(.dialog,.modal,.toasts){transition:opacity .3s,box-shadow .3s}
 [data-vista] .frame{box-shadow:none}[data-vista] .frame::before,[data-vista] .frame>:not(.dialog,.modal,.toasts){opacity:0}
 .stage{left:0;top:0;pointer-events:none;z-index:3}
@@ -185,7 +190,7 @@ button{transition:transform .1s var(--out)}
 /* кнопка карточки появляется позже карточки: столько же она не слушает нажатий (CARD_MS) */
 .late{animation:late .22s ease-out var(--late,0s) backwards}@keyframes late{from{opacity:0}}
 /* картина под разговором и карточкой главы; широкому экрану — широкая ночь, с фонарём и лучом целиком */
-.dialog.tbc{background-position:100% center;container-type:size}.dialog.coast{background-image:url("/assets/bg/coast.webp")}.dialog.night{background-image:url("/assets/bg/night.webp");background-position:40% center}
+.dialog.tbc{background-position:100% center;container-type:size}.dialog.coast{background-image:url("/assets/bg/coast.webp")}.dialog.night{background-image:url("/assets/bg/night.webp");background-position:40% 0}
 [data-mode=wide] .dialog.coast{background-position:86% 25%}[data-mode=wide] .dialog.night{background-image:url("/assets/bg/night_wide.webp");background-position:21% 14%}[data-vista] .frame .dialog{background:none}
 .end{align-self:center;width:min(100%,380px);display:grid;gap:10px;text-align:center;padding:22px;border-radius:24px;background:var(--paper);box-shadow:0 0 0 4px var(--walnut)}.end .ic{justify-self:center}.end h2{font-size:27px}.end p{font-size:18px}
 /* телефон на боку: карточка с фонарём должна уместиться по высоте целиком */

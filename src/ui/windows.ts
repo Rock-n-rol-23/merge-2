@@ -17,6 +17,8 @@ export interface WinHooks {
   toast(key: string): void;
   sound(): void;
   closed(kind: string): void;
+  /** Окно встало или ушло: кнопки под ним перестают или снова начинают слушать. */
+  cover(): void;
   /** Предмет, выбранный на поле, если его можно убрать в хранилище. */
   storable(): string | null;
   putAway(): void;
@@ -79,6 +81,7 @@ export class Windows {
     this.render();
     this.root.hidden = false;
     this.root.classList.remove("out");
+    this.h.cover();
     this.body.focus({ preventScroll: true });
     clearInterval(this.timer);
     if (kind === "energy" || kind === "shop" || kind === "tasks") this.timer = window.setInterval(() => this.refresh(), 1000);
@@ -95,6 +98,7 @@ export class Windows {
     this.kind = null; clearInterval(this.timer);
     this.root.classList.add("out");
     setTimeout(() => { if (!this.kind) { this.root.hidden = true; this.root.classList.remove("out"); } }, 160);
+    this.h.cover(); // раньше фокуса: кнопка под окном его ещё не приняла бы
     if (this.from instanceof HTMLElement) this.from.focus({ preventScroll: true });
     this.h.sound();
     this.h.closed(k);
