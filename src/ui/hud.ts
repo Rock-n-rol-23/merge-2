@@ -117,7 +117,8 @@ export class OrdersBar {
           el("span", { class: "wants" }, ...o.items.map((id, i) => el("span", { class: have[i] ? "want have" : "want" }, item(id), have[i] && icon("check", "tick")))),
           cells ? el("span", { class: "go" }, el("span", { class: "word" }, t("order.deliver")), prize && icon(prize), prize && el("span", { class: "cnt" }, String(count))) : reward,
         );
-        if (o.expiresAt) (cells ? c.el.querySelector(".go")! : reward).prepend(el("small", { class: "ttl" }));
+        // Время срочного заказа лежит на карточке, а не в строке награды: на узкой карточке втроём с монетами и огоньками оно не помещается.
+        if (o.expiresAt) c.el.append(el("small", { class: "ttl" }));
         // Заказ на глазах стал выполнимым: мягкое зелёное свечение по контуру и один пульс «Доставить».
         // Дальше карточка спокойна до подсказки бездействия. Новая карточка и так въезжает, ей это не нужно.
         if (cells && !c.ready && !fresh) {

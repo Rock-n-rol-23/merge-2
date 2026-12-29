@@ -1045,6 +1045,27 @@ describe("после финала", () => {
     expect(early.welcomeGuests()).toBeNull();
     expect(early.s.wallet.lights).toBe(999);
   });
+  it("энергия награды не пропадает у потолка: пока она не помещается целиком, ни огоньки, ни награда не тратятся", () => {
+    const { g } = finished(5), seen = events(g), cap = B.energy.hardCap, R = B.guests.rewards;
+    const asked = () => seen.filter((e) => e.t === "toast" && e.key === "energy.noRoom").length;
+    g.s.wallet.lights = 500; g.s.guests.level = 0; g.s.wallet.energy = cap - R[0]!.energy! + 1;
+    expect(gained(g, () => expect(g.welcomeGuests()).toBeNull())).toEqual({});
+    expect([g.s.wallet.lights, g.s.guests.level, asked()]).toEqual([500, 0, 1]);
+    // Потратил единицу — та же награда выдана целиком, запас ровно под потолок.
+    g.s.wallet.energy--;
+    expect(gained(g, () => expect(g.welcomeGuests()).toEqual(R[0]))).toEqual(R[0]);
+    expect(g.s.wallet.energy).toBe(cap);
+    // Награда без энергии берётся и при полном запасе.
+    expect(gained(g, () => expect(g.welcomeGuests()).toEqual(R[1]))).toEqual(R[1]);
+    expect(asked()).toBe(1);
+    // То же с коллекцией: награда остаётся за игроком, пока энергии некуда деться.
+    g.s.collection.found = Object.keys(B.chains).flatMap((c) => Array.from({ length: g.chainProgress(c).total }, (_, i) => `${c}.${i + 1}`));
+    expect([g.claimChain("tools"), g.claimAlbum(), asked()]).toEqual([false, false, 3]);
+    expect([g.s.collection.chains, g.s.collection.album]).toEqual([[], false]);
+    g.s.wallet.energy = 0;
+    expect(gained(g, () => expect(g.claimChain("tools")).toBe(true))).toEqual(B.collection.chain);
+    expect(gained(g, () => expect(g.claimAlbum()).toBe(true))).toEqual(B.collection.album);
+  });
   it("гонка: начинается не раньше конца главы 1 и конца обучения, соседи — персонажи из balance.json", () => {
     const ch1 = TASKS.filter((t) => t.chapter <= B.race.afterChapter);
     const fix = (g: Game, list: typeof TASKS) => { for (const t of list) { g.s.wallet.stars = t.stars; g.s.wallet.coins = t.coins; expect(g.repair(t.id)).toBe(true); } };
@@ -1350,7 +1371,7 @@ describe("после финала", () => {
     // Сохранение игрока, который закончил три главы и уже принимает гостей.
     const old = finished(4);
     give(old.g, old.g.s.orders[0]!);
-    old.g.s.wallet.lights = B.guests.price.base + 3;
+    old.g.s.wallet.lights = B.guests.price.base + 3; old.g.s.wallet.energy = 0;
     expect(old.g.welcomeGuests()).not.toBeNull();
     const save = JSON.parse(JSON.stringify(old.g.s));
     // Тот же balance.json, но выключатель снят: так глава будет включена, когда появятся арт и сюжет.
@@ -1495,6 +1516,7 @@ describe("после финала", () => {
     // Дальше всё работает: заказ даёт огоньки, их хватает на первый уровень гостеприимства, гонка начинается.
     for (let k = 0; k < B.guests.price.base && !g2.canWelcomeGuests(); k++) give(g2, g2.s.orders[0]!);
     expect(g2.s.wallet.lights).toBeGreaterThanOrEqual(B.guests.price.base);
+    g2.s.wallet.energy = 0; // у этого сохранения полный запас, а награда — энергия: частично её не выдают
     expect(g2.welcomeGuests()).toEqual(B.guests.rewards[0]);
     expect(g2.s.guests.level).toBe(1);
     expect(g2.racePhase()).toBe("run");

@@ -235,6 +235,15 @@ export class Game {
     this.s.wallet.lights += n;
     this.emit({ t: "lights", delta: n, reason });
   }
+  /**
+   * Награду, за которую заплачено или которая бывает один раз, игрок берёт сам и в любое время. Если её энергия
+   * не поместится под потолок, правила просят сначала потратить, а не выдают часть молча.
+   */
+  private fits(r: Reward): boolean {
+    if (!r.energy || this.energyFits(r.energy)) return true;
+    this.emit({ t: "toast", key: "energy.noRoom" });
+    return false;
+  }
   private grant(r: Reward, reason: string) {
     if (r.energy) this.earn("energy", r.energy, reason);
     if (r.coins) this.earn("coins", r.coins, reason);
@@ -981,11 +990,11 @@ export class Game {
     return r[this.s.guests.level % r.length]!;
   }
   canWelcomeGuests(): boolean { return this.guestsOpen() && this.s.wallet.lights >= this.guestPrice(); }
-  /** Принять гостей: огоньки списаны, уровень гостеприимства поднят, награда выдана. null — не хватило огоньков. */
+  /** Принять гостей: огоньки списаны, уровень гостеприимства поднят, награда выдана. null — не хватило огоньков или места для энергии. */
   welcomeGuests(): Reward | null {
     this.tick();
-    if (!this.canWelcomeGuests()) return null;
     const reward = this.guestReward();
+    if (!this.canWelcomeGuests() || !this.fits(reward)) return null;
     this.lights(-this.guestPrice(), "guests");
     this.s.guests.level++;
     this.grant(reward, "guests");
@@ -1148,7 +1157,7 @@ export class Game {
   /** Награда за цепочку, собранную целиком: один раз. */
   claimChain(chain: string): boolean {
     const c = this.s.collection;
-    if (c.chains.includes(chain) || !this.chainDone(chain)) return false;
+    if (c.chains.includes(chain) || !this.chainDone(chain) || !this.fits(B.collection.chain)) return false;
     c.chains.push(chain);
     this.grant(B.collection.chain, "album");
     this.emit({ t: "album", chain, reward: B.collection.chain });
@@ -1161,7 +1170,7 @@ export class Game {
   }
   /** Награда за весь альбом: один раз. */
   claimAlbum(): boolean {
-    if (!this.albumReady()) return false;
+    if (!this.albumReady() || !this.fits(B.collection.album)) return false;
     this.s.collection.album = true;
     this.grant(B.collection.album, "album");
     this.emit({ t: "album", chain: null, reward: B.collection.album });
