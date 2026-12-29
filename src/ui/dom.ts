@@ -62,17 +62,19 @@ export const center = (n: Element, host: HTMLElement) => {
  * Когда палец нажал на самом деле, по часам performance.now(). На занятом телефоне обработчик опаздывает: считая от него,
  * второе касание двойного нажатия придёт уже «после» защиты и купит ещё раз или отменит продажу. Метке события верим,
  * только если она похожа на правду: у старых WebView там бывает ноль или другие часы, и кнопка перестала бы отвечать.
- * Отстала больше чем на три секунды — это либо совсем застрявший телефон, либо часы страницы, убежавшие вперёд, пока он
- * спал. Верим, если за последнюю минуту метка с часами хоть раз сходилась.
+ * Метка старше трёх секунд — это либо страница всё это время висела, либо часы разошлись (телефон спал). Различает их
+ * пульс: пока страница висит, он молчит. Верим старой метке, только если пульса после касания не было или он был один,
+ * только что, после долгого молчания: страница отвисла, и её таймер успел раньше касания.
  */
 export const tappedAt = (e: Event) => {
   const now = performance.now(), t = e.timeStamp;
   if (t <= 0 || t > now) return now;
-  if (now - t < 3000) agreed = now; else if (now - agreed > 60000) return now;
-  return t;
+  return now - t < 3000 || alive < t + 1000 || (hung.from < t + 1000 && now - hung.to < 1000) ? t : now;
 };
-let agreed = -Infinity; // когда метка и часы сходились в последний раз
-const GHOST_MS = 500, GHOST_PX = 28, BEAT_MS = 900, GUARD_MAX = 1500, HOLD_MS = 500, CLICK_MS = 3000;
+/** Когда страница в последний раз была свободна и когда она в последний раз молчала дольше секунды. Пульс запускает dropGhosts; пока его нет, старым меткам не верим. */
+let alive = Infinity;
+const hung = { from: Infinity, to: 0 };
+const GHOST_MS = 500, GHOST_PX = 28, BEAT_MS = 900, GUARD_MAX = 1500, WAIT_MS = 5000, SAME_MS = 4;
 /**
  * Второе касание двойного нажатия, которое пришло уже в другую кнопку: экран успел смениться, а палец целился в прежнюю.
  * Такое касание ничего не делает. Повтор по той же кнопке, реплике, ячейке или полю работает сразу; клавиатуры это не касается.
@@ -87,26 +89,30 @@ export const dropGhosts = () => {
   let screen = 0;
   /** Экран сменился. more — на сколько мс защита длиннее обычной: разговор листают ритмично, и он кончается прямо под ударом. */
   const s = { at: -1e9, shown: -1e9, fresh(more = 0) { screen++; s.at = Infinity; requestAnimationFrame(() => setTimeout(() => { s.shown = performance.now(); if (s.at === Infinity) s.at = s.shown + more; })); } };
-  type Tap = { id: number; x: number; y: number; at: number; on: Element | "slots"; screen: number; ghost: boolean; long?: boolean };
+  type Tap = { x: number; y: number; on: Element | "slots"; screen: number };
   /** Во что попали. Ячейки хранилища перерисовываются после каждого касания, поэтому узнаём их по имени, а не по узлу. */
   const hit = (e: Event): Tap["on"] => { const n = e.target as Element; return n.closest?.(".slots") ? "slots" : n.closest?.(".dialog") ?? n.closest?.("button") ?? n; };
-  const near = (a: Tap, e: MouseEvent) => Math.hypot(e.clientX - a.x, e.clientY - a.y) < GHOST_PX;
-  /** Пальцев может быть несколько: у каждого своё касание. ghost — касание отброшено. */
-  const downs = new Map<number, Tap>();
+  const near = (a: Tap, e: PointerEvent) => Math.hypot(e.clientX - a.x, e.clientY - a.y) < GHOST_PX;
+  /** Пальцев может быть несколько: у каждого своё касание. null — касание отброшено. */
+  const downs = new Map<number, Tap | null>();
   let last: Tap | null = null;
   /**
-   * Касания, щелчки которых ещё не пришли. На занятом телефоне оба касания двойного нажатия приходят раньше обоих щелчков,
-   * поэтому каждый щелчок ищет своё: по номеру, а в Safari, где у щелчка номер другой, — по месту.
+   * Отпущенные касания, щелчки которых ещё не пришли: tap — само касание (null — отброшенное), t — метка события, at — когда
+   * его обработали. Когда страница висит, Chrome отдаёт оба касания двойного нажатия раньше обоих щелчков, и последнее
+   * касание для первого щелчка уже чужое. Щелчок несёт метку времени своего касания (Chrome) или более позднюю (Safari),
+   * поэтому его касание — последнее из тех, что не позже щелчка. Номеру касания не верим: в Firefox и у пера он у всех один,
+   * в старом Safari у щелчка свой. Касание без щелчка (поле, погашенная кнопка, палец съехал) чужой щелчок так не заберёт:
+   * оно старше настоящего и уходит вместе с ним.
    */
-  let ups: Tap[] = [];
+  let ups: { tap: Tap | null; t: number; at: number }[] = [];
+  alive = performance.now(); setInterval(() => { const now = performance.now(); if (now - alive > 1000) { hung.from = alive; hung.to = now; } alive = now; }, 250);
   let was = -1e9; // когда было прошлое касание, принятое или отброшенное: из него виден шаг стука
   let dead = false; // последнее касание отброшено
   addEventListener("pointerdown", (e) => {
     const T = tappedAt(e), beat = T - was, on = hit(e), ghost = !!last && T - s.at < GHOST_MS && near(last, e) && on !== last.on;
     was = T; dead = ghost;
-    // Щелчка могло и не быть, а запись осталась бы и забрала чужой. Долгое касание щёлкает сразу (iPhone) или никогда (Android), мышь тоже сразу, и номер у неё всегда один.
-    ups = ups.filter((u) => !u.long && (e.pointerType !== "mouse" || u.id !== e.pointerId));
-    downs.set(e.pointerId, { id: e.pointerId, x: e.clientX, y: e.clientY, at: T, on, screen, ghost });
+    downs.set(e.pointerId, ghost ? null : { x: e.clientX, y: e.clientY, on, screen });
+    const now = performance.now(); ups = ups.filter((u) => now - u.at < WAIT_MS).slice(-5); // щелчка так и не было
     if (!ghost) return;
     e.stopImmediatePropagation();
     if (beat < BEAT_MS) s.at = Math.max(s.at, Math.min(T + beat * 1.4, s.shown + GUARD_MAX) - GHOST_MS);
@@ -114,21 +120,19 @@ export const dropGhosts = () => {
   // Отброшенное касание не уводит и фокус: иначе Enter перестал бы листать разговор, который открылся под пальцем.
   addEventListener("mousedown", (e) => { if (dead) e.preventDefault(); }, true);
   addEventListener("pointerup", (e) => {
-    const d = downs.get(e.pointerId), T = tappedAt(e);
-    if (!d) return;
+    const d = downs.get(e.pointerId);
     downs.delete(e.pointerId);
-    const still = near(d, e);
-    d.long = T - d.at >= HOLD_MS;
-    if (still || e.pointerType === "mouse") ups.push(d); // палец съехал — щелчка не будет, а мышь щёлкает и так
-    if (still && !d.ghost) { last = d; if (s.at !== Infinity) s.at = T; } // перетаскивание касанием не считается
+    if (d !== undefined) ups.push({ tap: d, t: e.timeStamp, at: performance.now() });
+    if (d && near(d, e)) { last = d; if (s.at !== Infinity) s.at = tappedAt(e); } // перетаскивание касанием не считается
   }, true);
   addEventListener("pointercancel", (e) => { downs.delete(e.pointerId); }, true);
   addEventListener("click", (e) => {
-    if (!e.detail) return; // клавиатура
-    const own = ups.findIndex((u) => u.id === (e as PointerEvent).pointerId), k = own < 0 ? ups.findIndex((u) => near(u, e) && ups.at(-1)!.at - u.at < CLICK_MS) : own;
-    const up = ups.splice(0, k + 1).at(-1); // щелчки идут в порядке касаний: кто стоял раньше, своего уже не дождётся
     // Экран сменился между касанием и щелчком: щелчок пришёл в кнопку, которой под пальцем ещё не было.
-    if (up && (up.ghost || (up.screen !== screen && hit(e) !== up.on))) { e.stopImmediatePropagation(); e.preventDefault(); }
+    let k = ups.length - 1; while (k >= 0 && ups[k].t > e.timeStamp + SAME_MS) k--;
+    if (k < 0) k = ups.length - 1; // часы щелчка другие (старый WebView): его касание — последнее, как было всегда
+    const tap = ups[k]?.tap; ups.splice(0, k + 1);
+    const late = !!tap && tap.screen !== screen && hit(e) !== tap.on;
+    if ((tap === null || late) && e.detail) { e.stopImmediatePropagation(); e.preventDefault(); }
   }, true);
   return s;
 };
