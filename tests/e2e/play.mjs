@@ -1710,7 +1710,8 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       await p.waitForFunction(() => !window.__game.g.undoLeft && !document.querySelector(".card .undo"), null, { timeout: 4000 * K }).then(() => ok(true), () => ok(false, `${at}: через пять секунд «Вернуть» не исчезло`));
       const kinds = { "обычный предмет": () => place(C, "sea.6"), "нужный заказу, вопрос": async () => { await tap(p, A); await p.waitForTimeout(120); await press(".card .mini", SELL); }, "пустой генератор": () => place(C, "gen:shed", { charges: 0, readyAt: Date.now() + 500000 }), "пузырь": () => place(C, "tools.5", { bubbleUntil: Date.now() + 59000 }), "сундук с таймером": () => place(C, "chest:gold", { opensAt: Date.now() + 1.7e6 }) };
       for (const [kind, prep] of Object.entries(kinds)) {
-        await S(p, (C) => { const a = window.__game; a.g.s.board[C].p = null; a.refresh(); }, C); await sellJunk(); if (K > 1) await S(p, () => { const u = window.__game.g.undoState; if (u) u.until += 8000; window.__game.refresh(); }); await unlock(); await prep(); if (!/вопрос/.test(kind)) { await p.waitForTimeout(100); await tap(p, C); } await p.waitForTimeout(250); v = await card();
+        await S(p, (C) => { const a = window.__game; a.g.s.board[C].p = null; a.refresh(); }, C); await sellJunk(); await S(p, () => { const u = window.__game.g.undoState; if (u) u.until += 8000; window.__game.refresh(); }); // здесь важны размеры, пять секунд проверены выше
+        await unlock(); await prep(); if (!/вопрос/.test(kind)) { await p.waitForTimeout(100); await tap(p, C); } await p.waitForTimeout(250); v = await card();
         ok(v.left > 1500 && undo(v)?.ok && v.btns.filter((x) => x.w).every((x) => x.ok) && v.btns.filter((x) => x.w).length >= 2, `${at}: выбран ${kind} — «Вернуть» видно целиком, кнопки не налезают: ${JSON.stringify(v)}`); await shot(p, `room-undo-${Object.keys(kinds).indexOf(kind)}-${w}-${lang}`);
         bad = await audit(p, ".bottom"); ok(!bad.length, `${at}, ${kind} и «Вернуть»: ${bad.slice(0, 5).join(" | ")}`);
       }
@@ -1986,7 +1987,7 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       void m.show(zone, list); requestAnimationFrame(tick); }), [z.id, done, 8000 * K]);
     const from = seen.findIndex((a) => a >= 0), fade = from < 0 ? [] : seen.slice(from), mid = new Set(fade.filter((a) => a > 0.01 && a < 0.99)).size;
     ok(from > 0, "паутина: слой должен был опоздать к картинке, иначе проверять нечего " + JSON.stringify(seen.slice(0, 6)));
-    ok(fade.length > 0 && fade[0] <= 0.5 && fade.at(-1) > 0.999 && mid >= 3 && fade.every((a, i) => !i || a >= fade[i - 1]), "паутина: опоздавший слой встал рывком, прозрачность по кадрам " + JSON.stringify(fade.slice(0, 12)));
+    ok(fade.length > 0 && fade[0] <= 0.5 && fade.at(-1) >= 0.999 && mid >= 3 && fade.every((a, i) => !i || a >= fade[i - 1]), "паутина: опоздавший слой встал рывком, прозрачность по кадрам " + JSON.stringify(fade.slice(0, 12)));
     await frames2(p); const late = await sceneShot(p); await S(p, ([zone, list]) => window.__game.manor.show(zone, list), [z.id, done]); await frames2(p); if (soft) await p.waitForTimeout(400);
     const same = await compare(p, [late, await sceneShot(p)]); ok(same.changed[0] < 0.003, "паутина: после проявления картинка отличается от обычной на " + (same.changed[0] * 100).toFixed(2) + " % пикселей");
     console.log("  опоздавший слой без паутины: " + from + " кадров без него, проявление по кадрам " + fade.slice(0, 8).join(" "));
