@@ -472,8 +472,9 @@ const tests = {
     // 80 случайных перетаскиваний, в том числе мимо поля.
     await S(p, () => { const g = window.__game.g; g.s.wallet.energy = 200; for (let i = 0; i < 30; i++) g.tapGenerator(g.s.board.findIndex((c) => c.p?.id === "gen:toolbox")); });
     for (let i = 0; i < 80; i++) { const a = Math.floor(Math.random() * 63), A = await pos(p, a); await p.mouse.move(A.x, A.y); await p.mouse.down(); await p.mouse.move(Math.random() * 375, Math.random() * 667, { steps: 2 }); await p.mouse.up(); if (await p.locator(".modal:visible").count()) await p.keyboard.press("Escape"); }
-    await p.waitForTimeout(400);
-    const same = await S(p, () => { const a = window.__game, want = a.g.s.board.filter((c) => c.p && (c.s === 0 || c.s === 1)).length; return { want, got: a.board.views.size, off: [...a.board.views.values()].filter((v) => { const q = a.board.at(v.index); return Math.hypot(v.x - q.x, v.y - q.y) > 1; }).length }; });
+    // Последний предмет ещё летит на место: на медленной машине дольше, чем 0,4 с. Ждём, пока все встанут; не встанут — это ошибка.
+    const match = () => S(p, () => { const a = window.__game, want = a.g.s.board.filter((c) => c.p && (c.s === 0 || c.s === 1)).length; return { want, got: a.board.views.size, off: [...a.board.views.values()].filter((v) => { const q = a.board.at(v.index); return Math.hypot(v.x - q.x, v.y - q.y) > 1; }).length }; });
+    await p.waitForTimeout(400); await until(async () => { const m = await match(); return m.want === m.got && !m.off; }); const same = await match();
     ok(same.want === same.got && !same.off, "картинка совпала с логикой: " + JSON.stringify(same)); ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
   },
   async fingers() {
@@ -1238,8 +1239,8 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
     // «Вернуть» стоит на месте всё время отмены: карточка не сужается под пальцем, на месте кнопки не появляется магазин.
     for (const [w, h, lang] of part("undo", [[360, 640, "ru"], [375, 812, "ru"], [360, 640, "en"], [640, 360, "ru"]])) {
       const p = await open({ w, h, lang }), at = `${w}×${h} ${lang}`, SELL = lang === "ru" ? "Продать" : "Sell", tall = h > w; await grow(p, 6);
-      /** Чистое поле: Марк ждёт tools.4. На поле она, четыре лишних предмета и ящик. */
-      const [A, B, C, D, E] = await S(p, () => { const a = window.__game, g = a.g; g.s.wallet = { energy: 50, coins: 0, gems: 20, stars: 0 };
+      /** Чистое поле: Марк ждёт tools.4. На поле она, четыре лишних предмета и ящик. Задания дня выполнены: их награда не мешает считать монеты. */
+      const [A, B, C, D, E] = await S(p, () => { const a = window.__game, g = a.g; g.s.wallet = { energy: 50, coins: 0, gems: 20, stars: 0 }; for (const t of g.s.daily.tasks) t.done = true;
         g.s.board.forEach((c) => { if (c.p && c.p.id !== "gen:toolbox") c.p = null; if (c.s === 1 || c.s === 2) c.s = 0; });
         g.s.orders = [{ id: 901, slot: 0, who: "mark", items: ["tools.4"], diff: "easy", coins: 7, xp: 3, stars: 1 }];
         const free = g.s.board.map((c, i) => (c.s === 0 && !c.p ? i : -1)).filter((i) => i >= 0).slice(0, 5);
@@ -1344,7 +1345,7 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
         return { edge: Math.min(r.left - box.left, box.right - r.right) / z, row: Math.max(0, Math.min(tr.right, r.right) - Math.max(tr.left, r.left)) * Math.max(0, Math.min(tr.bottom, r.bottom) - Math.max(tr.top, r.top)), items: Math.max(...[...c.querySelectorAll(".want")].map(hit)), who: who.checkVisibility() ? hit(who) : 0, time: t.textContent, inside: Math.min(tr.left - box.left, box.right - tr.right, tr.top - box.top, box.bottom - tr.bottom) / z }; }, [items, diff, coins, lights, ready]);
       ok(m.edge >= 1 && m.row === 0 && m.items <= 0.2 && m.who <= 0.15 && m.inside >= 1 && /^29:0\d$/.test(m.time), `${at}, срочный заказ на ${items.length}${ready ? ", готов" : ""}: до края ${m.edge.toFixed(1)}, время закрывает предмет на ${Math.round(m.items * 100)} %, лицо на ${Math.round(m.who * 100)} %, награду на ${m.row.toFixed(0)}`); } };
     /** Чистая усадьба после финала: заказы гостей по одному предмету, вступление уже видели. */
-    const finished = async (p, o = {}) => { await grow(p, 54); await S(p, (o) => { const a = window.__game, g = a.g; g.s.story.seen.push("guests"); Object.assign(g.s.wallet, { energy: 50, coins: 100, gems: 10, stars: 1, lights: 0 }, o.wallet); g.s.guests.level = o.level ?? 0; g.s.collection.claimed = g.s.collection.found.slice(); a.queue.length = 0; a.toastQueue.length = 0; a.toasts.replaceChildren(); a.refresh(); }, o); await p.waitForTimeout(700); };
+    const finished = async (p, o = {}) => { await grow(p, 54); await S(p, (o) => { const a = window.__game, g = a.g; g.s.story.seen.push("guests"); Object.assign(g.s.wallet, { energy: 50, coins: 100, gems: 10, stars: 0, lights: 0 }, o.wallet); g.s.guests.level = o.level ?? 0; g.s.collection.claimed = g.s.collection.found.slice(); a.queue.length = 0; a.toastQueue.length = 0; a.toasts.replaceChildren(); a.refresh(); }, o); await p.waitForTimeout(700); };
 
     if (mine.includes("ход")) {
       const p = await open(); await grow(p, 3); await S(p, () => window.__game.open("tasks")); await p.waitForTimeout(350);
@@ -1360,13 +1361,13 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       ok(early.join() === "0,0", "кнопка каждой карточки появляется позже самой карточки: " + early.join());
       ok(cards.length === 2 && /Продолжение следует/.test(cards[0]) && /принимает гостей/.test(cards[1]), "после последнего ремонта две карточки: конец главы и гости: " + JSON.stringify(cards));
       await p.waitForTimeout(400); let s = await state(p); ok(s.manor.done.length === 54 && s.story.seen.includes("guests"), "54 ремонта, вступление отмечено");
-      ok(/Гостеприимство: 0/.test(await p.locator(".guests").innerText()) && /0\/8/.test(await p.locator(".guests").innerText()) && (await icons(p, ".purse")).join() === "lights", "на месте задачи — гости: уровень 0, огоньки 0/8, в шапке фонарь"); await shot(p, "after-manor");
+      ok(/Гостеприимство: 0/.test(await p.locator(".guests").innerText()) && /3\/8/.test(await p.locator(".guests").innerText()) && (await icons(p, ".purse")).join() === "lights" && s.wallet.stars === 0, "на месте задачи — гости: уровень 0, три оставшиеся звезды стали огоньками 3/8, в шапке фонарь"); await shot(p, "after-manor");
       await p.locator(".guests .btn").click(); await p.waitForTimeout(450); s = await state(p);
       ok((await icons(p, ".orders .order")).join() === "lights,lights,lights" && s.orders.map((o) => o.lights).join() === "1,2,3" && s.orders.every((o) => !o.stars), "заказы, что уже были на панели, сразу обещают огоньки: " + JSON.stringify(await icons(p, ".orders .order"))); await shot(p, "after-board");
-      const count = () => p.locator(".n-manor .stars").innerText(); ok((await count()).trim() === "0/8", "на кнопке усадьбы огоньки до уровня: " + (await count()));
+      const count = () => p.locator(".n-manor .stars").innerText(); ok((await count()).trim() === "3/8", "на кнопке усадьбы огоньки до уровня: " + (await count()));
       // Трудный заказ: три огонька долетают до счётчика на кнопке, и только тогда меняется число.
-      await S(p, () => { const a = window.__game, g = a.g; g.s.board[g.s.board.findIndex((c) => c.s === 0 && !c.p?.id.startsWith("gen"))].p = { uid: ++g.s.uidSeq, id: "tools.7" }; a.refresh(); }); await p.waitForTimeout(200); const stars = s.wallet.stars; await p.locator(".order.ready").click(); const soon = (await count()).trim(); await p.waitForTimeout(1500 * K); s = await state(p);
-      ok(s.wallet.lights === 3 && s.wallet.stars === stars && soon === "0/8" && (await count()).trim() === "3/8", `заказ дал 3 огонька, число сменилось, когда они долетели: ${soon} → ${await count()}`);
+      await S(p, () => { const a = window.__game, g = a.g; g.s.board[g.s.board.findIndex((c) => c.s === 0 && !c.p?.id.startsWith("gen"))].p = { uid: ++g.s.uidSeq, id: "tools.7" }; a.refresh(); }); await p.waitForTimeout(200); await p.locator(".order.ready").click(); const soon = (await count()).trim(); await p.waitForTimeout(1500 * K); s = await state(p);
+      ok(s.wallet.lights === 6 && s.wallet.stars === 0 && soon === "3/8" && (await count()).trim() === "6/8", `заказ дал 3 огонька, число сменилось, когда они долетели: ${soon} → ${await count()}`);
       // Хватает на два уровня: двойное нажатие берёт один, следующее — второй.
       await S(p, () => { const a = window.__game; a.g.s.wallet.lights = 19; a.g.s.wallet.energy = 50; a.g.s.wallet.coins = 100; a.refresh(); }); ok(await p.locator(".n-manor.ready").count(), "хватает огоньков — кнопка усадьбы зовёт"); await p.locator(".n-manor").click(); await p.waitForTimeout(500);
       await twice(p, ".welcome"); s = await state(p); ok(s.guests.level === 1 && s.wallet.lights === 11 && s.wallet.energy >= 80 && s.wallet.energy <= 81 && s.wallet.coins === 100, `двойное нажатие — один уровень и одна награда: уровень ${s.guests.level}, огоньков ${s.wallet.lights}, энергия ${s.wallet.energy}`);
