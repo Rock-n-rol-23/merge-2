@@ -45,7 +45,8 @@ async function open({ w = 375, h = 667, touch = false, params = "", save, ctx, l
   page.on("pageerror", (e) => page.errors.push(String(e)));
   page.on("console", (m) => { if (m.type() === "error") page.errors.push(m.text()); });
   if (save) await page.addInitScript((s) => { if (!sessionStorage.seeded) { localStorage.setItem("lighthouse-manor.save", s); sessionStorage.seeded = "1"; } }, JSON.stringify(save));
-  await page.addInitScript(() => { window.__downs = []; addEventListener("pointerdown", (e) => window.__downs.push(e.timeStamp), true); });
+  // __downs — моменты касаний; __order — последние касания и щелчки как есть: что, метка → когда дошло. Видно, если проверка упала.
+  await page.addInitScript(() => { window.__downs = []; window.__order = []; for (const k of ["pointerdown", "pointerup", "click"]) addEventListener(k, (e) => { if (k === "pointerdown") window.__downs.push(e.timeStamp); window.__order = [...window.__order.slice(-7), `${k.replace("pointer", "")}#${e.pointerId} ${Math.round(e.timeStamp)}→${Math.round(performance.now())}`]; }, true); });
   if (toasts) await page.addInitScript(() => { window.__toasts = []; const met = new WeakSet(); new MutationObserver((list) => { for (const m of list) for (const n of m.addedNodes) if (n.nodeType === 1) for (const x of n.matches(".toast") ? [n] : n.querySelectorAll(".toast")) if (!met.has(x)) { met.add(x); window.__toasts.push(x.textContent); } }).observe(document, { childList: true, subtree: true }); });
   await page.goto(`${base}?debug=1&lang=${lang}${params}`);
   await page.waitForFunction(() => window.__game?.hud, null, { timeout: 20000 * K });
@@ -469,15 +470,61 @@ const tests = {
     /** Какая кнопка сейчас под точкой: без неё проверка второго касания была бы пустой. */
     const under = (p, [x, y]) => S(p, ([x, y]) => { const n = document.elementFromPoint(x, y); return n?.closest("button")?.className || n?.className || ""; }, [x, y]);
     const press = (p, [x, y]) => (ENGINE === "webkit" ? p.mouse.click(x, y) : p.touchscreen.tap(x, y));
+    /**
+     * Касания и щелчки по одному, в том порядке, в каком их отдаёт занятый телефон. Шаг — [что, номер, место, метка времени]; число — подождать; "manor" — дождаться
+     * первого кадра усадьбы, метки дальше считаются от него. own: false — как в Safari, где у щелчка номер другой, чем у касания. Возвращает, во что пришли щелчки.
+     */
+    const feed = (p, steps, own = true, kind = "touch") => S(p, async ([steps, own, kind]) => {
+      let t0 = performance.now(); const hits = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), a = window.__game;
+      for (const step of steps) {
+        if (typeof step === "number") { await wait(step); continue; }
+        if (step === "manor") { for (let i = 0; i < 500 && !(a.screen === "manor" && performance.now() > a.ghosts.at + 150); i++) await wait(20); t0 = a.ghosts.at; continue; }
+        const [what, id, where, at] = step, click = what === "click", other = click && !own, r = typeof where === "string" && [...document.querySelectorAll(where)].find((n) => n.checkVisibility()).getBoundingClientRect();
+        const [x, y] = r ? [r.left + r.width / 2, r.top + r.height / 2] : where, n = document.elementFromPoint(x, y), e = new PointerEvent(click ? what : "pointer" + what, { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: other ? 1 : id, pointerType: other ? "mouse" : kind, detail: click ? 1 : 0 });
+        if (at !== undefined) Object.defineProperty(e, "timeStamp", { value: t0 + at }); if (click) hits.push(n.closest("button")?.className ?? n.className); n.dispatchEvent(e);
+      }
+      return hits;
+    }, [steps, own, kind]);
     for (const [w, h] of [[360, 640], [375, 667], [768, 1024]].filter(([w]) => go.includes(String(w)))) {
       const p = await open({ w, h, touch: true }), at = `${w}×${h}`; await grow(p, 8); await hush(p);
       // Кнопка «Усадьба», а под ней после перехода — плитка другого места. Второе касание её не открывает, следующее, осознанное, открывает.
       for (const gap of [60, 200, 400]) {
         await p.waitForTimeout(500); const q = await tapPair(p, () => mid(p, ".n-manor"), gap, async () => { await p.waitForTimeout(1200); await S(p, () => window.__game.goBoard()); await hush(p); await p.waitForTimeout(700); }); await p.waitForFunction(() => window.__game.screen === "manor", null, { timeout: 5000 * K }).catch(() => {}); await p.waitForTimeout(600);
-        const v = await S(p, () => ({ now: window.__game.viewZone, due: window.__game.zoneNow() })), hit = await under(p, q); ok(/\bzone\b/.test(hit) && !/\bon\b/.test(hit) && v.now === v.due, `${at}: два касания «Усадьба» через ${gap} мс, под пальцем «${hit}»: открыто ${v.now}, а ремонт в ${v.due}`);
+        const v = await S(p, () => ({ now: window.__game.viewZone, due: window.__game.zoneNow(), order: window.__order.join(", ") })), hit = await under(p, q); ok(/\bzone\b/.test(hit) && !/\bon\b/.test(hit) && v.now === v.due, `${at}: два касания «Усадьба» через ${gap} мс, под пальцем «${hit}»: открыто ${v.now}, а ремонт в ${v.due}. События: ${v.order}`);
         if (gap === 400) { await press(p, q); await p.waitForTimeout(300); ok((await S(p, () => window.__game.viewZone)) !== v.due, `${at}: осознанное касание плитки другое место открывает`); }
         await S(p, () => window.__game.goBoard()); await hush(p);
       }
+      // Совсем занятый телефон: сначала пришли оба касания, потом оба щелчка. Или второе касание дошло через три с лишним секунды, когда усадьба давно на экране.
+      const now = () => S(p, () => ({ now: window.__game.viewZone, due: window.__game.zoneNow(), screen: window.__game.screen })), home = async () => { await S(p, () => window.__game.goBoard()); await hush(p); await p.waitForTimeout(900); };
+      for (const [own, gap, stuck] of [[true, 300], [false, 300], [true, 1300], [false, 1300], [true, 300, 3400]]) {
+        await home(); const c = await mid(p, ".n-manor"), one = ["click", 71, c, 1], two = [["down", 72, c, gap], ["up", 72, c, gap + 1]];
+        const hits = await feed(p, [["down", 71, c, 0], ["up", 71, c, 1], ...(stuck ? [one, stuck, ...two] : [gap, ...two, one]), "manor", ["click", 72, c]], own); await p.waitForTimeout(500); const v = await now();
+        ok(v.screen === "manor" && /n-manor/.test(hits[0]) && /\bzone\b/.test(hits[1]) && v.now === v.due, `${at}: второе касание «Усадьба» через ${gap} мс, ${stuck ? `дошло через ${stuck} мс` : "щелчок первого опоздал"}, номер щелчка ${own ? "свой" : "другой"}, щелчки пришли в «${hits.join("» и «")}»: открыто ${v.now}, а ремонт в ${v.due}`);
+      }
+      // Щелчки опоздали у двух касаний в разных местах: первое отброшено, второе настоящее. Каждый щелчок узнаёт своё.
+      for (const own of [true, false]) {
+        await home(); const c = await mid(p, ".n-manor"), go = ".btn.cta", hits = await feed(p, [["down", 73, c], ["up", 73, c], ["click", 73, c], "manor", ["down", 74, c, 100], ["up", 74, c, 101], 700, ["down", 75, go, 750], ["up", 75, go, 751], ["click", 74, c], ["click", 75, go]], own);
+        await soon(p, () => window.__game.screen === "board", null, 1500); const v = await now(); ok(/\bzone\b/.test(hits[1]) && /cta/.test(hits[2]) && v.screen === "board" && v.now === v.due, `${at}: щелчки отброшенного касания и «К заказам» пришли вместе, номер ${own ? "свой" : "другой"}: экран ${v.screen}, открыто ${v.now}, а ремонт в ${v.due}`);
+      }
+      // Касание, за которым щелчка не было (палец задержался, мышь съехала, кнопка исчезла), чужой щелчок не забирает: на новом экране всё отвечает с первого раза.
+      for (const [why, kind, id, hold, pause, there] of [["палец задержался", "touch", 81, 700, 0], ["мышь съехала", "mouse", 1, 0, 0], ["кнопка исчезла давно", "touch", 83, 0, 3100], ["кнопка исчезла только что", "touch", 84, 0, 0, ".btn.cta"]]) {
+        await home(); const c = await mid(p, ".n-manor"); await feed(p, [["down", id, c, 0], hold, ["up", id, c, hold], pause], true, kind); await S(p, () => window.__game.goManor());
+        const own = await soon(p, () => window.__game.screen === "manor" && window.__game.viewZone === window.__game.zoneNow(), null, 5000), q = there ?? c, hits = await feed(p, ["manor", 700, ["down", kind === "mouse" ? 1 : 85, q], ["up", kind === "mouse" ? 1 : 85, q], ["click", 1, q]], true, kind);
+        ok(own && await soon(p, (there) => there ? window.__game.screen === "board" : window.__game.viewZone !== window.__game.zoneNow(), there, 1500), `${at}: ${why}, и следующее касание «${hits[0]}» не сработало: ${JSON.stringify(await now())}`);
+      }
+      // Палец лежал на «Усадьбе», пока экран менялся, и поднялся уже над плиткой. iPhone щёлкает и после долгого нажатия: плитка не открывается.
+      for (const own of [true, false]) {
+        await home(); const c = await mid(p, ".n-manor"); await feed(p, [["down", 87, c, 0], 700]); await S(p, () => window.__game.goManor()); const hits = await feed(p, ["manor", 300, ["up", 87, c], ["click", 87, c]], own); await p.waitForTimeout(400); const v = await now();
+        ok(/\bzone\b/.test(hits[0]) && v.screen === "manor" && v.now === v.due, `${at}: палец лежал на «Усадьбе» и поднялся над «${hits[0]}», номер щелчка ${own ? "свой" : "другой"}: открыто ${v.now}, а ремонт в ${v.due}`);
+      }
+      if (w === 360) {
+        // Телефон спал, и часы страницы ушли на две минуты вперёд меток касаний: кнопки отвечают как обычно.
+        await home(); await S(p, () => { const real = performance.now.bind(performance), raf = window.requestAnimationFrame.bind(window); performance.now = () => real() + 120000; window.requestAnimationFrame = (f) => raf((t) => f(t + 120000)); });
+        const c = await mid(p, ".n-manor"); await press(p, c); await soon(p, () => window.__game.screen === "manor", null, 3000); await p.waitForTimeout(1200); await press(p, c); const tile = await soon(p, () => window.__game.viewZone !== window.__game.zoneNow(), null, 1500);
+        await S(p, () => window.__game.open("menu")); await p.waitForTimeout(900); await press(p, await mid(p, ".win .x")); const shut = await soon(p, () => window.__game.win.kind === null, null, 1500); ok(tile && shut, `${at}: часы ушли на две минуты: плитка ${tile ? "открылась" : "молчит"}, крестик ${shut ? "закрыл окно" : "молчит"}`);
+        await p.context().close(); continue;
+      }
+      await home();
       // Окно открылось под пальцем: второе касание его не закрывает и ничего в нём не нажимает. Крестик: второе касание не открывает меню под ним.
       for (const gap of [150, 320, 400]) {
         const shut = async () => { await S(p, () => { const a = window.__game; if (a.win.isOpen) a.win.close(); }); await hush(p); await p.waitForTimeout(700); };
