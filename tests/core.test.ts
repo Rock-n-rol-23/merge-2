@@ -11,14 +11,14 @@ import { Clock, empty, game, put, table } from "./helpers";
 
 const SEEDS = [1, 2, 3, 4, 5];
 /** База метрик бота, снятая до правок: с ней сравниваются инварианты «не хуже текущего». */
-const BASE = baseline.seeds as unknown as Record<string, BotMetrics | undefined>; // чисел про игру после финала в базе нет: она снята до MECH-03
+const BASE = baseline.seeds as unknown as Record<string, BotMetrics | undefined>; // чисел про игру после финала в базе нет: она снята раньше, чем они появились
 /** «Один заказ» в действиях: самый трудоёмкий простой заказ — тапы, мерджи и сдача. */
 const ONE_ORDER = 2 ** B.orders.easy.levels[1]!;
-/** Столько секунд с начала игры сундук не должен появляться: он отвлёк бы от первого ремонта (MECH-01, п. 7). */
+/** Столько секунд с начала игры сундук не должен появляться: он отвлёк бы от первого ремонта. */
 const QUIET_SEC = 90;
 /**
  * Доля времени без генератора считается выросшей, если прибавила больше одного процентного пункта.
- * Меньшие сдвиги — шум от числа сессий: после MECH-01 было 0,3 % → 0,4 % без единой правки генераторов.
+ * Меньшие сдвиги — шум от числа сессий: после ступеней заказов было 0,3 % → 0,4 % без единой правки генераторов.
  */
 const SHARE_STEP = 0.01;
 /**
@@ -29,7 +29,7 @@ const SHARE_STEP = 0.01;
 const INCOME_STEP = 0.15;
 const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
 const f1 = (n: number) => n.toFixed(1), pct = (n: number) => `${Math.round(n * 100)} %`;
-/** Строки таблицы метрик (MECH-05): название и как показать значение одного прохождения. */
+/** Строки таблицы метрик: название и как показать значение одного прохождения. */
 const METRICS: [string, (m: BotMetrics) => string][] = [
   ["Действий до 1-го ремонта (из них заказов)", (m) => `${m.actionsToFirstRepair} (${m.ordersToFirstRepair})`],
   ["Действий до porch.door (из них заказов)", (m) => `${m.actionsToDoor} (${m.ordersToDoor})`],
@@ -54,7 +54,7 @@ const METRICS: [string, (m: BotMetrics) => string][] = [
   ["Первая неделя: монет в день за заказы", (m) => `${Math.round(m.orderCoinsPerDay)}`],
   ["Первая неделя: покупок энергии в день на заработанные кристаллы", (m) => f1(m.energyBuysPerDay)],
 ];
-/** Строки про игру после финала: в базе, снятой до MECH-03, этих чисел ещё нет. */
+/** Строки про игру после финала: в базе, снятой раньше, этих чисел ещё нет. */
 function after(m: BotMetrics, show: () => string): string { return m.reservePlayedDays === undefined ? "—" : show(); }
 function metricsReport(runs: Record<string, BotMetrics>): string {
   const head = ["", ...SEEDS.map((s) => `сид ${s}`)];
@@ -1837,7 +1837,7 @@ function botRun(seed: number) {
 }
 
 /**
- * Инварианты одного прохождения против базы (MECH-05, MECH-01). Каждая строка таблицы требований,
+ * Инварианты одного прохождения против базы. Каждая строка таблицы требований,
  * у которой есть инвариант, проверяется здесь; тест «проверка метрик бота падает…» портит метрики
  * по одной и следит, чтобы ни одна проверка не пропала.
  */
@@ -1851,13 +1851,13 @@ function checkRun(m: BotMetrics, was: BotMetrics | undefined, at: string) {
   expect(m.actionsToFirstRepair, `${at}: действий до первого ремонта стало больше`).toBeLessThanOrEqual(was!.actionsToFirstRepair);
   expect(m.ordersToDoor, `${at}: заказов до porch.door больше базы больше чем на один`).toBeLessThanOrEqual(was!.ordersToDoor + 1);
   expect(m.actionsToDoor, `${at}: действий до porch.door больше базы больше чем на один заказ`).toBeLessThanOrEqual(was!.actionsToDoor + ONE_ORDER);
-  // Первые минуты (MECH-01): слоты заказов по этапам, панель не пустеет, сундук не раньше первого ремонта и не позже конца главы 1.
+  // Первые минуты: слоты заказов по этапам, панель не пустеет, сундук не раньше первого ремонта и не позже конца главы 1.
   expect([m.slotsStart, m.slotsAfterFirst, m.slotsAfterSecond], `${at}: слоты заказов по этапам`).toEqual([B.ftue.orders.length, ...B.orders.slotUnlock.map((u) => u.slots)]);
   expect(m.ordersMin, `${at}: панель заказов пустела`).toBeGreaterThanOrEqual(1);
   expect(m.firstChestRepairs, `${at}: сундук до первого ремонта`).toBeGreaterThanOrEqual(1);
   expect(m.firstChestRepairs, `${at}: первый сундук позже конца главы 1`).toBeLessThanOrEqual(TASKS.filter((t) => t.chapter === 1).length);
   expect(m.firstChestSec, `${at}: сундук в первые ${QUIET_SEC} секунд`).toBeGreaterThanOrEqual(QUIET_SEC);
-  // Запас контента (MECH-03): после финала бот играет ещё RESERVE_DAYS дней, и в каждый из них выполняет
+  // Запас контента: после финала бот играет ещё RESERVE_DAYS дней, и в каждый из них выполняет
   // хотя бы одну цель: заказ гостей, уровень гостеприимства, задание дня, награду альбома или гонки.
   expect(m.reservePlayedDays, `${at}: после финала цели кончились раньше срока`).toBe(RESERVE_DAYS);
   expect(m.contentReserveDays, `${at}: после финала есть дни без единой выполненной цели`).toBeGreaterThanOrEqual(RESERVE_DAYS);

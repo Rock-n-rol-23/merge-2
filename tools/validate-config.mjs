@@ -1,5 +1,5 @@
 // Проверка конфигов при сборке: схема (ajv) плюс связи между файлами.
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import Ajv from "ajv";
 const read = (p) => JSON.parse(readFileSync(new URL(`../src/${p}`, import.meta.url), "utf8"));
 const b = read("config/balance.json"), story = read("config/story.json"), regions = safe("config/zone-regions.json");
@@ -32,7 +32,7 @@ const schema = {
 const ajv = new Ajv({ allErrors: true, allowUnionTypes: true });
 if (!ajv.validate(schema, b)) for (const e of ajv.errors) errors.push(`balance${e.instancePath} ${e.message}`);
 
-// После финала (MECH-03): огоньки и гостеприимство, гонка заказов, награды альбома, место под следующую главу.
+// После финала: огоньки и гостеприимство, гонка заказов, награды альбома, место под следующую главу.
 const reward = { type: "object", minProperties: 1, properties: { energy: pos, coins: pos, gems: pos, stars: pos, chest: { type: "string" }, noAds: { type: "boolean" } }, additionalProperties: false };
 const byDiff = { type: "object", required: ["easy", "medium", "hard"], properties: { easy: pos, medium: pos, hard: pos }, additionalProperties: false };
 const pair = { type: "array", items: { type: "number", exclusiveMinimum: 0 }, minItems: 2, maxItems: 2 };
@@ -104,7 +104,7 @@ const daily = b.dailyTasks.pool.map((d) => d.id);
 for (const [from, to] of Object.entries(b.dailyTasks.afterFinale)) need(daily.includes(from) && !daily.includes(to.id), `dailyTasks.afterFinale: ${from} → ${to.id}: первого нет в наборе или второе в нём уже есть`);
 need(b.dailyTasks.afterFinale.repair, "dailyTasks.afterFinale: после финала задание на ремонт должно на что-то заменяться");
 
-// Первые минуты (MECH-01). Слоты заказов открываются по ходу сюжета и доходят до orders.slots.
+// Первые минуты. Слоты заказов открываются по ходу сюжета и доходят до orders.slots.
 const steps = b.orders.slotUnlock ?? [], cost = b.chapters.flatMap((c) => c.zones.flatMap((z) => z.tasks.map(([, stars, coins]) => ({ stars, coins: coins ?? 0 }))));
 steps.forEach((u, k) => {
   need(tasks.includes(u.after), `orders.slotUnlock: нет задачи ${u.after}`);
@@ -138,6 +138,14 @@ for (const k of Object.keys(ru)) need(k in en, `en: нет ключа ${k}`);
 for (const k of Object.keys(en)) need(k in ru, `ru: нет ключа ${k}`);
 for (const d of [ru, en]) for (const [k, v] of Object.entries(d)) if (k.startsWith("story.")) need([...v].length <= 90, `${k}: длиннее 90 знаков`);
 if (regions) for (const t of tasks) { const [z, o] = t.split("."); const r = regions[z]?.[o]; need(r && [r, ...(r.also ?? [])].every((q) => [q.x, q.y, q.rx, q.ry].every((v) => v >= 0 && v <= 1)), `zone-regions: нет области ${t}`); }
+
+// Строки интерфейса и код сходятся в обе стороны: опечатка в ключе показала бы игроку сам ключ, а забытую строку
+// переводили бы зря. Составные ключи (`gen.${id}`) подходят по началу и концу.
+const ui = Object.keys(safe("i18n/ui.ru.json") ?? {}), src = new URL("../src/", import.meta.url), heads = new Set(ui.map((k) => k.split(".")[0]));
+const code = readdirSync(src, { recursive: true }).filter((f) => f.endsWith(".ts")).map((f) => readFileSync(new URL(f.replaceAll("\\", "/"), src), "utf8")).join("\n");
+const said = new Set([...code.matchAll(/["'`]([a-z]+(?:\.[a-zA-Z0-9]+)+)["'`]/g)].map((m) => m[1])), made = [...code.matchAll(/`([a-zA-Z]+\.[a-zA-Z.]*)\$\{[^}]*\}([a-zA-Z.]*)`/g)];
+for (const k of ui) need(said.has(k) || made.some(([, a, z]) => k.startsWith(a) && k.endsWith(z)), `ui: строка ${k} нигде не показана — покажите её или удалите`);
+for (const k of said) need(!heads.has(k.split(".")[0]) || k in ru, `ui: код показывает ${k}, а такой строки нет`);
 
 if (errors.length) { console.error(`Конфиги: ${errors.length} ошибок\n- ` + errors.slice(0, 40).join("\n- ")); process.exit(1); }
 if (drafts.length) console.log(withDrafts ? `Заготовки глав проверены как включённые: ${drafts.join(", ")}` : `Заготовки глав (в игру не входят): ${drafts.join(", ")}`);
