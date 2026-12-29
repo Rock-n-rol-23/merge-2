@@ -17,10 +17,10 @@ const ONE_ORDER = 2 ** B.orders.easy.levels[1]!;
 /** Столько секунд с начала игры сундук не должен появляться: он отвлёк бы от первого ремонта. */
 const QUIET_SEC = 90;
 /**
- * Доля времени без генератора считается выросшей, если прибавила больше одного процентного пункта.
+ * Доля времени без генератора считается выросшей, если прибавила больше 0,2 процентного пункта.
  * Меньшие сдвиги — шум от числа сессий: после ступеней заказов было 0,3 % → 0,4 % без единой правки генераторов.
  */
-const SHARE_STEP = 0.01;
+const SHARE_STEP = 0.002;
 /**
  * Монеты за заказы и покупки энергии сравниваются с базой в среднем по сидам и в обе стороны: молча не должно стать ни
  * строже, ни щедрее. Запасы — по замеру на 300 сидах: дальше 12 % по монетам и 6 % по покупкам энергии уходит среднее
@@ -201,8 +201,9 @@ describe("продажа и отмена", () => {
       ["подарок", () => { g.s.pending = [{ uid: 900, id: "chest:wood" }]; return g.placePending(); }],
       ["из хранилища", () => { g.s.storage.items = [{ uid: 901, id: "sea.1" }]; return g.takeOut(0); }],
       ["покупка", () => g.buyOffer(g.s.daily.offers.findIndex((o) => !o.sold))],
+      ["ячейка хранилища", () => g.buySlot()], ["новая витрина за монеты", () => g.refreshOffers("coins")],
     ];
-    for (const [name, act] of acts) { full(); expect(act(), name).toBe(true); expect(g.undoLeft, name).toBe(0); expect(g.s.board.every((c) => c.p), name).toBe(true); }
+    for (const [name, act] of acts) { full(); expect(act(), name).toBe(true); expect(g.undoLeft, name).toBe(0); if (name !== "ячейка хранилища" && name !== "новая витрина за монеты") expect(g.s.board.every((c) => c.p), name).toBe(true); }
     // Награда заняла последнюю клетку сама, без действия игрока: вернуть некуда, и дело не в монетах.
     const why = () => { said.length = 0; expect(g.undo()).toBe(false); return said.join(); };
     full(); put(g, 3, "coins.1"); expect(why()).toBe("toast.boardFull");
@@ -976,7 +977,19 @@ describe("сохранение", () => {
       // На компьютере никто ничего не делал: открыли, прошёл час, наступил новый день — копия остаётся старой.
       const idle = new Game(structuredClone(start.s), () => clock.t + 30 * 3600e3); for (let i = 0; i < 5; i++) idle.tick();
       expect([what, idle.s.turns, pickSave(idle.s, phone.s) === phone.s]).toEqual([what, was, true]);
+      // На компьютере стучали по ящику без энергии: отказ — не ход, ремонт и подарки с телефона он не перевесит.
+      const deaf = twin(); deaf.s.wallet.energy = 0; deaf.s.energyAt = clock.t; const box = deaf.s.board.findIndex((c) => c.p?.id === "gen:toolbox"); delete deaf.s.board[box]!.p!.readyAt; deaf.s.board[box]!.p!.charges = 9;
+      for (let i = 0; i < 9; i++) expect(deaf.tapGenerator(box)).toBe(false);
+      expect([what, deaf.s.stats.energyEmpty > 0, deaf.s.turns, pickSave(deaf.s, phone.s) === phone.s]).toEqual([what, true, was, true]);
     }
+  });
+  it("досмотренный ролик оплачен целиком: удвоенная коробка у потолка энергии и пузырь, который уже лопнул", () => {
+    const { g } = game(6); g.s.ftue = { step: 7, done: true }; g.tick(); expect(g.claimBox()).toBe(true);
+    g.s.wallet.energy = B.energy.hardCap - 5; expect(g.doubleBox()).toBe(true); expect(g.s.wallet.energy).toBe(B.energy.hardCap - 5 + B.dailyBox.energy!);
+    const was = g.s.turns, have = () => g.s.board.filter((c) => c.p?.id === "tools.5" && !c.p.bubbleUntil).length + g.s.pending.filter((p) => p.id === "tools.5").length;
+    expect(have()).toBe(0); g.owed("tools.5"); expect([have(), g.s.pending.length, g.s.turns > was]).toEqual([1, 0, true]);
+    // Поле занято: предмет ждёт в очереди подарков.
+    g.s.board.forEach((c) => { if (!c.s && !c.p) c.p = { uid: ++g.s.uidSeq, id: "sea.1" }; }); g.owed("tools.5"); expect([have(), g.s.pending.length]).toEqual([2, 1]);
   });
   it("ходы считаются и у сохранений до 0.2.0, а испорченный счётчик их не отнимает", () => {
     const now = 1_797_800_000_000; expect(game(1).g.s.turns).toBe(0); // начало игры — ещё не ход

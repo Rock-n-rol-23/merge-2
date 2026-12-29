@@ -14,7 +14,7 @@ const SEC = 1000, HOUR = 3600 * SEC, DAY = 24 * HOUR;
 const WHO: CharacterId[] = ["mark", "vera", "alice", "vera", "mark"];
 
 /** За что энергию выдают целиком, даже выше потолка: покупка, конец главы, два задания дня, досмотренный ролик. */
-const WHOLE = new Set(["iap", "chapter", "daily_milestone", "rewarded"]);
+const WHOLE = new Set(["iap", "chapter", "daily_milestone", "rewarded", "daily_box_x2"]);
 export const dayKey = (ms: number) => {
   const d = new Date(ms);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -452,6 +452,9 @@ export class Game {
     return true;
   }
 
+  /** Ролик за пузырь досмотрен, а пузыря уже нет: предмет приходит всё равно, на поле или в очередь подарков. */
+  owed(id: string) { this.give(this.make(id)); this.commit(); }
+
   // ───────── генераторы ─────────
 
   genCap(p: Piece): number {
@@ -501,7 +504,7 @@ export class Game {
       const calm = this.s.ftue.done && this.now - this.s.stats.firstSeenAt >= (B.shop.products.starter!.offerAfterHours ?? 0) * 3600 * SEC;
       if (calm && !this.s.purchases.starter && !this.s.purchases.starterOfferAt) this.s.purchases.starterOfferAt = this.now;
       this.emit({ t: "gen", index: i, piece: p, state: "noEnergy" });
-      this.commit();
+      this.commit(false); // отказ — не ход: иначе пустые нажатия перевесили бы ходы с другого устройства
       return false;
     }
     this.clearUndo();
@@ -733,6 +736,7 @@ export class Game {
   buySlot(): boolean {
     const price = this.slotPrice();
     if (!price || !this.spend(price.cur, price.n, "storage")) return false;
+    this.clearUndo();
     this.s.storage.slots++;
     this.emit({ t: "storage" });
     this.commit();
@@ -1298,6 +1302,7 @@ export class Game {
   refreshOffers(how: "ad" | "coins"): boolean {
     this.tick();
     if (how === "ad" ? this.s.daily.shopRefreshes > 0 : !this.spend("coins", B.shop.refreshCoins, "shop_refresh")) return false;
+    this.clearUndo();
     this.s.daily.shopRefreshes++;
     this.rollOffers();
     this.emit({ t: "daily" });

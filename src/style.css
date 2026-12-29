@@ -58,7 +58,7 @@ h1,h2,h3,p{margin:0}h1,h2,h3{font-weight:900;line-height:1.1;text-wrap:balance}s
 .round{position:relative;flex:none;width:44px;height:44px;display:grid;place-items:center}.round .ic{width:38px;height:38px}
 /* гонка заказов: флажок на кружке уровня, он открывает задания */
 .level{position:relative}.level .mark{display:none;position:absolute;right:-4px;bottom:-5px;width:22px;height:22px}.racing .mark{display:block}
-button:active:not(:disabled){transform:scale(.95)}.chip:active,.level:active{transform:none}
+button:active:not(:disabled,[aria-disabled=true]){transform:scale(.95)}.chip:active,.level:active{transform:none}
 button{transition:transform .1s var(--out)}
 
 /* заказы: вся карточка — кнопка */
@@ -99,7 +99,7 @@ button{transition:transform .1s var(--out)}
 .nav[data-n]:not([data-n=""])::after{content:attr(data-n);position:absolute;right:-3px;top:-6px;min-width:22px;height:22px;border-radius:11px;background:var(--paper);color:var(--ink);font-size:14px;line-height:22px;text-align:center;box-shadow:0 0 0 1.5px var(--walnut)}
 .dotted::before,.dot{content:"";position:absolute;right:-2px;top:-4px;width:14px;height:14px;border-radius:50%;background:var(--coral);box-shadow:0 0 0 2px var(--paper)}.off{filter:grayscale(.8) brightness(.9)}
 .card{flex:1;min-width:0;display:flex;align-items:center;gap:5px;padding:0 5px;border-radius:14px;background:var(--paper);box-shadow:inset 0 0 0 1.5px #c9a878}
-.card{container-type:inline-size}.card .pic{width:38px;height:38px}@container (max-width:235px){[data-mode=portrait] .card .pic,[data-mode=portrait] .mini.roomy{display:none}[data-mode=portrait] .card .txt{padding-left:5px}}@container (max-width:300px){[data-mode=portrait] .focus .card .pic{display:none}}@container (max-width:262px){[data-mode=portrait] .card .w{display:none}}[data-mode=portrait] .focus :is(.n-storage,.n-shop){display:none}
+.card{container-type:inline-size}.card .pic{width:38px;height:38px}.pic.none{display:none}@container (max-width:235px){[data-mode=portrait] .card .pic,[data-mode=portrait] .mini.roomy{display:none}[data-mode=portrait] .card .txt{padding-left:5px}}@container (max-width:300px){[data-mode=portrait] .focus .card .pic{display:none}}@container (max-width:262px){[data-mode=portrait] .card .w{display:none}}[data-mode=portrait] .focus :is(.n-storage,.n-shop){display:none}
 .coach{display:flex;align-items:center;gap:8px;width:100%}.coach p{flex:1;min-width:0;font-size:15px;line-height:1.15;text-wrap:pretty;hyphens:auto;overflow-wrap:break-word}.ask{flex:none;width:44px;height:44px;border-radius:50%;background:#d3ebe6;box-shadow:0 2px 0 #8fc0b8;font-size:22px;font-weight:900}.learn :is(.n-storage,.n-shop){display:none}
 .card .txt.tight{min-width:96px}.tight small{letter-spacing:-.035em}.hint{color:var(--ink2);text-align:center}.txt.free small{white-space:normal}[data-mode=portrait] .soft{font-size:0}.btns{display:contents}.btns:empty{display:none}
 /* Рядом с двумя кнопками встало «Вернуть»: уступает подпись, а не кнопки — «Вернуть» всегда целиком в карточке. */
@@ -147,7 +147,7 @@ button{transition:transform .1s var(--out)}
 /* кнопки и окна */
 .btn{min-height:46px;padding:6px 14px;border-radius:14px;background:#ecd6b0;display:inline-flex;align-items:center;justify-content:center;gap:5px;font-weight:900;font-size:16px;box-shadow:0 3px 0 #c9a878}
 .btn.cta{background:var(--coral-d);color:#fff;box-shadow:0 3px 0 #8d3826}.btn.ad{background:#d3ebe6;box-shadow:0 3px 0 #8fc0b8}.btn.gem{background:#e5daf6;box-shadow:0 3px 0 #b7a0df}.btn.ghost{background:none;box-shadow:inset 0 0 0 2px #c9a878}
-.btn:disabled{opacity:.5;cursor:default}.btn.wide{width:100%}
+.btn:is(:disabled,[aria-disabled=true]){opacity:.5;cursor:default}.btn.wide{width:100%}
 .modal{inset:0;z-index:6;display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);place-items:center;padding:14px}
 .scrim{position:absolute;inset:0;background:#3b2a1e8c;animation:fade .18s}
 .win{position:relative;width:min(100%,430px);max-height:100%;display:flex;flex-direction:column;border-radius:24px;background:var(--cream);box-shadow:0 0 0 4px var(--walnut),0 0 0 5.5px #c99a63,0 16px 40px #3b2a1e80;outline:0;animation:rise .24s var(--spring)}
@@ -216,19 +216,24 @@ button{transition:transform .1s var(--out)}
 [data-mode=wide] .dialog{padding-left:20%;padding-right:20%}[data-mode=wide] .dialog.night{padding-left:34%;padding-right:6%}
 /* Узкая колонка: значок энергии мельче, чтобы трёхзначное число не упиралось в край. */
 [data-mode=wide] .hud{container-type:inline-size}@container (max-width:182px){[data-mode=wide] .chip.energy{padding-right:4px}[data-mode=wide] .chip.energy .ic{width:24px;height:24px}}@container (max-width:161px){[data-mode=wide] .chip.energy .ic{width:21px}[data-mode=wide] .chip.energy .num{letter-spacing:-.03em}}
-/* планшет на боку и компьютер: заказы списком сверху, справа карточка, картинка усадьбы и кнопки */
+/* планшет на боку и компьютер: слева заказы, справа карточка, картинка усадьбы и кнопки; обе колонки заняты сверху донизу */
 .desk [data-mode=wide] .hud{padding:0}
 .desk [data-mode=wide] .orders{justify-content:flex-start;gap:8px;padding:6px 0 0}
-.desk [data-mode=wide] .order{flex:0 1 116px;max-height:116px}.desk [data-mode=wide] .want{max-height:58px}
-.desk [data-mode=wide] .bottom{container-type:inline-size;display:grid;grid-template:auto 1fr auto auto/minmax(0,1fr) minmax(0,1fr);gap:10px;padding:0}
-/* карточка в два ряда: картинка с названием, под ними кнопки во всю ширину */
-.desk [data-mode=wide] .card{grid-area:1/1/2/3;min-height:128px;gap:7px 6px}.desk [data-mode=wide] .card .pic{width:54px;height:54px}.desk [data-mode=wide] .card .txt{flex-basis:calc(100% - 62px)}@container (min-width:210px){.desk [data-mode=wide] .card .txt b{font-size:16px}}
-.desk [data-mode=wide] .n-manor{grid-area:2/1/4/3;align-self:end;width:auto;height:min(100%,116cqw);justify-content:flex-end;box-shadow:0 0 0 3px var(--walnut),0 3px 0 3px var(--dark)}
+.desk [data-mode=wide] .order{container-type:size;flex:1 1 0;max-height:min(270px,calc(100% - 6px))}.desk [data-mode=wide] .want{max-height:58px}
+/* высокая карточка заказа: портрет стоит на строке награды, предметы столбиком справа */
+@container (min-height:165px){.desk [data-mode=wide] .who{top:auto;bottom:34px;width:62%;height:calc(100% - 40px);max-width:none;object-position:left bottom}.desk [data-mode=wide] .wants{flex-direction:column;align-items:flex-end;justify-content:center;gap:4px;padding:8px 10px 6px 50%}.desk [data-mode=wide] .want{flex:0 1 44cqw;width:auto;height:auto;min-height:0;max-height:none;margin:0}
+.desk [data-mode=wide] :is(.reward,.go){height:34px;font-size:17px}.desk [data-mode=wide] .ttl{bottom:7px;font-size:15px}.desk [data-mode=wide] .tick{width:26px!important;height:26px!important}.desk [data-mode=wide] .tip .wants{align-items:center;padding:8px}}
+.desk [data-mode=wide] .bottom{container-type:inline-size;display:grid;grid-template:minmax(min-content,3fr) minmax(0,5fr) auto/minmax(0,1fr) minmax(0,1fr);gap:10px;padding:0}
+/* карточка столбиком: картинка берёт всё свободное место, под ней название и кнопки во всю ширину */
+.desk [data-mode=wide] .card{grid-area:1/1/2/3;flex-direction:column;flex-wrap:nowrap;min-height:128px;gap:6px;padding:10px 8px}.desk [data-mode=wide] .card>.pic{flex:1 1 0;width:auto;height:auto;min-height:48px;max-height:min(62cqw,150px);aspect-ratio:1}.desk [data-mode=wide] .pic.none{display:block;flex:none;height:min(38cqw,84px);opacity:.75}.desk [data-mode=wide] .card>:is(.txt,.btns:not(:empty),.hint){flex:none;width:100%;text-align:center}.desk [data-mode=wide] .card .txt b{font-size:17px}
+/* подсказка обучения — тоже столбиком: слова целиком и по центру, под ними «?» */
+.desk [data-mode=wide] .coach{flex-direction:column;justify-content:center;gap:14px;height:100%}.desk [data-mode=wide] .coach p{flex:none;width:100%;font-size:18px;line-height:1.25;text-align:center;text-wrap:balance;hyphens:manual}
+.desk [data-mode=wide] .n-manor{grid-area:2/1/3/3;width:auto;height:100%;justify-content:flex-end;box-shadow:0 0 0 3px var(--walnut),0 3px 0 3px var(--dark)}
 .desk [data-mode=wide] .n-manor>.place{transition:opacity .8s}
 .desk [data-mode=wide] .n-manor>.ic{display:none}
 .desk [data-mode=wide] .n-manor>span{position:relative;align-self:stretch;padding:26px 10px 10px;border-radius:0 0 14px 14px;background:linear-gradient(#3b2a1e00,#3b2a1ed9 62%);font-size:18px;font-weight:900;letter-spacing:0;text-align:center}
 .desk [data-mode=wide] .n-manor.ready{box-shadow:0 0 0 3px var(--coral),0 3px 0 3px var(--coral-d)}.desk [data-mode=wide] .n-manor.ready>span{background:linear-gradient(#b94f3900,#b94f39e6 62%)}
 .desk [data-mode=wide] .n-manor .stars{right:8px;top:8px;height:28px;font-size:16px;padding:0 9px 0 1px}.desk [data-mode=wide] .n-manor .stars .ic{display:block}
-.desk [data-mode=wide] :is(.n-storage,.n-shop){grid-row:4;width:auto;height:66px}.desk [data-mode=wide] :is(.n-storage,.n-shop)>.ic{margin:-2px 0 -1px}.desk [data-mode=wide] :is(.n-storage,.n-shop)>span{display:block}
+.desk [data-mode=wide] :is(.n-storage,.n-shop){grid-row:3;width:auto;height:66px}.desk [data-mode=wide] :is(.n-storage,.n-shop)>.ic{margin:-2px 0 -1px}.desk [data-mode=wide] :is(.n-storage,.n-shop)>span{display:block}
 .calm *{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 @media (prefers-reduced-motion:reduce){.nav.ready>.stars,.nav[aria-busy]>*,:is(.btn,.mini,.zone)[aria-busy],.more,.nudge .go{animation:none}}

@@ -74,14 +74,15 @@ export class Windows {
     this.kind = kind; this.openedAt = performance.now(); this.touch = false; this.lock.till = 0;
     this.render = () => {
       const scroll = this.body.querySelector(".scroll")?.scrollTop ?? 0;
-      const act = document.activeElement, focus = act && this.body.contains(act) ? [...this.body.querySelectorAll("button")].indexOf(act as HTMLButtonElement) : -1;
+      const act = document.activeElement, focus = act && this.body.contains(act) ? [...this.body.querySelectorAll("button")].indexOf(act as HTMLButtonElement) : -1, video = !!act?.matches(".ad");
       const sc = el("div", { class: "scroll" }, ...views[kind]().filter((x): x is Node => !!x));
       this.body.className = `win w-${kind}`;
       this.body.setAttribute("aria-label", titles[kind]());
       this.body.replaceChildren(el("h2", {}, titles[kind]()), el("button", { class: "x", "aria-label": t("win.close"), onclick: () => this.close() }, icon("close")), sc);
       if (focus >= 0) { // С клавиатуры иначе не дойти до товаров. Купленный товар гаснет и фокус не примет: берём соседний.
-        const all = [...this.body.querySelectorAll("button")];
-        (all.slice(focus).find((b) => !b.disabled) ?? all.filter((b) => !b.disabled).at(-1))?.focus({ preventScroll: true });
+        const all = [...this.body.querySelectorAll("button")], next = all.slice(focus).find((b) => !b.disabled) ?? all.filter((b) => !b.disabled).at(-1);
+        // Кнопки ролика больше нет: фокус уходит окну, а не платному соседу — лишний пробел после ролика ничего не купит.
+        (video && !next?.matches(".ad") ? this.body : next)?.focus({ preventScroll: true });
       }
       if (scroll) { sc.scrollTop = scroll; requestAnimationFrame(() => requestAnimationFrame(() => { this.scrolledAt = -1e9; })); } // это прокрутил не игрок
     };
@@ -126,9 +127,14 @@ export class Windows {
     return el("button", { class: `btn ${cls}`, disabled, onclick: this.once(act) }, ...label);
   }
   private adBtn(placement: string, label: string, act: () => void, disabled = false, cls = "") { // act помнит, что было до ролика
-    const wait = this.h.adWaits();
-    return this.btn([icon("video"), wait ? t("ad.wait") : label], () => { void this.h.ad(placement, act).then(() => this.refresh()); }, `ad ${cls}`, disabled || wait);
+    // Ролик открывается: кнопка бледнеет и не нажимается, но не гаснет — погасшая отдала бы фокус платной соседке.
+    const wait = this.h.adWaits(), b = this.btn([icon("video"), wait ? t("ad.wait") : label], () => { if (!this.h.adWaits()) void this.h.ad(placement, act).then(() => this.refresh()); }, `ad ${cls}`, disabled);
+    if (wait) b.setAttribute("aria-disabled", "true");
+    return b;
   }
+  /** Окно энергии перерисовывается раз в секунду, а портрет в нём один и тот же: новый каждый раз не успевал бы дождаться картинки. */
+  private faces = new Map<string, HTMLElement>();
+  private face(who: keyof typeof MOOD) { return this.faces.get(who) ?? this.faces.set(who, portrait(who, MOOD[who], "", true)).get(who)!; }
   private rewards(r: Reward) { return rewards(r, this.g.guestsOpen()); }
 
   // ───────── окна ─────────
@@ -143,7 +149,7 @@ export class Windows {
     const wait = el("div", { class: "opt" }, this.btn([t(full ? "energy.ok" : "energy.wait")], () => this.close(), ad && !adWhy ? "wide" : "cta wide"));
     return [el("div", { class: "now" },
       el("div", { class: "hero" }, icon("energy", "big"), el("b", { class: "huge" }, `${w.energy}`), el("p", {}, full ? t("energy.isFull") : t("energy.next", { t: fmtTime(g.energyNextIn()) })), !full && el("p", { class: "dim" }, t("energy.full", { t: fmtTime(g.energyFullIn()) }))),
-      near && el("p", { class: "goal" }, portrait(near.who, MOOD[near.who]), t("energy.goal", { who: t(`char.${near.who}`), n: near.left }))),
+      near && el("p", { class: "goal" }, this.face(near.who), t("energy.goal", { who: t(`char.${near.who}`), n: near.left }))),
       // Три выбора видны всегда: ролик, подождать, кристаллы. Недоступный серый и с причиной. Главный — ролик, без него — «подождать».
       el("div", { class: "opts" }, ad && !adWhy ? ad : null, wait, ad && adWhy ? ad : null,
       el("div", { class: "opt" }, this.btn([t("energy.buy", { n: B.energy.gemAmount }), icon("gem"), String(price)], () => { if (!g.buyEnergy()) this.h.toast("toast.noGems"); }, "gem wide", !!gemWhy), gemWhy ? el("small", {}, gemWhy) : null)),
@@ -308,7 +314,8 @@ export function itemCard(g: Game, i: number, act: { do(name: string, e: Event): 
     return el("button", { class: `mini ${cls}`, disabled: wait, "aria-busy": wait ? "true" : undefined, "aria-label": wait ? t("ad.wait") : undefined, onclick: (e) => act.do(name, e) }, el("span", {}, label), ic ? el("span", { class: "cost" }, icon(ic), n ? String(n) : null) : null);
   };
   // Рядом с «Вернуть» на телефоне стоя подсказке нет места: soft её прячет.
-  if (!p || c.s === 3 || c.s === 2) return [el("span", { class: slot ? "hint grow soft" : "hint grow" }, t(c?.s === 3 ? "toast.locked" : c?.s === 2 ? "toast.crate" : "card.empty")), undo ? el("span", { class: "btns" }, b("undo", t("card.undo"), "back", undefined, "undo")) : null];
+  // В просторной колонке пустая карточка не голая: рука, замок или ящик. На телефоне картинки нет.
+  if (!p || c.s === 3 || c.s === 2) return [item(c?.s === 3 ? "lock" : c?.s === 2 ? "crate" : "hand", "pic none"), el("span", { class: slot ? "hint grow soft" : "hint grow" }, t(c?.s === 3 ? "toast.locked" : c?.s === 2 ? "toast.crate" : "card.empty")), undo ? el("span", { class: "btns" }, b("undo", t("card.undo"), "back", undefined, "undo")) : null];
   const now = g.now;
   let name = pieceName(p.id), sub: string | Node = "";
   const btns: (Node | null)[] = [];

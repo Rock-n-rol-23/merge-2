@@ -60,6 +60,11 @@ export class Hud {
     this.root = el("header", { class: "hud" }, this.ring, e.root, c.root, m.root, (this.menu = el("button", { class: "round", "aria-label": t("hud.menu"), onclick: on.menu }, icon("settings"))));
     this.update(false);
   }
+  /** Сменился язык: подписи для экранного диктора. */
+  relabel() {
+    for (const cur of ["energy", "coins", "gems"]) this.root.querySelector(`.${cur}`)!.setAttribute("aria-label", t(`hud.${cur}`));
+    this.menu.setAttribute("aria-label", t("hud.menu"));
+  }
   update(reduced: boolean) {
     const s = this.g.s, need = xpForLevel(s.player.level);
     this.level.textContent = String(s.player.level);
@@ -89,9 +94,11 @@ export class OrdersBar {
   get ready() { return [...this.cards.values()].find((c) => c.el.classList.contains("ready"))?.el; }
   update(reduced: boolean) {
     const now = this.g.now, list = this.g.s.orders, keep = new Set(list.map((o) => o.id));
-    for (const [id, c] of this.cards) if (!keep.has(id)) {
-      this.cards.delete(id);
-      const n = c.el; n.inert = true;
+    // Место сданного заказа сразу занимает новый или подсказка. Сданная карточка тает там, где стояла, и соседних не раздвигает.
+    const tip = this.tipDue(), gone = [...this.cards].filter(([id]) => !keep.has(id)).map(([id, { el: n, o }]) => ({ id, n, box: (tip || list.some((x) => x.slot === o.slot)) && [n.offsetLeft, n.offsetTop, n.offsetWidth, n.offsetHeight] }));
+    for (const { id, n, box } of gone) {
+      this.cards.delete(id); n.inert = true;
+      if (box) n.style.cssText = `position:absolute;margin:0;left:${box[0]}px;top:${box[1]}px;width:${box[2]}px;height:${box[3]}px`;
       if (reduced) n.remove();
       else void n.animate([{ opacity: 1, transform: "scale(1)" }, { opacity: 0, transform: "scale(.86)" }], { duration: 170, easing: "ease-in", fill: "forwards" }).finished.then(() => n.remove(), () => n.remove());
     }
@@ -117,7 +124,7 @@ export class OrdersBar {
         c.el.classList.toggle("ready", !!cells);
         c.el.setAttribute("aria-label", `${o.items.map(pieceName).join(", ")}. ${cells ? t("order.deliver") : ""}`);
         c.el.replaceChildren(
-          portrait(o.who, MOOD[o.who], "who"),
+          c.el.querySelector(".who") ?? portrait(o.who, MOOD[o.who], "who"),
           el("span", { class: "wants" }, ...o.items.map((id, i) => el("span", { class: have[i] ? "want have" : "want" }, item(id), have[i] && icon("check", "tick")))),
           cells ? el("span", { class: "go" }, el("span", { class: "word" }, t("order.deliver")), prize && icon(prize), prize && el("span", { class: "cnt" }, String(count))) : reward,
         );
@@ -141,9 +148,9 @@ export class OrdersBar {
    * Обучающий заказ сдан, а первый ремонт ещё впереди: новых заказов пока нет, и свободное место
    * на панели занимает подсказка. Она ведёт туда же, куда кнопка «Усадьба».
    */
+  private tipDue() { return !this.g.orderSlots() && this.g.s.orders.length < B.ftue.orders.length && this.g.canRepair(); }
   private repairTip(reduced: boolean) {
-    const s = this.g.s, show = !this.g.orderSlots() && s.orders.length < B.ftue.orders.length && this.g.canRepair();
-    if (!show) { this.tip?.remove(); this.tip = null; return; }
+    if (!this.tipDue()) { this.tip?.remove(); this.tip = null; return; }
     if (this.tip?.isConnected) return;
     // Подсказка встаёт на место сданного заказа: второе касание той же карточки ещё не значит «в усадьбу».
     const born = performance.now();

@@ -24,23 +24,25 @@ export const item = (id: string, cls = "") => el("i", { class: `ic ${cls}`, styl
  */
 export const reask = (n: HTMLImageElement) => {
   if (n.complete && n.naturalWidth) return;
-  const [src] = n.src.split("?"), no = Number(n.dataset.no ?? 0) + 1;
-  n.dataset.no = String(no);
+  const [src = "", own] = n.src.split("?"), last = tries.get(src) ?? 0, no = last > Number(own ?? 0) ? last : last + 1;
+  tries.set(src, no);
   n.style.visibility = ""; n.src = `${src}?${no}`;
 };
+/** Каким запросом картинку просили в последний раз. Реплики и карточки сменяются, а новый портрет сразу берёт этот адрес, а не битый. */
+const tries = new Map<string, number>();
 /**
  * Картинка, которая добивается своего сама. Не загрузилась — её место пустое, а не рамка с битой картинкой, и через 3
  * секунды она просит себя снова, потом через 6 и так далее, но не реже раза в минуту. Молчит дольше 8 секунд — запрос
  * повис, его бросают; на медленной сети следующему дают вдвое больше. kept — узел ещё вернётся на экран, даже если его сняли.
  */
 const picture = (src: string, cls: string, kept = false) => {
-  let pause = 3000, patience = 8000, timer = 0;
+  let pause = 3000, patience = 8000, timer = 0; const no = tries.get(new URL(src, document.baseURI).href);
   const later = (ms: number) => { clearTimeout(timer); timer = window.setTimeout(ask, ms); };
   const ask = () => {
     if ((n.complete && n.naturalWidth) || !(kept || n.isConnected)) return;
     reask(n); patience = Math.min(patience * 2, 120_000); later(patience);
   };
-  const n = el("img", { class: cls, src, alt: "", draggable: "false", onerror: () => {
+  const n = el("img", { class: cls, src: no ? `${src}?${no}` : src, alt: "", draggable: "false", onerror: () => {
     n.style.visibility = "hidden";
     later(pause); pause = Math.min(pause * 2, 60_000);
   } });
@@ -48,7 +50,7 @@ const picture = (src: string, cls: string, kept = false) => {
   return n;
 };
 /** Портрет персонажа. */
-export const portrait = (who: string, mood: string, cls = "") => picture(ASSET(`portraits/${who}_${mood}.webp`), cls);
+export const portrait = (who: string, mood: string, cls = "", kept = false) => picture(ASSET(`portraits/${who}_${mood}.webp`), cls, kept);
 /** Картинка места на кнопке. */
 export const place = (src: string) => picture(src, "place", true);
 /** Центр элемента в координатах фрейма до увеличения: там же рисует холст. */
@@ -121,6 +123,22 @@ export const holding = (root: HTMLElement, released: () => void) => {
   root.addEventListener("click", () => { clearTimeout(timer); s.held = false; }, true);
   for (const k of ["pointerup", "pointercancel"] as const) addEventListener(k, () => { if (!s.held) return; clearTimeout(timer); timer = window.setTimeout(() => { s.held = false; released(); }, 120); });
   return s;
+};
+/**
+ * Изменились одни цифры — меняем их на месте. Карточка с таймером обновляется каждую секунду, и новая кнопка каждый раз
+ * теряла бы фокус, а щелчок на занятом телефоне приходился бы в уже снятую. false — это другая карточка, её собирают заново.
+ */
+export const retime = (root: HTMLElement, kids: Node[]): boolean => {
+  const next = el("div", {}, ...kids), shape = (n: HTMLElement) => n.innerHTML.replace(/\d+/g, "0");
+  if (shape(root) !== shape(next)) return false;
+  const nodes = (n: HTMLElement) => { const w = document.createTreeWalker(n, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT), out: Node[] = []; while (w.nextNode()) out.push(w.currentNode); return out; };
+  const fresh = nodes(next);
+  nodes(root).forEach((n, i) => {
+    const f = fresh[i]!;
+    if (n instanceof Element) for (const a of (f as Element).attributes) { if (n.getAttribute(a.name) !== a.value) n.setAttribute(a.name, a.value); }
+    else if (n.nodeValue !== f.nodeValue) n.nodeValue = f.nodeValue;
+  });
+  return true;
 };
 const pulsed = new WeakMap<Element, { at: number; a: Animation }>();
 /**

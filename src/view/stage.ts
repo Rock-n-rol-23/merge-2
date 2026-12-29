@@ -13,9 +13,10 @@ export class Atlas {
   private lights = new Map<string, Texture>();
   private constructor(readonly json: AtlasJson, private base: Texture, readonly url: string) {}
   static async load(name: string): Promise<Atlas> {
-    const json = (await (await fetch(ASSET(`atlas/${name}.json`))).json()) as AtlasJson;
-    let url = ASSET(`atlas/${json.image}`), base: Texture;
-    try { base = await loadTexture(url); } catch { url = ASSET(`atlas/${json.fallback}`); base = await loadTexture(url); }
+    // Список и картинка обязаны быть из одной сборки, а браузер держит прежние файлы ещё минут десять: в адресе версия игры.
+    const at = (file: string) => ASSET(`atlas/${file}?v=${__VERSION__}`), json = (await (await fetch(at(`${name}.json`))).json()) as AtlasJson;
+    let url = at(json.image), base: Texture;
+    try { base = await loadTexture(url); } catch { url = at(json.fallback); base = await loadTexture(url); }
     return new Atlas(json, base, url);
   }
   has(frame: string) { return frame in this.json.frames; }
