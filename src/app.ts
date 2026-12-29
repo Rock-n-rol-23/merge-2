@@ -186,6 +186,10 @@ export class App {
     document.body.classList.toggle("air", L.air > 0);
     // Просторные колонки по бокам от поля: заказы списком, плитка усадьбы с картинкой.
     document.body.classList.toggle("desk", L.air > 0 && L.mode === "wide" && L.orders.w >= DESK_COL);
+    // Места главы показаны картинками: столбиком, когда панель сбоку и высокая, иначе в ряд. На низком телефоне стоя высоты нет — там строка вкладок.
+    const side = L.mode === "wide";
+    this.frame.classList.toggle("pics", side || L.panel.h >= 240);
+    this.frame.classList.toggle("stack", side && L.panel.h >= 480);
     this.scenery(L);
     put(this.hud.root, L.hud); put(this.orders.root, L.orders); put(this.hit, L.board); put(this.bottom, L.bottom);
     put(this.head, L.mode === "wide" ? { x: L.panel.x, y: L.panel.y + 48, w: L.panel.w, h: 58 } : { x: 0, y: L.hud.y + L.hud.h, w: L.frame.w, h: L.scene.y - L.hud.y - L.hud.h - 4 });
@@ -598,11 +602,17 @@ export class App {
       el("button", { class: "round", "aria-label": t("nav.board"), onclick: () => { this.audio.ui(); this.goBoard(); } }, icon("back")),
       el("div", { class: "grow" }, el("small", {}, `${t("manor.chapter", { n: chapter.id })}. ${t(`chapter.${chapter.id}.title`)}`), el("h1", {}, t(`zone.${this.viewZone}`))),
       el("span", { class: "purse" }, icon(next ? "star" : "lights"), el("b", {}, String(next ? g.s.wallet.stars : g.s.wallet.lights))));
-    const strip = el("div", { class: "zones" }, ...chapter.zones.map((z) => {
-      const zt = TASKS.filter((x) => x.zone === z.id), n = zt.filter((x) => g.s.manor.done.includes(x.id)).length, open = n > 0 || z.id === next?.zone;
-      return el("button", { class: `zone ${z.id === this.viewZone ? "on" : ""}`, disabled: !open, onclick: () => { if (this.manor.playing) return; this.audio.ui(); this.viewZone = z.id; void this.manor.show(z.id, g.s.manor.done); this.drawManor(); } },
-        el("span", {}, t(`zone.${z.id}`)), open ? el("small", {}, n === zt.length ? icon("check") : `${n}/${zt.length}`) : item("lock"));
-    }));
+    // Плитки мест перерисовываются, только когда изменились: переключение места не мигает картинками и не теряет фокус.
+    const key = [chapter.id, getLang(), g.s.manor.done.length].join();
+    if (this.strip.key !== key) this.strip = { key, root: el("div", { class: "zones" }, ...chapter.zones.map((z) => {
+      const zt = TASKS.filter((x) => x.zone === z.id), n = zt.filter((x) => g.s.manor.done.includes(x.id)).length, full = n === zt.length, open = n > 0 || z.id === next?.zone;
+      // Картинка места теплеет с каждым ремонтом, как и плитка усадьбы у поля. Нетронутому и готовому месту хватает одной картинки.
+      const pic = (v: "old" | "new") => `url("${ASSET(`zones/${z.id}_${v}.webp`)}")`;
+      return el("button", { class: "zone", disabled: !open, style: `--old:${pic(full ? "new" : "old")};--new:${n && !full ? pic("new") : "none"};--warm:${n / (zt.length || 1)}`,
+        onclick: () => { if (this.manor.playing) return; this.audio.ui(); this.viewZone = z.id; void this.manor.show(z.id, g.s.manor.done); this.drawManor(); } },
+        el("span", {}, t(`zone.${z.id}`)), open ? el("small", {}, full ? icon("check") : `${n}/${zt.length}`) : item("lock"));
+    })) };
+    chapter.zones.forEach((z, i) => { const b = this.strip.root.children[i]!; b.classList.toggle("on", z.id === this.viewZone); b.setAttribute("aria-pressed", String(z.id === this.viewZone)); });
     let main: HTMLElement;
     if (!next) main = this.guestCard();
     else {
@@ -612,8 +622,9 @@ export class App {
           el("span", { class: "rws" }, el("span", { class: miss > 0 ? "rw miss" : "rw" }, icon("star"), `${g.s.wallet.stars}/${next.stars}`), next.coins ? el("span", { class: g.s.wallet.coins < next.coins ? "rw miss" : "rw" }, icon("coin"), String(next.coins)) : null)),
         ok ? el("button", { class: "btn cta repair", onclick: () => void this.repair(next.id) }, t("manor.repair")) : el("button", { class: "btn cta", onclick: () => { this.audio.ui(); this.goBoard(); } }, t("manor.earn")));
     }
-    this.panel.replaceChildren(main, strip);
+    if (this.panel.lastElementChild === this.strip.root) this.panel.firstElementChild!.replaceWith(main); else this.panel.replaceChildren(main, this.strip.root);
   }
+  private strip = { key: "", root: el("div") };
   /**
    * После последнего ремонта на месте задачи — «Маяк принимает гостей»: уровень гостеприимства, огоньки до следующего
    * и награда за него в конце полосы. Огоньков не хватает — кнопка ведёт к заказам, как и у ремонта.
