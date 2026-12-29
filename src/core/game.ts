@@ -43,7 +43,8 @@ export class Game {
   constructor(save: SaveData | null, private clock: () => number, seed = 1) {
     this.s = save ?? createSave(clock(), seed);
     this.rng = new Rng(this.s.seed);
-    if (!save) this.setupBoard();
+    // Ящик, потерянный в битом сохранении, возвращается сразу: без него заказы просят то, чего не добыть.
+    if (save) this.checkUnlocks(); else this.setupBoard();
     this.tick();
   }
 
@@ -88,10 +89,14 @@ export class Game {
 
   private make(id: string): Piece { return { uid: ++this.s.uidSeq, id }; }
 
-  private commit() {
+  /**
+   * Состояние изменилось. mine — это ход игрока. То, что случилось само, время хода не двигает: иначе копия, которую
+   * никто не трогал, считалась бы свежее сыгранной на другом устройстве и стёрла бы её (pickSave).
+   */
+  private commit(mine = true) {
     this.s.seed = this.rng.state;
-    this.s.savedAt = this.now;
-    this.emit({ t: "saved" });
+    if (mine) this.s.savedAt = this.now;
+    this.emit({ t: "saved", mine });
   }
 
   // ───────── время ─────────
@@ -190,7 +195,7 @@ export class Game {
     }
     this.rollOffers();
     this.emit({ t: "daily" });
-    this.commit();
+    this.commit(false);
   }
 
   private dailyProgress(id: string, n = 1) {
@@ -601,6 +606,9 @@ export class Game {
     this.s.board[i]!.p = u.piece;
     this.emit({ t: "place", index: i, piece: u.piece, how: "undo" });
     this.clearUndo();
+    // Продажи не было: иначе задание дня «продать пять» выполнял бы один и тот же предмет.
+    const task = this.s.daily.tasks.find((x) => x.id === "sell");
+    if (task && !task.done && task.progress > 0) { task.progress--; this.emit({ t: "daily" }); }
     this.commit();
     return true;
   }
@@ -758,11 +766,16 @@ export class Game {
     }
     // Режим гостей открыт: заказы, оставшиеся со времён ремонта (и из сохранения до обновления), просят
     // то же, что просили, но вместо звёзд дают огоньки. Игрок сразу видит заказы гостей и ничего не теряет.
-    if (this.guestsOpen()) for (const o of s.orders) {
-      if (o.lights) continue;
-      o.lights = B.guests.lights[o.diff] ?? B.guests.lights.easy;
-      o.stars = 0;
-      changed = true;
+    if (this.guestsOpen()) {
+      for (const o of s.orders) {
+        if (o.lights) continue;
+        o.lights = B.guests.lights[o.diff] ?? B.guests.lights.easy;
+        o.stars = 0;
+        changed = true;
+      }
+      // Звёзды, оставшиеся от ремонтов, тратить больше не на что, и на экране их уже нет: каждая становится огоньком.
+      const left = s.wallet.stars;
+      if (left > 0) { this.spend("stars", left, "guests"); this.lights(left, "stars"); changed = true; }
     }
     for (let slot = 0; slot < slots; slot++) {
       if (s.orders.some((o) => o.slot === slot)) continue;
@@ -781,7 +794,7 @@ export class Game {
     if (changed) {
       s.orders.sort((a, b) => a.slot - b.slot);
       this.emit({ t: "orders" });
-      this.commit();
+      this.commit(false);
     }
   }
 
@@ -1080,7 +1093,7 @@ export class Game {
     s.race = { n, startAt: t, endAt: t + R.hours * HOUR, nextAt: t + R.everyDays * DAY, par: this.racePar(), points: 0, rivals, claimed: false };
     this.raceOver = 0;
     this.emit({ t: "race", phase: "start" });
-    this.commit();
+    this.commit(false);
   }
   private tickRace() {
     const r = this.s.race, t = this.now;
@@ -1098,7 +1111,7 @@ export class Game {
     if (t >= r.endAt && this.raceOver !== r.n) {
       this.raceOver = r.n;
       this.emit({ t: "race", phase: "end", place: this.racePlace(), reward: this.raceReward() });
-      this.commit();
+      this.commit(false);
     }
   }
   /** Очки за сданный заказ, пока гонка идёт. */
@@ -1230,15 +1243,17 @@ export class Game {
     this.commit();
     return true;
   }
-  calendarReady(): boolean {
+  /** Сколько подарков недели уже взято. После финала неделя на следующий день начинается заново: подарок есть каждый день. */
+  calendarTaken(): number {
     const c = this.s.calendar;
-    return c.claimed < B.calendar.length && c.lastDay < dayKey(this.now);
+    return c.claimed >= B.calendar.length && this.guestsOpen() && c.lastDay < dayKey(this.now) ? 0 : c.claimed;
   }
+  calendarReady(): boolean { return this.calendarTaken() < B.calendar.length && this.s.calendar.lastDay < dayKey(this.now); }
   claimCalendar(): Reward | null {
     this.tick();
     if (!this.calendarReady()) return null;
-    const r = B.calendar[this.s.calendar.claimed]!;
-    this.s.calendar.claimed++;
+    const k = this.calendarTaken(), r = B.calendar[k]!;
+    this.s.calendar.claimed = k + 1;
     this.s.calendar.lastDay = dayKey(this.now);
     this.grant(r, "calendar");
     this.emit({ t: "daily" });
@@ -1297,7 +1312,7 @@ export class Game {
     log.push({ productId: p.productId, token: p.token });
     if (log.length > 200) log.splice(0, log.length - 200);
     this.grant(cfg.gives, "iap");
-    // Любая покупка отключает interstitial (п. 6.2 ТЗ).
+    // Любая покупка отключает рекламу между делами.
     this.s.purchases.noAds = true;
     if (p.productId === "starter") this.s.purchases.starter = true;
     this.emit({ t: "daily" });

@@ -1,5 +1,5 @@
 // Сквозные прогоны в настоящем браузере, мышью и касаниями: npm run play [-- имя ...]
-// Имена: ftue guide restart rotate abuse fingers tabs touchwin greedy pace edges feel board cloud money windows energy screens desk timers room undo coach answers ads finale after talk warm restore perf. Снимки — в art/tmp/shots (в git не идут).
+// Имена: ftue guide restart rotate abuse fingers tabs touchwin greedy pace edges feel board cloud money devices windows energy screens desk timers room undo coach answers ads finale after talk warm restore perf. Снимки — в art/tmp/shots (в git не идут).
 import { chromium, firefox, webkit } from "playwright";
 import { createServer } from "vite";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -17,8 +17,9 @@ const base = process.env.GAME_URL ?? server.resolvedUrls.local[0];
 const ENGINE = process.env.ENGINE ?? "chromium", GL = process.env.SOFT ? ["--use-angle=swiftshader", "--disable-gpu"] : ["--use-angle=default", "--enable-gpu"];
 const browser = await { chromium, firefox, webkit }[ENGINE].launch(ENGINE === "chromium" ? { args: GL } : {});
 let fails = 0, checks = 0;
-// Без видеокарты (сервер GitHub) игра рисуется процессором в 6 кадров: ждём дольше, скорость не судим.
-const soft = await (async () => { const p = await browser.newPage(); const r = await p.evaluate(() => { const g = document.createElement("canvas").getContext("webgl"), e = g?.getExtension("WEBGL_debug_renderer_info"); return g ? String(g.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : g.RENDERER)) : "нет WebGL"; }); await p.close(); return /swiftshader|llvmpipe|software|нет WebGL/i.test(r) ? r : ""; })();
+// Без видеокарты (сервер GitHub, там задано CI) игра рисуется процессором в 6 кадров: ждём дольше, скорость не судим.
+// Safari называет себя «Apple GPU» и там, поэтому одного имени видеокарты мало.
+const soft = await (async () => { const p = await browser.newPage(); const r = await p.evaluate(() => { const g = document.createElement("canvas").getContext("webgl"), e = g?.getExtension("WEBGL_debug_renderer_info"); return g ? String(g.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : g.RENDERER)) : "нет WebGL"; }); await p.close(); return process.env.CI || /swiftshader|llvmpipe|software|нет WebGL/i.test(r) ? r : ""; })();
 const K = soft ? 6 : 1;
 const ok = (c, msg) => { checks++; if (!c) { fails++; console.error("  ✗ " + msg); } };
 
@@ -88,7 +89,7 @@ const audit = (p, scope) => S(p, (sel) => {
 const taskCard = (p) => S(p, () => { const n = document.querySelector(".mpanel .task"), f = document.querySelector(".frame").getBoundingClientRect(), r = n.getBoundingClientRect(), price = n.querySelector(".rws .rw"), mid = (e) => { const q = e.getBoundingClientRect(); return [q.left + q.width / 2, q.top + q.height / 2]; }, cx = r.left + r.width / 2, cy = r.top + r.height / 2, pts = [[cx, r.top + 3], [cx, r.bottom - 3], [r.left + 3, cy], [r.right - 3, cy], mid(n.querySelector("b")), mid(price), mid(n.querySelector("button"))]; return { title: n.querySelector("b").textContent, price: price?.textContent ?? "", star: !!price?.querySelector(".ic"), inside: r.top >= f.top - 1 && r.left >= f.left - 1 && r.right <= f.right + 1 && r.bottom <= f.bottom + 1, clear: pts.every(([x, y]) => n.contains(document.elementFromPoint(x, y))), shown: n.checkVisibility({ visibilityProperty: true, opacityProperty: true }) }; });
 
 /**
- * Диалог и панель задачи (DES-02). Меряем настоящие прямоугольники с экрана, поэтому раскладка может быть любой;
+ * Диалог и панель задачи. Меряем настоящие прямоугольники с экрана, поэтому раскладка может быть любой;
  * размеры приводим к пикселям фрейма на случай, если он растянут через transform.
  */
 /** Средняя яркость куска экрана, 0…1: снимок уменьшается до 64×64 прямо в странице. */
@@ -178,7 +179,7 @@ async function talkThrough(p, tag, name) {
 /** Картинка места без сжатия: ровно то, что видно в рамке сцены. */
 const sceneShot = async (p) => { const r = await S(p, () => { const b = document.querySelector(".scenehit").getBoundingClientRect(); return { x: b.x, y: b.y, width: b.width, height: b.height }; }); return (await p.screenshot({ type: "png", clip: r })).toString("base64"); };
 /**
- * Серия снимков сцены (DES-01). changed[i] — доля пикселей, заметно изменившихся между снимками i и i+1: больше 12/255 хотя бы в одном канале.
+ * Серия снимков сцены. changed[i] — доля пикселей, заметно изменившихся между снимками i и i+1: больше 12/255 хотя бы в одном канале.
  * web[i] — доля пикселей в углах, где живёт паутина, которые на снимке i светлее, чем на последнем, больше чем на 22: так выглядит нить.
  */
 const compare = (p, shots) => S(p, async (list) => {
@@ -258,7 +259,7 @@ const tests = {
     await p.locator(".n-manor").click(); await p.waitForTimeout(700); await shot(p, "manor-before");
     await p.locator(".repair").dblclick(); await p.waitForTimeout(900); await shot(p, "restore-1"); await p.waitForTimeout(700); await shot(p, "restore-2");
     await p.waitForSelector(".dialog:visible", { timeout: 6000 * K }); s = await state(p); ok(s.manor.done.length === 1, "двойное нажатие чинит один раз");
-    ok(Date.now() - t0 < 60000, "первый ремонт быстрее минуты действий"); await shot(p, "dialog"); ok((await audit(p, ".dialog")).length === 0, "диалог: " + (await audit(p, ".dialog")));
+    ok(Date.now() - t0 < 60000 * K, "первый ремонт быстрее минуты действий"); await shot(p, "dialog"); ok((await audit(p, ".dialog")).length === 0, "диалог: " + (await audit(p, ".dialog")));
     // После первого ремонта и диалога следующая задача «Починить дверь» видна целиком и показывает цену в звёздах.
     await endTalk(p); await p.waitForTimeout(350); const door = await taskCard(p);
     ok(door.title === "Починить дверь" && door.shown && door.inside && door.clear, `после первого ремонта и диалога карточка «Починить дверь» видна целиком: ${JSON.stringify(door)}`); ok(door.star && door.price === "0/1", `карточка показывает цену в звёздах: «${door.price}»`);
@@ -396,8 +397,10 @@ const tests = {
     {
       // Занятый телефон отдаёт кадр с меткой времени раньше начала счёта: число в шапке растёт, а не уходит на миг в минус.
       const p = await open(); await grow(p, 6); await hush(p); const r = await S(p, async () => { const a = window.__game, raf = window.requestAnimationFrame.bind(window), num = document.querySelector(".chip.coins .num"), seen = []; a.g.s.wallet.coins = 0; a.refresh();
-        window.requestAnimationFrame = (f) => raf((t) => f(t - 400)); a.g.s.wallet.coins = 9000; a.refresh(); for (const end = performance.now() + 5000; performance.now() < end && seen.at(-1) !== 9000; ) { await new Promise(raf); seen.push(+num.textContent); } window.requestAnimationFrame = raf; return { low: Math.min(...seen), end: seen.at(-1), n: seen.length }; });
-      ok(r.low >= 0 && r.end === 9000, `опоздавший кадр: монеты в шапке от ${r.low} до ${r.end}, кадров ${r.n}`); await p.context().close();
+        window.requestAnimationFrame = (f) => raf((t) => f(t - 400)); a.g.s.wallet.coins = 9000; a.refresh(); for (const end = performance.now() + 5000; performance.now() < end && seen.at(-1) !== 9000; ) { await new Promise(raf); seen.push(+num.textContent); } window.requestAnimationFrame = raf; const late = { low: Math.min(...seen), end: seen.at(-1), n: seen.length };
+        // Экран обновляется на каждом кадре, а счёт всё равно идёт треть секунды, а не ползёт.
+        a.g.s.wallet.coins = 0; a.refresh(); await new Promise(raf); a.g.s.wallet.coins = 9000; a.refresh(); const t0 = performance.now(); while (performance.now() - t0 < 8000 && +num.textContent !== 9000) { await new Promise(raf); a.refresh(); } return { ...late, ms: Math.round(performance.now() - t0) }; });
+      ok(r.low >= 0 && r.end === 9000, `опоздавший кадр: монеты в шапке от ${r.low} до ${r.end}, кадров ${r.n}`); ok(r.ms < 800 * K, `счёт монет при постоянных обновлениях экрана: ${r.ms} мс`); await p.context().close();
     }
     {
       // Картинка места ещё качается: кнопка «Усадьба» показывает, что нажатие принято; повторное нажатие и предмет в руке ничего не ломают.
@@ -596,7 +599,7 @@ const tests = {
     const q = await pos(p, at); await p.mouse.dblclick(q.x, q.y); await p.waitForTimeout(500); let st = await state(p); ok(!st.board.some((c) => c.p?.id === "chest:wood") && st.stats.chests === 1, "двойное нажатие открывает сундук");
     await p.waitForFunction(() => !document.querySelector(".toast"), null, { timeout: 8000 * K }).catch(() => {}); await bring(); await p.waitForTimeout(1500); ok(!(await hint.count()), "после первого открытого сундука подсказка не повторяется"); ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
   },
-  /** DES-04: пока идёт обучение, края поля тише центра; потом контраст возвращается; первое открытие края подчёркнуто один раз. */
+  /** Пока идёт обучение, края поля тише центра; потом контраст возвращается; первое открытие края подчёркнуто один раз. */
   async edges() {
     for (const [w, h] of [[375, 667], [360, 640]]) {
       const p = await open({ w, h }), at = `${w}×${h}`; await hush(p); await p.waitForTimeout(250);
@@ -642,7 +645,7 @@ const tests = {
       ok(p.errors.length === 0, `${at}: ошибки ${p.errors.join("; ")}`); await p.context().close();
     }
   },
-  /** DES-05: отклик счётчика на прилёт, кнопки «Усадьба» на звезду, готовый заказ, нажатие, возврат, отказ, подсказка пары. Ввод ничем не занят. */
+  /** Отклик счётчика на прилёт, кнопки «Усадьба» на звезду, готовый заказ, нажатие, возврат, отказ, подсказка пары. Ввод ничем не занят. */
   async feel() {
     // Телефон в обоих режимах движения, затем самый узкий телефон, телефон на боку и компьютер: отклик не зависит от раскладки.
     for (const [calm, w, h] of [[false, 375, 667], [true, 375, 667], [false, 360, 640], [false, 740, 360], [false, 1440, 900]]) {
@@ -762,7 +765,7 @@ const tests = {
       ok(p.errors.length === 0, `${at}: ошибки ${p.errors.join("; ")}`); await p.context().close();
     }
   },
-  /** DES-03 и DES-06: верх цепочек светится, галочка на нём читается; подсветка под курсором не мешает тащить; звезда летит в счётчик. */
+  /** Верх цепочек светится, галочка на нём читается; подсветка под курсором не мешает тащить; звезда летит в счётчик. */
   async board() {
     const { chains } = JSON.parse(readFileSync(new URL("../../src/config/balance.json", import.meta.url), "utf8")), all = Object.entries(chains).flatMap(([id, c]) => Array.from({ length: c.levels }, (_, i) => [`${id}.${i + 1}`, i + 2 >= c.levels]));
     for (const [w, h] of [[375, 667], [360, 640], [1440, 900]]) {
@@ -812,22 +815,50 @@ const tests = {
     const saved = await S(a, () => JSON.parse(localStorage.getItem("lighthouse-manor.save"))); ok(saved.manor.done.length === 20 && saved.wallet.gems === want, `старая вкладка не затёрла новую: ${saved.manor.done.length} ремонтов, ${saved.wallet.gems} кристаллов`);
     await shot(a, "asleep"); await a.locator(".asleep button").click(); await a.waitForFunction(() => window.__game?.hud); ok((await state(a)).manor.done.length === 20, "«Играть здесь» продолжает с последнего места"); ok(a.errors.length === 0, "ошибки: " + a.errors.join("; ")); await ctx.close();
   },
-  /** Деньги на том же подставном SDK: отдельно, чтобы идти параллельно с облаком. */
-  money: () => tests.cloud(true),
-  async cloud(money = false) {
+  /** Деньги и два устройства с одной игрой — на том же подставном SDK: отдельно, чтобы идти параллельно с облаком. */
+  money: () => tests.cloud("money"),
+  devices: () => tests.cloud("devices"),
+  async cloud(part = "cloud") {
     // Сборка под Яндекс с подставным SDK: облако живёт в самом тесте, как на сервере площадки.
     const ya = await createServer({ mode: "yandex", cacheDir: `node_modules/.vite-e2e-ya-${process.pid}`, server: { port: 5600 + Math.floor(Math.random() * 300), host: "127.0.0.1", hmr: false, watch: null }, logLevel: "error" }); await ya.listen();
     const url = ya.resolvedUrls.local[0]; let cloud = {}, failReads = 0, bought = [], consumed = [], catalog = [{ id: "gems1", price: "99 YAN", priceValue: "99", priceCurrencyCode: "YAN" }];
     let seq = 0, lag = [], failWrites = false, slow = {}, buys = []; const start = async (ctx, opt = {}) => {
       ctx ??= await browser.newContext({ viewport: { width: 375, height: 667 }, locale: "ru-RU" });
       const p = await ctx.newPage(); p.errors = []; p.on("pageerror", (e) => p.errors.push(String(e))); if (opt.noLocal) await p.addInitScript(() => { Storage.prototype.setItem = () => { throw new Error("закрыто"); }; });
+      if (opt.local) await p.addInitScript((s) => { if (!sessionStorage.seeded) { sessionStorage.seeded = "1"; localStorage.setItem("lighthouse-manor.save", s); } }, JSON.stringify(opt.local));
       await p.exposeFunction("srvGet", () => { if (failReads > 0) { failReads--; return "fail"; } return JSON.stringify(cloud); }); await p.exposeFunction("srvSet", (d) => { if (failWrites) return "fail"; const ms = lag.shift(); if (ms) return new Promise((r) => setTimeout(() => { cloud = JSON.parse(d); r(); }, ms)); cloud = JSON.parse(d); }); await p.exposeFunction("srvBuy", (id) => new Promise((r) => buys.push(() => { const x = { productID: id, purchaseToken: "b" + ++seq }; bought.push(x); r(x); }))); await p.exposeFunction("srvSlow", () => slow);
       await p.exposeFunction("srvPurchases", () => bought); await p.exposeFunction("srvConsume", (t) => { consumed.push(t); bought = bought.filter((x) => x.purchaseToken !== t); }); await p.exposeFunction("srvCatalog", () => catalog);
       await p.route("**/sdk.js", (r) => r.fulfill({ contentType: "text/javascript", body: `const zz=(ms)=>new Promise(r=>setTimeout(r,ms||0));window.YaGames={init:async()=>(await zz((await srvSlow()).init),{features:{},environment:{i18n:{lang:"ru"}},adv:{},serverTime:()=>Date.now(),getPlayer:async()=>({getData:async()=>{await zz((await srvSlow()).data);const r=await srvGet();if(r==="fail")throw new Error("сеть");return JSON.parse(r)},setData:async(d)=>{if(await srvSet(JSON.stringify(d))==="fail")throw new Error("сеть")}}),getPayments:async()=>(await zz((await srvSlow()).pay),{getCatalog:()=>srvCatalog(),getPurchases:()=>srvPurchases(),consumePurchase:(t)=>srvConsume(t),purchase:(o)=>srvBuy(o.id)})})}` }));
       await p.goto(url + "?debug=1&lang=ru"); await p.waitForFunction(() => window.__game?.hud, null, { timeout: 20000 * K }); return p;
     };
     let p = await start(); await grow(p, 20); await S(p, () => { window.__game.g.s.wallet.gems = 1500; window.__game.persist(true); }); await until(() => cloud.save?.manor.done.length === 20 && cloud.save.wallet.gems === 1500, 8000); ok(cloud.save?.manor.done.length === 20, "прогресс дошёл до облака"); const good = structuredClone(cloud); await p.context().close();
-    if (!money) {
+    if (part === "devices") {
+    // Та же игра на другом устройстве: столько-то ходов сделано после good, последний — через after мс от этой минуты.
+    const played = (taps, after = 1000) => { const c = structuredClone(good); c.save.stats.taps += taps; c.save.stats.merges += taps >> 1; c.save.wallet.coins += taps * 3; c.save.savedAt = Date.now() + after; return c; };
+    const kept = (other) => cloud.save.stats.taps === other.save.stats.taps && cloud.save.wallet.coins === other.save.wallet.coins, idle = (p) => until(async () => !(await S(p, () => window.__game.pf.writing || window.__game.pf.saveTimer)), 9000);
+    const joined = async (p, other, what) => { await p.waitForFunction((n) => window.__game?.hud && window.__game.g.s.stats.taps === n, other.save.stats.taps, { timeout: 15000 * K }).then(() => ok(true), () => ok(false, `${what}: игра не продолжилась с хода на другом устройстве`)); ok(kept(other), `${what}: ход с другого устройства в облаке цел`); };
+    // Игра открыта, но её никто не трогает: срочный заказ приходит сам, в облако он не идёт. Закрыли, ничего не сделав, — тоже.
+    p = await start(); await idle(p); let phone = played(30); cloud = structuredClone(phone);
+    await S(p, () => { const a = window.__game, s = a.g.s; a.cloudAt = 0; s.orders = s.orders.filter((o) => o.slot < 3); s.daily.bonusOrders = 0; s.daily.nextBonusAt = 0; a.g.tick(); }); ok(await S(p, () => window.__game.g.s.orders.some((o) => o.slot === 3) && JSON.parse(localStorage.getItem("lighthouse-manor.save")).orders.some((o) => o.slot === 3)), "срочный заказ пришёл сам и записан на этом устройстве");
+    await p.waitForTimeout(4200); ok(kept(phone), "игру никто не трогал: срочный заказ не стёр ход с другого устройства"); await S(p, () => dispatchEvent(new Event("pagehide"))); await p.waitForTimeout(600); ok(kept(phone), "закрыли, ничего не сделав: облако не тронуто");
+    // Вернулись к ней через минуту и нажали: облако сначала перечитано.
+    await S(p, () => { const a = window.__game; a.lastInput -= 60000; a.readAt -= 60000; }); await p.mouse.click(4, 4); await joined(p, phone, "вернулись через минуту"); ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
+    // Компьютер проспал сутки: наступил новый день, гонка и заказы сменились сами.
+    cloud = structuredClone(good); p = await start(); await idle(p); phone = played(50, 82800e3); cloud = structuredClone(phone); await S(p, () => { const a = window.__game; a.offset += 864e5; a.beat -= 864e5; }); await joined(p, phone, "компьютер проснулся через сутки"); await p.context().close();
+    // Облако ответило поздно, а игрок уже сделал ход в старой копии: сыгранное на другом устройстве дороже одного нажатия.
+    phone = played(40, -60000); cloud = structuredClone(phone); slow = { data: 4200 }; p = await start(undefined, { local: good.save }); ok((await state(p)).stats.taps === good.save.stats.taps, "облако опоздало: игра открылась со старой копией"); await S(p, () => { const g = window.__game.g; g.s.wallet.energy = 50; g.tapGenerator(g.s.board.findIndex((c) => c.s === 0 && c.p?.id.startsWith("gen:") && !c.p.readyAt)); }); await joined(p, phone, "облако опоздало"); await p.context().close(); slow = {};
+    // Запись не удалась (площадка сама пробует дважды), а игрок больше ничего не делает: через десять секунд игра пишет снова.
+    const earn = (p, n, now = true) => S(p, ([n, now]) => { const a = window.__game; if (now) a.cloudAt = 0; a.g.earn("coins", n, "test"); a.g.commit(); }, [n, now]), coins = () => cloud.save.wallet.coins - good.save.wallet.coins, unsent = async (n, what) => { await p.waitForTimeout(300); await idle(p); ok(coins() === n, what); };
+    cloud = structuredClone(good); p = await start(); await idle(p); failWrites = true; await earn(p, 77); await unsent(0, "сеть пропала: запись не дошла"); failWrites = false; await until(() => coins() === 77, 14000); ok(coins() === 77, "сеть вернулась: ход дошёл до облака сам");
+    // Запись при уходе не дошла, игрок вернулся через пару секунд: она уходит, не дожидаясь следующего хода.
+    const hidden = (v) => S(p, (v) => { Object.defineProperty(document, "hidden", { value: v, configurable: true }); document.dispatchEvent(new Event("visibilitychange")); }, v);
+    await earn(p, 5, false); failWrites = true; await hidden(true); await unsent(77, "ушли без сети: запись не дошла"); failWrites = false; await S(p, () => { window.__game.cloudAt = 0; }); await hidden(false); await until(() => coins() === 82, 4000); ok(coins() === 82, "вернулись: запись дошла сама");
+    // Язык и настройки — тоже дело игрока, хотя ходом не считаются.
+    await idle(p); await S(p, () => { window.__game.cloudAt = 0; }); await p.locator(".hud .round").click(); await p.waitForTimeout(700); await p.locator(".lang", { hasText: "English" }).click(); await until(() => cloud.save.settings.lang === "en", 4000); ok(cloud.save.settings.lang === "en", "выбранный язык дошёл до облака"); await p.keyboard.press("Escape");
+    await idle(p); await S(p, () => { const a = window.__game; a.cloudAt = 0; a.g.s.settings.sfx = false; a.applySettings(); }); await until(() => cloud.save.settings.sfx === false, 4000); ok(cloud.save.settings.sfx === false, "настройка дошла до облака");
+    // Сеть пропала надолго, а на телефоне за это время сыграли: перед повтором облако перечитано.
+    await idle(p); failWrites = true; await earn(p, 9); await unsent(82, "сеть снова пропала: запись не дошла"); phone = played(90); cloud = structuredClone(phone); await S(p, () => { const a = window.__game; a.lastInput -= 60000; a.readAt -= 60000; }); failWrites = false; await joined(p, phone, "сеть вернулась через минуту"); ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
+    } else if (part === "cloud") {
     // Чистое устройство, один сбой чтения.
     failReads = 1; p = await start(); ok((await state(p)).manor.done.length === 20, "один сбой чтения: повтор нашёл прогресс"); await p.context().close();
     // Облако лежит дольше: играть можно, писать нельзя, потом прогресс возвращается сам.
@@ -867,8 +898,10 @@ const tests = {
     bought = []; consumed = []; buys = []; p = await start(); await p.waitForTimeout(300); lag = [6e4]; await S(p, () => { void window.__game.buy("gems1"); }); await until(() => buys.length); buys[0](); await until(async () => !(await S(p, () => window.__game.buying))); await p.waitForTimeout(300); ok(!(await S(p, () => window.__game.buying)) && !consumed.length, "молчащая запись не держит магазин и не подтверждает покупку"); await p.context().close(); lag = [];
     // Опоздавшая обычная запись не ложится поверх купленного.
     bought = []; consumed = []; buys = []; p = await start(); await p.waitForTimeout(300); const g0 = (await state(p)).wallet.gems; lag = [Math.min(1500 * K, 5000)]; await S(p, () => { window.__game.persist(true); void window.__game.buy("gems1"); }); await until(() => buys.length, 500); buys[0](); await p.waitForTimeout(600); ok(!consumed.length, "покупка ждёт своей очереди на запись"); await until(() => consumed.length, 4000); await p.waitForTimeout(200); ok(consumed.length === 1 && cloud.save.wallet.gems === g0 + 50, "в облаке осталась покупка, а не старая запись"); await p.context().close();
+    // Окно оплаты держали дольше минуты: облако сначала перечитано, покупка выдана один раз, записана и подтверждена.
+    bought = []; consumed = []; buys = []; p = await start(); await p.waitForTimeout(300); const g2 = (await state(p)).wallet.gems; await S(p, () => { void window.__game.buy("gems1"); }); await until(() => buys.length); await S(p, () => { const a = window.__game; a.lastInput -= 60000; a.readAt -= 60000; }); buys[0](); await until(() => consumed.length, 6000); await p.waitForTimeout(300); ok(consumed.length === 1 && cloud.save.wallet.gems === g2 + 50 && (await state(p)).wallet.gems === g2 + 50, `долгая оплата: подтверждена ${consumed.length} раз, кристаллов ${g2} → ${cloud.save.wallet.gems}`); await p.context().close();
     // Игру закрыли посреди записи: последнее состояние уходит сразу, а не ждёт очереди.
-    p = await start(); await p.waitForTimeout(300); const c0 = (await state(p)).wallet.coins; lag = [Math.min(1500 * K, 5000)]; await S(p, () => { const a = window.__game; a.persist(true); a.g.s.wallet.coins += 200; dispatchEvent(new Event("pagehide")); }); await until(() => cloud.save.wallet.coins === c0 + 200, 1000); ok(cloud.save.wallet.coins === c0 + 200, `закрыли посреди записи: в облаке ${cloud.save.wallet.coins}, ждали ${c0 + 200}`);
+    p = await start(); await p.waitForTimeout(300); const c0 = (await state(p)).wallet.coins; lag = [Math.min(1500 * K, 5000)]; await S(p, () => { const a = window.__game; a.persist(true); a.g.earn("coins", 200, "test"); a.g.commit(); dispatchEvent(new Event("pagehide")); }); await until(() => cloud.save.wallet.coins === c0 + 200, 1000); ok(cloud.save.wallet.coins === c0 + 200, `закрыли посреди записи: в облаке ${cloud.save.wallet.coins}, ждали ${c0 + 200}`);
 ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
     }
     await ya.close(); rmSync(`node_modules/.vite-e2e-ya-${process.pid}`, { recursive: true, force: true });
@@ -1287,10 +1320,14 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
     for (let i = 0; i < 12 && !(await p.locator(".dialog.tbc").count()); i++) { await p.locator(".dialog button").click(); await p.waitForTimeout(120); }
     ok(await p.locator(".dialog.tbc").isVisible(), "финал главы 3 показан"); await shot(p, "finale"); await endTalk(p); await p.waitForTimeout(400); ok((await state(p)).manor.done.length === 54, "54 ремонта"); await shot(p, "all-done");
     await S(p, () => window.__game.goBoard()); await p.waitForTimeout(400); ok((await state(p)).orders.length >= 3, "после финала заказы продолжаются");
+    // Календарь после финала идёт по кругу: сегодня взяты все семь, завтра неделя начинается с первого дня.
+    const week = async (day) => { await S(p, (day) => { const a = window.__game, g = a.g; if (a.win.isOpen) a.win.close(); g.s.wallet.energy = 0; g.s.calendar = { claimed: 7, lastDay: day ?? g.s.daily.day }; a.open("calendar"); }, day); await p.waitForTimeout(400); return look(); }, look = () => S(p, () => { const d = [...document.querySelectorAll(".days .day")]; return `взято ${d.filter((x) => x.classList.contains("got")).length}, сегодня ${d.findIndex((x) => x.classList.contains("today")) + 1}, ${document.querySelector(".days ~ *").textContent}`; });
+    const full = await week(null); ok(full === "взято 7, сегодня 0, Следующий подарок завтра", "неделя взята: " + full); const next = await week("2000-01-01"); ok(next === "взято 0, сегодня 1, Забрать", "следующий день: " + next);
+    await p.locator(".days ~ .cta").click(); await p.waitForTimeout(400); const first = await look(); ok(first === "взято 1, сегодня 0, Следующий подарок завтра" && (await state(p)).calendar.claimed === 1, "первый подарок новой недели: " + first); await S(p, () => window.__game.win.close()); await p.waitForTimeout(400);
     // Ночная сцена главы 1.
     await S(p, () => { const a = window.__game; a.g.s.story.seen = a.g.s.story.seen.filter((x) => x !== "ch1.end"); void a.goManor().then(() => a.playScenes()); }); await p.waitForSelector(".dialog.night", { timeout: 4000 * K }); await p.waitForTimeout(500); await shot(p, "night"); ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
   },
-  /** После финала (MECH-03): гости за огоньки, гонка заказов, награды альбома, вступление один раз, старое сохранение. */
+  /** После финала: гости за огоньки, гонка заказов, награды альбома, вступление один раз, старое сохранение. */
   async after() {
     const mine = part("after", ["ход", [360, 640, "ru"], [640, 360, "ru"], "гонка", [375, 667, "en"], [1440, 900, "ru"], "альбом", [740, 360, "en"], [768, 1024, "en"], "старое", [800, 600, "ru"], [1920, 1080, "en"]]);
     const events = (p, name) => S(p, (n) => window.__analytics.filter((e) => e.name === n).length, name);
@@ -1411,7 +1448,7 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
     }
   },
   async talk() {
-    // DES-02: портрет и реплика не закрывают карточку задачи, после диалога она на месте. Алиса слева, Марк справа, ночная сцена и карточка конца главы 1.
+    // Портрет и реплика не закрывают карточку задачи, после диалога она на месте. Алиса слева, Марк справа, ночная сцена и карточка конца главы 1.
     const mine = part("talk", [[360, 640, "ru"], [375, 667, "ru"], [375, 812, "en"], [740, 360, "ru"], [1440, 900, "ru"], [640, 360, "en"], [820, 1180, "ru"], [1024, 768, "en"], [2560, 1080, "ru"], [1000, 1000, "en"], [690, 829, "ru"], "поворот"]);
     for (const [w, h, lang] of mine.filter(Array.isArray)) {
       const tag = w + "×" + h + " " + lang, skip = async (p) => { await p.locator(".repair").click(); await p.waitForTimeout(1100); await p.locator(".scenehit").click({ force: true }); await p.waitForTimeout(350); await p.locator(".scenehit").click({ force: true }); await p.waitForSelector(".dialog:visible", { timeout: 8000 * K }); };
@@ -1425,7 +1462,7 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       got = await talkThrough(p, tag + ", конец главы 2", "talk-end2-" + w + "x" + h); ok(got.tbc === 1 && !got.night, tag + ": карточка главы 2 на закате показана " + JSON.stringify(got));
       ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
     }
-    // DES-06: поворот посреди разговора. Диалог встаёт по новой раскладке, а не остаётся в старой; реплика та же.
+    // Поворот посреди разговора. Диалог встаёт по новой раскладке, а не остаётся в старой; реплика та же.
     if (mine.includes("поворот")) {
       const p = await open({ w: 375, h: 667 }); await S(p, () => { const a = window.__game; a.g.s.wallet.stars = 1; a.g.s.stats.merges = 3; return a.goManor(); }); await p.waitForTimeout(400);
       await p.locator(".repair").click(); await p.waitForTimeout(1100); await p.locator(".scenehit").click({ force: true }); await p.waitForTimeout(350); await p.locator(".scenehit").click({ force: true }); await p.waitForSelector(".dialog:visible", { timeout: 8000 * K });
@@ -1441,7 +1478,7 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
     }
   },
   async warm() {
-    // DES-01: после каждого из 54 ремонтов заметно меняется не меньше 18 % картинки места, после первого в месте — не меньше 25 %. Паутины к третьему ремонту нет.
+    // После каждого из 54 ремонтов заметно меняется не меньше 18 % картинки места, после первого в месте — не меньше 25 %. Паутины к третьему ремонту нет.
     // Сравниваются готовые картинки места до и после ремонта; что сцена ремонта приходит ровно к ним, проверяет сценарий restore.
     // Снимки для приёмки глазами: крыльцо после каждого ремонта (warm-porch-0…6) и каждое место до и после первого (warm-<место>-0 и -1).
     for (const [w, h] of [[375, 667], [360, 640]]) {
@@ -1470,7 +1507,7 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
     ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
   },
   async restore() {
-    // DES-01 на живой сцене: первый ремонт без пропуска, пауза на любование перед разговором, искры вместо конфетти.
+    // На живой сцене: первый ремонт без пропуска, пауза на любование перед разговором, искры вместо конфетти.
     // Пропуск, «меньше движения» (и из системы, и из настроек игры) и перезагрузка посреди сцены приходят к той же картинке.
     const first = (p) => S(p, () => { const a = window.__game; a.g.s.wallet.stars = 1; a.g.s.stats.merges = 3; return a.goManor(); }).then(() => p.waitForTimeout(500));
     // Хронометраж внутри страницы: сцена идёт, пока интерфейс притушен (.cinema); дальше ждём появления разговора.

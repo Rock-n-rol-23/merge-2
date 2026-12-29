@@ -1,10 +1,20 @@
-import { TASKS, balance as B, isChest, isGenerator, isKnownPiece } from "./config";
+import { TASKS, balance as B, isChainItem, isChest, isGenerator, isKnownPiece } from "./config";
 import { SAVE_VERSION, createSave, dayKey } from "./game";
 import { CELLS, CellState, type Cell, type CharacterId, type DailyTaskState, type Difficulty, type Order, type Piece, type Purchase, type RaceRival, type SaveData, type ShopOffer } from "./types";
 
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
 const num = (x: unknown, def: number, min = 0, max = 1e9) =>
   typeof x === "number" && Number.isFinite(x) ? Math.min(max, Math.max(min, x)) : def;
+const int = (x: unknown, def: number, min = 0, max = 1e9) => Math.floor(num(x, def, min, max));
+/** Номер предмета или заказа: целый, с единицы. Любой другой — 0, такому номер выдаётся заново. */
+const serial = (x: unknown) => (typeof x === "number" && Number.isInteger(x) && x > 0 && x < 1e9 ? x : 0);
+/** Номера не повторяются: по ним экран находит картинку предмета, а нажатие — заказ. Возвращает последний выданный. */
+function renumber<K extends string>(list: Record<K, number>[], key: K, last: number): number {
+  const used = new Set([0]);
+  last = Math.max(last, ...list.map((x) => x[key]));
+  for (const x of list) { if (used.has(x[key])) x[key] = ++last; used.add(x[key]); }
+  return last;
+}
 const strings = (x: unknown): string[] => (Array.isArray(x) ? [...new Set(x.filter((v): v is string => typeof v === "string"))] : []);
 
 /**
@@ -15,7 +25,7 @@ const until = (x: unknown, seen: number, sec: number) => Math.min(num(x, 0, 0, N
 
 function piece(x: unknown, seen: number): Piece | null {
   if (!isObj(x) || !isKnownPiece(x.id)) return null;
-  const p: Piece = { uid: num(x.uid, 0), id: x.id };
+  const p: Piece = { uid: serial(x.uid), id: x.id };
   if (isGenerator(p.id)) {
     p.lvl = Math.round(num(x.lvl, 1, 1, B.generatorLevels.max));
     p.charges = Math.round(num(x.charges, 0, 0, 200));
@@ -42,24 +52,34 @@ export function sanitizeSave(raw: unknown, now: number): SaveData | null {
   s.seed = num(raw.seed, 1, 0, 4294967295) >>> 0;
   const seen = s.lastSeenAt = num(raw.lastSeenAt, now, 0, T);
   s.energyAt = Math.min(num(raw.energyAt, now, 0, T), seen + 60_000);
-  s.orderCycle = num(raw.orderCycle, 0);
+  s.orderCycle = int(raw.orderCycle, 0);
   const pl = isObj(raw.player) ? raw.player : {};
   s.player = { level: Math.round(num(pl.level, 1, 1, B.levels.max)), xp: num(pl.xp, 0) };
   const w = isObj(raw.wallet) ? raw.wallet : {};
   s.wallet = {
     energy: Math.floor(num(w.energy, B.energy.cap, 0, 100000)), coins: Math.floor(num(w.coins, 0)),
     gems: Math.floor(num(w.gems, 0)), stars: Math.floor(num(w.stars, 0)),
-    // Огоньков в сохранениях до MECH-03 нет: начинаем с нуля.
+    // В сохранениях до 0.2.0 огоньков нет: начинаем с нуля.
     lights: Math.floor(num(w.lights, 0)),
   };
-  s.board = raw.board.map((c): Cell => {
+  // Ремонт идёт строго по порядку: берём непрерывное начало списка.
+  const done = strings(isObj(raw.manor) ? raw.manor.done : []);
+  s.manor = { done: [] };
+  for (const t of TASKS) { if (!done.includes(t.id)) break; s.manor.done.push(t.id); }
+  s.board = raw.board.map((c, i): Cell => {
     if (!isObj(c)) return { s: CellState.Open, p: null };
     const st = ([0, 1, 2, 3] as const).find((v) => v === c.s) ?? CellState.Open;
     const p = piece(c.p, seen);
     const cell: Cell = { s: st, p };
-    if (st === CellState.Locked) { cell.z = num(c.z, 1); cell.zs = c.zs === 1 ? 1 : 2; }
+    if (st === CellState.Locked) {
+      // Зона клетки известна из balance.json, а не из сохранения. Её ремонт уже сделан или зоны здесь нет — клетка
+      // не открылась бы никогда, поэтому открывается сразу.
+      const z = Number(ZONES[i]), key = B.board.zoneUnlocks[z];
+      cell.zs = c.zs === 1 ? 1 : 2;
+      if (key && !s.manor.done.includes(key)) cell.z = z; else { cell.s = key ? cell.zs : CellState.Open; delete cell.zs; }
+    }
     // Паутина без предмета не открылась бы никогда.
-    if (st === CellState.Web && !p) cell.s = CellState.Open;
+    if (cell.s === CellState.Web && !p) cell.s = CellState.Open;
     return cell;
   });
   const st = isObj(raw.storage) ? raw.storage : {};
@@ -68,10 +88,15 @@ export function sanitizeSave(raw: unknown, now: number): SaveData | null {
     items: (Array.isArray(st.items) ? st.items : []).map((x) => piece(x, seen)).filter((p): p is Piece => !!p),
   };
   s.pending = (Array.isArray(raw.pending) ? raw.pending : []).map((x) => piece(x, seen)).filter((p): p is Piece => !!p);
-  s.orders = (Array.isArray(raw.orders) ? raw.orders : []).filter((o): o is Order & Record<string, unknown> =>
-    isObj(o) && typeof o.id === "number" && typeof o.slot === "number" && Array.isArray(o.items) &&
-    o.items.length > 0 && o.items.every(isKnownPiece)).map((o) => {
-    const out = { ...o, coins: num(o.coins, 5), xp: num(o.xp, 4), stars: num(o.stars, 0, 0, 10) };
+  // Место на панели у каждого заказа своё; последнее — для срочного. На место негодного заказа придёт новый.
+  const slots = Array.from({ length: B.orders.slots + 1 }, (_, i) => i);
+  s.orders = (Array.isArray(raw.orders) ? raw.orders : []).filter((o): o is Order & Record<string, unknown> => {
+    if (!isObj(o) || !Array.isArray(o.items) || !o.items.length || !o.items.every((x) => isKnownPiece(x) && isChainItem(x))) return false;
+    const at = slots.indexOf(o.slot as number);
+    if (at >= 0) slots.splice(at, 1);
+    return at >= 0;
+  }).map((o) => {
+    const out = { ...o, id: serial(o.id), coins: num(o.coins, 5), xp: num(o.xp, 4), stars: num(o.stars, 0, 0, 10) };
     // По сложности считаются огоньки и очки гонки: неизвестная сложность — простая.
     if (!DIFFS.includes(o.diff)) out.diff = "easy";
     if (!WHO.includes(o.who)) out.who = "alice";
@@ -80,10 +105,6 @@ export function sanitizeSave(raw: unknown, now: number): SaveData | null {
     if (o.expiresAt !== undefined) out.expiresAt = until(o.expiresAt, seen, B.orders.bonus.lifeSec);
     return out;
   });
-  // Ремонт идёт строго по порядку: берём непрерывное начало списка.
-  const done = strings(isObj(raw.manor) ? raw.manor.done : []);
-  s.manor = { done: [] };
-  for (const t of TASKS) { if (!done.includes(t.id)) break; s.manor.done.push(t.id); }
   s.story = { seen: strings(isObj(raw.story) ? raw.story.seen : []) };
   const col = isObj(raw.collection) ? raw.collection : {};
   s.collection = {
@@ -96,13 +117,20 @@ export function sanitizeSave(raw: unknown, now: number): SaveData | null {
     const src = raw[k];
     if (isObj(src)) Object.assign(s[k], pickKnown(src, d[k] as unknown as Record<string, unknown>, k === "settings"));
   }
+  // Обучение кончается вторым ремонтом. С испорченной отметкой оно шло бы вечно: без лавки, гонок и срочных заказов.
+  // Шаг дальше последнего — тоже порча: настоящий шаг правила посчитают сами после первого же действия.
+  if (s.manor.done.length >= 2) s.ftue.done = true;
+  if (!s.ftue.done && s.ftue.step > 6) s.ftue.step = 0;
   // Сохранение старше счётчиков паутины и ящиков: после обучения первое открытие края уже было, акцент не повторяем.
   const old = isObj(raw.stats) ? raw.stats : {};
   if (s.ftue.done) for (const k of ["webs", "crates"] as const) if (typeof old[k] !== "number") s.stats[k] = 1;
-  s.purchases.processed = strings(s.purchases.processed);
   s.purchases.log = (s.purchases.log as unknown[]).filter((x): x is Purchase & Record<string, unknown> =>
     isObj(x) && typeof x.token === "string" && typeof x.productId === "string" && !!B.shop.products[x.productId])
     .map((x) => ({ productId: x.productId, token: x.token }));
+  // Что записано в журнале, то куплено, даже если отметки испорчены: второй раз не выдаём, купленное не отбираем.
+  s.purchases.processed = strings([...s.purchases.processed, ...s.purchases.log.map((x) => x.token)]);
+  s.purchases.noAds ||= s.purchases.log.length > 0;
+  s.purchases.starter ||= s.purchases.log.some((x) => x.productId === "starter");
   // День из будущего или не дата вовсе закрыл бы подарки навсегда: такая отметка снимается.
   const latest = dayKey(Math.min(Math.max(now, seen), 8e15)), day = (x: string) => (/^\d{4}-\d\d-\d\d$/.test(x) && x <= latest ? x : "");
   s.daily.day = day(s.daily.day); s.calendar.lastDay = day(s.calendar.lastDay);
@@ -116,9 +144,8 @@ export function sanitizeSave(raw: unknown, now: number): SaveData | null {
   s.calendar.claimed = Math.round(num(s.calendar.claimed, 0, 0, B.calendar.length));
   // Сохранение до счётчика открытых сундуков: считаем его по тому, что игрок точно получил.
   if (!isObj(raw.stats) || typeof raw.stats.chests !== "number") s.stats.chests = openedChests(s);
-  const maxUid = [...s.board.map((c) => c.p), ...s.storage.items, ...s.pending].reduce((m, p) => Math.max(m, p?.uid ?? 0), 0);
-  s.uidSeq = Math.max(maxUid, num(raw.uidSeq, 0));
-  s.orderSeq = Math.max(num(raw.orderSeq, 0), ...s.orders.map((o) => o.id), 0);
+  s.uidSeq = renumber([...s.board.map((c) => c.p), ...s.storage.items, ...s.pending].filter((p): p is Piece => !!p), "uid", int(raw.uidSeq, 0));
+  s.orderSeq = renumber(s.orders, "id", int(raw.orderSeq, 0));
   return s;
 }
 
@@ -136,12 +163,14 @@ function openedChests(s: SaveData): number {
   return Math.max(0, got - left);
 }
 
+/** Поле из balance.json одной строкой: цифра — номер зоны, в которой лежит клетка. */
+const ZONES = B.board.map.join("");
 const DIFFS: readonly Difficulty[] = ["easy", "medium", "hard"];
 const WHO: readonly CharacterId[] = ["alice", "mark", "vera", "gleb"];
 /** Все задания дня: и обычные, и те, что заменяют их после финала. */
 const DAILY = new Set([...B.dailyTasks.pool, ...Object.values(B.dailyTasks.afterFinale)].map((d) => d.id));
 
-/** Гонка из сохранения. Нет её (сохранение до MECH-03) или она битая — гонок ещё не было, первая начнётся сама. */
+/** Гонка из сохранения. Нет её (сохранение до 0.2.0) или она битая — гонок ещё не было, первая начнётся сама. */
 function race(x: unknown, def: SaveData["race"], seen: number): SaveData["race"] {
   if (!isObj(x)) return def;
   // Начаться позже, чем игру видели в последний раз, гонка не могла, а длится она и ждёт следующую не дольше, чем
@@ -178,15 +207,19 @@ function carry(s: SaveData, p: Purchase) {
   if (give.chest) s.pending.push({ uid: ++s.uidSeq, id: `chest:${give.chest}` });
 }
 
+/** Сколько сыграно: слияния, нажатия на ящики и сданные заказы. */
+const played = (s: SaveData) => s.stats.merges + s.stats.taps + s.stats.orders;
+
 /**
- * Конфликт копий. Ремонты, уровень и гостеприимство в одной игре только растут, поэтому у более
+ * Конфликт копий. Ремонты, уровень, гостеприимство и счётчики ходов в одной игре только растут, поэтому у более
  * поздней копии их не меньше. Если меньше — это другая, начатая заново игра (сбой облака, новое устройство), и
- * сравнение по одному времени стёрло бы настоящий прогресс. При равенстве — позже сохранённая.
+ * сравнение по одному времени стёрло бы настоящий прогресс. Ходы стоят раньше времени: облако может ответить, когда
+ * игрок уже нажал что-то в старой копии. При равенстве — та, где последний ход позже.
  */
 export function pickSave(a: SaveData | null, b: SaveData | null): SaveData | null {
   if (!a || !b) return a ?? b;
   const d = b.manor.done.length - a.manor.done.length || b.player.level - a.player.level ||
-    b.guests.level - a.guests.level || b.savedAt - a.savedAt;
+    b.guests.level - a.guests.level || played(b) - played(a) || b.savedAt - a.savedAt;
   const [win, lose] = d > 0 ? [b, a] : [a, b];
   for (const p of lose.purchases.log) carry(win, p);
   win.purchases.noAds ||= lose.purchases.noAds;

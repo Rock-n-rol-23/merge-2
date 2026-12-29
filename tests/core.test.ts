@@ -3,7 +3,7 @@ import balanceRaw from "../src/config/balance.json";
 import { TASKS, balance as B, parseItem } from "../src/core/config";
 import { Game, neighbours } from "../src/core/game";
 import { pickSave, sanitizeSave } from "../src/core/save";
-import { CELLS, CellState, type GameEvent, type Order } from "../src/core/types";
+import { CELLS, CellState, type Cell, type GameEvent, type Order } from "../src/core/types";
 import { ACTION_SEC, RESERVE_DAYS, playToEnd, type BotMetrics } from "./bot";
 import baseline from "./bot-baseline.json";
 import oldSaves from "./fixtures/save-0.1.0.json";
@@ -122,6 +122,17 @@ describe("продажа и отмена", () => {
     expect(g.s.board[3]!.p!.id).toBe("tools.4");
     g.sell(3); clock.add(6);
     expect(g.undo()).toBe(false);
+  });
+  it("«продал — вернул» по кругу не выполняет задание дня, пять настоящих продаж выполняют", () => {
+    const { g } = empty(), task = () => g.s.daily.tasks[0]!;
+    g.s.daily.tasks = [{ id: "sell", goal: 5, progress: 0, done: false }];
+    put(g, 3, "garden.2");
+    for (let i = 0; i < 6; i++) { expect(g.sell(3)).toBe(true); expect(task().progress).toBe(1); expect(g.undo()).toBe(true); }
+    expect(task()).toMatchObject({ progress: 0, done: false });
+    for (let i = 0; i < 5; i++) { put(g, 3, "garden.2"); expect(g.sell(3)).toBe(true); }
+    expect(task()).toMatchObject({ progress: 5, done: true });
+    const coins = g.s.wallet.coins; expect(g.undo()).toBe(true); // награда уже выдана: задание остаётся выполненным
+    expect(task()).toMatchObject({ progress: 5, done: true }); expect(g.s.wallet.coins).toBe(coins - B.sell[1]!);
   });
   it("предмет, который ждёт заказ, продаётся только с подтверждением, лишний такой же — сразу", () => {
     const { g } = empty(); // заказы обучения: Марк ждёт tools.3, Вера — tools.2
@@ -663,6 +674,7 @@ describe("сохранение", () => {
     // Настоящие сохранения посреди игры и после финала. Каждое поле по очереди заменяется мусором; в списках хватает одной записи каждого вида.
     const mid = new Clock(), early = game(2, mid); playToEnd(early.g, mid, { maxDays: 2, sessionsPerDay: 4, reserveDays: 0 });
     early.g.s.pending.push({ uid: 9001, id: "chest:wood" }); early.g.s.storage.items.push({ uid: 9002, id: "sea.1" });
+    early.g.applyPurchase({ productId: "starter", token: "S" });
     const late = botRun(1), saves: [string, unknown][] = [["глава 1–2", early.g.s], ["после финала", late.g.s]];
     const kind = (x: unknown) => { const c = x as { s?: number; id?: unknown; p?: { id: string } | null } | null; return typeof x + (c?.s ?? "") + String(c?.p?.id ?? c?.id ?? "").split(/[.:]/)[0]; };
     const paths = (x: unknown, at: string[] = []): string[][] => {
@@ -670,14 +682,19 @@ describe("сохранение", () => {
       const seen = new Set<string>(), keys = Object.entries(x).filter(([, v]) => !Array.isArray(x) || (!seen.has(kind(v)) && !!seen.add(kind(v)))).map(([k]) => k);
       return [...(at.length ? [at] : []), ...keys.flatMap((k) => paths((x as Record<string, unknown>)[k], [...at, k]))];
     };
-    const bad: string[] = []; let runs = 0;
+    const bad: string[] = [], zones = B.board.map.join(""); let runs = 0;
     for (const [name, src] of saves) {
       const text = JSON.stringify(src), t = (src as { savedAt: number }).savedAt;
-      for (const path of paths(JSON.parse(text))) for (const junk of [null, "x", "9999-12-31", -1, 0.5, 1e18, {}, [], [null]]) {
+      for (const path of paths(JSON.parse(text))) for (const junk of [null, "x", "9999-12-31", -1, 0.5, 1, 99, 1e5 + 0.5, 1e18, {}, [], [null], ["chest:wood"]]) {
         const raw = JSON.parse(text), last = path.at(-1)!; let to = raw; for (const k of path.slice(0, -1)) to = to[k]; to[last] = junk;
         const clock = new Clock(t), s = sanitizeSave(raw, clock.t), at = `${name}: ${path.join(".")} = ${JSON.stringify(junk)}`; runs++;
         if (!s) { if (path[0] !== "v" && path.join() !== "board") bad.push(`${at} — сохранение выброшено`); continue; }
         try {
+          if (s.manor.done.length > 1 && !s.ftue.done) bad.push(`${at} — обучение началось заново`);
+          if (s.board.some((c, i) => c.s === CellState.Locked && String(c.z) !== zones[i])) bad.push(`${at} — клетка приписана к чужому месту`);
+          if (s.orders.some((o) => o.items.some((id) => !B.chains[parseItem(id).chain]))) bad.push(`${at} — заказ просит сундук`);
+          // Каждая покупка отключает рекламу. Пока цел журнал, купленное не пропадает и второй раз не выдаётся.
+          if (s.purchases.log.length && (!s.purchases.noAds || !s.purchases.starter || !s.purchases.processed.includes("S"))) bad.push(`${at} — купленное пропало`);
           const g = new Game(s, clock.now), gens = () => g.s.board.flatMap((c, i) => (c.s === CellState.Open && c.p?.id.startsWith("gen:") ? [i] : []));
           g.tick(); if (![g.energyGemPrice(), g.slotPrice()?.n ?? 1, g.guestPrice(), ...g.s.daily.offers.map((o) => o.price)].every((x) => x > 0)) bad.push(`${at} — пропала цена`);
           for (let day = 0; day < 2; day++) {
@@ -691,6 +708,13 @@ describe("сохранение", () => {
           g.s.wallet.energy = 0; clock.add(86400); g.tick(); if (g.s.wallet.energy < B.energy.cap) bad.push(`${at} — энергия не копится`);
           if (!g.claimBox()) bad.push(`${at} — подарок дня закрыт`); if (g.s.calendar.claimed < B.calendar.length && !g.claimCalendar()) bad.push(`${at} — календарь закрыт`);
           if (g.s.daily.nextBonusAt > clock.t + B.orders.bonus.minGapSec * 1000) bad.push(`${at} — срочных заказов больше не будет`);
+          if (!g.s.ftue.done) bad.push(`${at} — обучение не кончилось`);
+          const key = (c: Cell) => B.board.zoneUnlocks[c.z!], uids = [...g.s.board.map((c) => c.p), ...g.s.storage.items, ...g.s.pending].flatMap((p) => (p ? [p.uid] : []));
+          if (g.s.board.some((c) => c.s === CellState.Locked && (!key(c) || g.s.manor.done.includes(key(c)!)))) bad.push(`${at} — клетка закрыта навсегда`);
+          if (new Set(uids).size !== uids.length || uids.some((u) => !Number.isInteger(u) || u < 1)) bad.push(`${at} — номера предметов повторяются`);
+          const lost = Object.entries(B.generators).filter(([id, x]) => (x.unlock.level ?? 0) <= g.s.player.level && (x.unlock.chapter ?? 0) <= g.chapter() && !g.hasGenerator(id));
+          if (lost.length) bad.push(`${at} — пропал ящик ${lost[0]![0]}`);
+          const os = g.s.orders; if (os.length > B.orders.slots + 1 || new Set(os.map((o) => o.slot)).size !== os.length || new Set(os.map((o) => o.id)).size !== os.length || os.some((o) => !o.who || !Number.isInteger(o.id))) bad.push(`${at} — заказ без лица, лишний или с чужим номером`);
           const nan = JSON.stringify(g.s, (_, v) => (typeof v === "number" && !Number.isFinite(v) ? "НЕ ЧИСЛО" : v)); if (nan.includes("НЕ ЧИСЛО")) bad.push(`${at} — в сохранении не число`);
         } catch (e) { bad.push(`${at} — ${String(e).slice(0, 90)}`); }
       }
@@ -707,6 +731,13 @@ describe("сохранение", () => {
     old.stats.webs = 0; old.stats.crates = 5;
     expect(sanitizeSave(old, clock.t)!.stats).toMatchObject({ webs: 0, crates: 5 });
   });
+  it("испорчен шаг обучения: оно всё равно кончается вторым ремонтом", () => {
+    for (const step of [99, 1e18, 7, -1]) {
+      const { g, clock } = game(3), raw = JSON.parse(JSON.stringify(g.s)); raw.ftue.step = step;
+      const again = new Game(sanitizeSave(raw, clock.t)!, clock.now); playToEnd(again, clock, { maxDays: 0.2, sessionsPerDay: 4, reserveDays: 0 });
+      expect([step, again.s.manor.done.length > 1, again.s.ftue.done]).toEqual([step, true, true]);
+    }
+  });
   it("конфликт копий: больший прогресс, при равном — позднее", () => {
     const a = game(1).g.s, b = game(2).g.s;
     a.savedAt = 5; b.savedAt = 6; expect(pickSave(a, b)).toBe(b);
@@ -715,6 +746,29 @@ describe("сохранение", () => {
     // Новая игра после сбоя облака позже по времени, но старый прогресс и «без рекламы» важнее.
     a.manor.done = ["porch.steps", "porch.door"]; b.savedAt = 99; b.purchases.noAds = true;
     expect(pickSave(a, b)).toBe(a); expect(pickSave(b, a)).toBe(a); expect(a.purchases.noAds).toBe(true);
+  });
+  it("конфликт копий: при равном прогрессе — где сыграно больше, даже если в старой копии успели нажать позже", () => {
+    const { g, clock } = game(3), phone = structuredClone(g.s), laptop = structuredClone(g.s);
+    phone.stats.taps += 40; phone.stats.merges += 25; phone.stats.orders += 3; phone.savedAt = clock.t + 1000;
+    laptop.stats.taps += 1; laptop.savedAt = clock.t + 3600e3; // облако ответило поздно, игрок уже нажал на ящик
+    expect(pickSave(laptop, phone)).toBe(phone); expect(pickSave(phone, laptop)).toBe(phone);
+  });
+  it("то, что случилось само, копию новее не делает: игра, которую никто не трогал, не стирает ход с другого устройства", () => {
+    const { g, clock } = game(5), HOUR = 3600;
+    g.s.ftue = { step: 7, done: true }; g.s.manor.done = TASKS.filter((t) => t.chapter === 1).map((t) => t.id); g.tick();
+    const twin = () => { const c = new Clock(clock.t); return { c, g: new Game(structuredClone(g.s), c.now) }; }, phone = twin(), laptop = twin();
+    // На телефоне взяли подарок дня: ремонты, уровень и счётчики ходов у копий равны, решает время хода.
+    phone.c.add(HOUR); expect(phone.g.claimBox()).toBe(true);
+    const mine: boolean[] = [], seen = new Set<string>();
+    laptop.g.on((e) => { if (e.t === "saved") mine.push(e.mine); else seen.add(e.t === "race" ? `race:${e.phase}` : e.t); });
+    const idle = (days: number) => { for (let k = 0; k < days * 24 * 6; k++) { laptop.c.add(HOUR / 6); laptop.g.tick(); } };
+    idle(3); expect([...seen]).toEqual(expect.arrayContaining(["daily", "orders", "race:end"])); // дни сменялись, срочные заказы приходили, гонка кончилась
+    expect(mine.length).toBeGreaterThan(10); expect(mine).not.toContain(true);
+    expect(pickSave(laptop.g.s, phone.g.s)).toBe(phone.g.s); expect(pickSave(phone.g.s, laptop.g.s)).toBe(phone.g.s);
+    // Ход на компьютере после этого снова делает его копию свежей.
+    laptop.g.claimRace(); expect(mine.at(-1)).toBe(true); expect(pickSave(phone.g.s, laptop.g.s)).toBe(laptop.g.s);
+    // Награда забрана, следующая гонка начинается сама — и это тоже не ход.
+    const at = laptop.g.s.savedAt; mine.length = 0; idle(2); expect([...seen]).toContain("race:start"); expect(mine).not.toContain(true); expect(laptop.g.s.savedAt).toBe(at);
   });
 });
 
@@ -1035,6 +1089,26 @@ describe("после финала", () => {
     // Заказы, что были на панели, просят то же самое, но платят огоньками: игрок ничего не теряет.
     expect(g.s.orders.map((o) => o.items)).toEqual(items);
     for (const o of g.s.orders) { expect(o.lights).toBe(B.guests.lights[o.diff]); expect(o.stars).toBe(0); }
+  });
+  it("звёзды, оставшиеся после последнего ремонта, становятся огоньками: тратить их больше не на что", () => {
+    const { g } = game(9), last = TASKS.at(-1)!;
+    g.s.ftue = { step: 7, done: true };
+    for (const t of TASKS.slice(0, -1)) { g.s.wallet.stars = t.stars; g.s.wallet.coins = t.coins; expect(g.repair(t.id)).toBe(true); }
+    g.s.wallet.stars = last.stars + 3; g.s.wallet.coins = last.coins;
+    const seen = events(g); expect(g.repair(last.id)).toBe(true);
+    expect(g.s.wallet.stars).toBe(0); expect(g.s.wallet.lights).toBe(3 + (B.chapters.at(-1)!.reward.stars ?? 0));
+    expect(seen.reduce((n, e) => n + (e.t === "wallet" && e.cur === "stars" ? e.delta : 0), 0), "события сходятся с кошельком").toBe(-last.stars - 3);
+    expect(seen.reduce((n, e) => n + (e.t === "lights" ? e.delta : 0), 0)).toBe(g.s.wallet.lights);
+  });
+  it("календарь после финала начинается заново на следующий день, а до финала неделя одна", () => {
+    const { g, clock } = finished(4), week = () => B.calendar.map(() => { clock.add(DAY); return g.claimCalendar(); });
+    expect(week()).toEqual(B.calendar);
+    // В тот же день видно, что все семь получены, и второго подарка нет.
+    expect([g.calendarTaken(), g.calendarReady(), g.claimCalendar()]).toEqual([B.calendar.length, false, null]);
+    clock.add(DAY); g.tick(); expect([g.calendarTaken(), g.calendarReady()]).toEqual([0, true]);
+    expect(week()).toEqual(B.calendar);
+    const early = empty(); early.g.s.calendar = { claimed: B.calendar.length, lastDay: "2000-01-01" };
+    expect([early.g.calendarTaken(), early.g.calendarReady(), early.g.claimCalendar()]).toEqual([B.calendar.length, false, null]);
   });
   it("заказы гостей: огоньки по сложности, без звёзд, на уровень выше обычного и только из открытых цепочек", () => {
     const up = B.guests.levelUp, top: Record<string, number> = { easy: 0, medium: 0, hard: 0 };
@@ -1561,7 +1635,7 @@ describe("после финала", () => {
   it("сохранение с пройденной главой 3, сделанное до обновления: игрок сразу видит заказы гостей", () => {
     const { g, clock } = finished(12);
     clock.add(700); g.tick();
-    // Так сохранение выглядело до MECH-03: огоньков, гостеприимства, гонки и наград альбома в нём нет,
+    // Так сохранение выглядело в 0.1.0: огоньков, гостеприимства, гонки и наград альбома в нём нет,
     // заказы после финала давали звёзды только за трудные.
     const raw = JSON.parse(JSON.stringify(g.s));
     delete raw.wallet.lights; delete raw.guests; delete raw.race; delete raw.collection.chains; delete raw.collection.album;
@@ -1576,8 +1650,8 @@ describe("после финала", () => {
     expect(g2.guestsOpen()).toBe(true);
     expect(g2.s.orders.map((o) => o.items)).toEqual(items);
     for (const o of g2.s.orders) { expect(o.lights).toBe(B.guests.lights[o.diff]); expect(o.stars).toBe(0); }
-    // Ничего не потеряно: кошелёк, поле, уровень, найденные предметы.
-    expect(g2.s.wallet).toEqual({ ...raw.wallet, lights: 0 });
+    // Ничего не потеряно: кошелёк, поле, уровень, найденные предметы. Звёзды, которые негде потратить, стали огоньками.
+    expect(g2.s.wallet).toEqual({ ...raw.wallet, stars: 0, lights: 4 });
     expect(g2.s.player).toEqual(raw.player);
     expect(g2.s.board.map((c) => c.p?.id ?? null)).toEqual(raw.board.map((c: { p?: { id: string } | null }) => c.p?.id ?? null));
     expect(g2.s.collection.found).toEqual(raw.collection.found);

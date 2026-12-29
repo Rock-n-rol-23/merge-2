@@ -140,7 +140,7 @@ export interface ShopOffer {
 export interface SaveData {
   /** Версия схемы сохранения. */
   v: number;
-  /** Время последнего изменения, мс. */
+  /** Время последнего хода игрока, мс. То, что случилось само (новый день, срочный заказ, гонка), его не двигает. */
   savedAt: number;
   uidSeq: number;
   orderSeq: number;
@@ -242,7 +242,8 @@ export type GameEvent =
   | { t: "toast"; key: string; vars?: Record<string, string | number> }
   | { t: "undo"; available: boolean }
   | { t: "ftue"; step: number }
-  | { t: "saved" };
+  /** Состояние изменилось. mine — это сделал игрок; иначе само: новый день, срочный заказ, гонка. */
+  | { t: "saved"; mine: boolean };
 
 export interface Product {
   id: string;

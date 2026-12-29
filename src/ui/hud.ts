@@ -12,7 +12,9 @@ class Counter {
   shown: number;
   private hold = 0;
   private raf = 0;
-  constructor(readonly root: HTMLElement, private num: HTMLElement, v: number) { this.shown = v; this.paint(); }
+  /** К какому числу идёт счёт. */
+  private goal: number;
+  constructor(readonly root: HTMLElement, private num: HTMLElement, v: number) { this.shown = this.goal = v; this.paint(); }
   private paint() {
     const n = Math.round(this.shown), s = n < 10000 ? String(n) : n < 1e6 ? `${Math.floor(n / 1000)}K` : `${Math.floor(n / 1e6)}M`;
     this.num.textContent = s;
@@ -26,7 +28,9 @@ class Counter {
   expect() { this.hold++; }
   arrive() { this.hold = Math.max(0, this.hold - 1); }
   set(v: number, reduced: boolean) {
-    if (this.hold || v === this.shown) return;
+    // Счёт к этому числу уже идёт: обновление экрана не начинает его заново, иначе при частых обновлениях число ползёт.
+    if (this.hold || v === this.goal) return;
+    this.goal = v;
     cancelAnimationFrame(this.raf);
     if (reduced || v < this.shown) { this.shown = v; this.paint(); return; }
     const from = this.shown, t0 = performance.now();
