@@ -1,13 +1,19 @@
 import { TASKS, balance as B, isChest, isGenerator, isKnownPiece } from "./config";
-import { SAVE_VERSION, createSave } from "./game";
-import { CELLS, CellState, type Cell, type Difficulty, type Order, type Piece, type Purchase, type RaceRival, type SaveData } from "./types";
+import { SAVE_VERSION, createSave, dayKey } from "./game";
+import { CELLS, CellState, type Cell, type CharacterId, type DailyTaskState, type Difficulty, type Order, type Piece, type Purchase, type RaceRival, type SaveData, type ShopOffer } from "./types";
 
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
 const num = (x: unknown, def: number, min = 0, max = 1e9) =>
   typeof x === "number" && Number.isFinite(x) ? Math.min(max, Math.max(min, x)) : def;
 const strings = (x: unknown): string[] => (Array.isArray(x) ? [...new Set(x.filter((v): v is string => typeof v === "string"))] : []);
 
-function piece(x: unknown): Piece | null {
+/**
+ * Срок из сохранения — не дальше, чем велит balance.json, считая от последнего входа. Иначе с битым временем пустой ящик
+ * не наполнился бы никогда. Минута сверху — запас на то, что срок ставится чуть позже отметки входа.
+ */
+const until = (x: unknown, seen: number, sec: number) => Math.min(num(x, 0, 0, Number.MAX_SAFE_INTEGER), seen + (sec + 60) * 1000);
+
+function piece(x: unknown, seen: number): Piece | null {
   if (!isObj(x) || !isKnownPiece(x.id)) return null;
   const p: Piece = { uid: num(x.uid, 0), id: x.id };
   if (isGenerator(p.id)) {
@@ -15,7 +21,10 @@ function piece(x: unknown): Piece | null {
     p.charges = Math.round(num(x.charges, 0, 0, 200));
     if (x.adUsed === true) p.adUsed = true;
   }
-  for (const k of ["readyAt", "opensAt", "bubbleUntil"] as const) if (num(x[k], 0) || (x[k] as number) > 1e9) p[k] = Number(x[k]);
+  const longest = { readyAt: B.generators[p.id.slice(4)]?.rechargeSec, opensAt: B.chests[p.id.slice(6)]?.openSec, bubbleUntil: B.bubble.lifeSec };
+  for (const k of ["readyAt", "opensAt", "bubbleUntil"] as const) { const sec = longest[k], t = sec === undefined ? 0 : until(x[k], seen, sec); if (t) p[k] = t; }
+  // Пустой генератор без срока перезарядки не ожил бы никогда: пусть наполнится сразу.
+  if (isGenerator(p.id) && !p.charges && !p.readyAt) p.readyAt = 1;
   return p;
 }
 
@@ -31,8 +40,8 @@ export function sanitizeSave(raw: unknown, now: number): SaveData | null {
   const T = Number.MAX_SAFE_INTEGER;
   s.savedAt = num(raw.savedAt, 0, 0, T);
   s.seed = num(raw.seed, 1, 0, 4294967295) >>> 0;
-  s.energyAt = num(raw.energyAt, now, 0, T);
-  s.lastSeenAt = num(raw.lastSeenAt, now, 0, T);
+  const seen = s.lastSeenAt = num(raw.lastSeenAt, now, 0, T);
+  s.energyAt = Math.min(num(raw.energyAt, now, 0, T), seen + 60_000);
   s.orderCycle = num(raw.orderCycle, 0);
   const pl = isObj(raw.player) ? raw.player : {};
   s.player = { level: Math.round(num(pl.level, 1, 1, B.levels.max)), xp: num(pl.xp, 0) };
@@ -46,7 +55,7 @@ export function sanitizeSave(raw: unknown, now: number): SaveData | null {
   s.board = raw.board.map((c): Cell => {
     if (!isObj(c)) return { s: CellState.Open, p: null };
     const st = ([0, 1, 2, 3] as const).find((v) => v === c.s) ?? CellState.Open;
-    const p = piece(c.p);
+    const p = piece(c.p, seen);
     const cell: Cell = { s: st, p };
     if (st === CellState.Locked) { cell.z = num(c.z, 1); cell.zs = c.zs === 1 ? 1 : 2; }
     // Паутина без предмета не открылась бы никогда.
@@ -56,17 +65,19 @@ export function sanitizeSave(raw: unknown, now: number): SaveData | null {
   const st = isObj(raw.storage) ? raw.storage : {};
   s.storage = {
     slots: Math.round(num(st.slots, B.storage.start, B.storage.start, B.storage.max)),
-    items: (Array.isArray(st.items) ? st.items : []).map(piece).filter((p): p is Piece => !!p),
+    items: (Array.isArray(st.items) ? st.items : []).map((x) => piece(x, seen)).filter((p): p is Piece => !!p),
   };
-  s.pending = (Array.isArray(raw.pending) ? raw.pending : []).map(piece).filter((p): p is Piece => !!p);
+  s.pending = (Array.isArray(raw.pending) ? raw.pending : []).map((x) => piece(x, seen)).filter((p): p is Piece => !!p);
   s.orders = (Array.isArray(raw.orders) ? raw.orders : []).filter((o): o is Order & Record<string, unknown> =>
     isObj(o) && typeof o.id === "number" && typeof o.slot === "number" && Array.isArray(o.items) &&
     o.items.length > 0 && o.items.every(isKnownPiece)).map((o) => {
     const out = { ...o, coins: num(o.coins, 5), xp: num(o.xp, 4), stars: num(o.stars, 0, 0, 10) };
     // По сложности считаются огоньки и очки гонки: неизвестная сложность — простая.
     if (!DIFFS.includes(o.diff)) out.diff = "easy";
+    if (!WHO.includes(o.who)) out.who = "alice";
     const lights = Math.floor(num(o.lights, 0, 0, 10));
     if (lights > 0) out.lights = lights; else delete out.lights;
+    if (o.expiresAt !== undefined) out.expiresAt = until(o.expiresAt, seen, B.orders.bonus.lifeSec);
     return out;
   });
   // Ремонт идёт строго по порядку: берём непрерывное начало списка.
@@ -80,7 +91,7 @@ export function sanitizeSave(raw: unknown, now: number): SaveData | null {
     chains: strings(col.chains).filter((c) => c in B.chains), album: col.album === true,
   };
   s.guests = { level: Math.round(num(isObj(raw.guests) ? raw.guests.level : 0, 0, 0, 1e6)) };
-  s.race = race(raw.race, d.race, s.lastSeenAt);
+  s.race = race(raw.race, d.race, seen);
   for (const k of ["daily", "calendar", "ftue", "purchases", "stats", "settings"] as const) {
     const src = raw[k];
     if (isObj(src)) Object.assign(s[k], pickKnown(src, d[k] as unknown as Record<string, unknown>, k === "settings"));
@@ -92,6 +103,16 @@ export function sanitizeSave(raw: unknown, now: number): SaveData | null {
   s.purchases.log = (s.purchases.log as unknown[]).filter((x): x is Purchase & Record<string, unknown> =>
     isObj(x) && typeof x.token === "string" && typeof x.productId === "string" && !!B.shop.products[x.productId])
     .map((x) => ({ productId: x.productId, token: x.token }));
+  // День из будущего или не дата вовсе закрыл бы подарки навсегда: такая отметка снимается.
+  const latest = dayKey(Math.min(Math.max(now, seen), 8e15)), day = (x: string) => (/^\d{4}-\d\d-\d\d$/.test(x) && x <= latest ? x : "");
+  s.daily.day = day(s.daily.day); s.calendar.lastDay = day(s.calendar.lastDay);
+  s.daily.nextBonusAt = until(s.daily.nextBonusAt, seen, Math.max(B.orders.bonus.minGapSec, B.orders.bonus.firstAfterSec));
+  s.purchases.starterOfferAt = Math.min(s.purchases.starterOfferAt, seen + 60_000);
+  // Задания дня и предложения лавки: испорченная строка пропадает до завтра, остальные работают.
+  s.daily.tasks = (s.daily.tasks as unknown[]).filter((x): x is DailyTaskState & Record<string, unknown> => isObj(x) && DAILY.has(x.id as string))
+    .map((x) => ({ id: x.id, goal: num(x.goal, 1, 1), progress: num(x.progress, 0), done: x.done === true }));
+  s.daily.offers = (s.daily.offers as unknown[]).filter((x): x is ShopOffer & Record<string, unknown> => isObj(x) && isKnownPiece(x.item) && num(x.price, 0) > 0 && (x.cur === "coins" || x.cur === "gems"))
+    .map((x) => ({ item: x.item, cur: x.cur, price: x.price, sold: x.sold === true }));
   s.calendar.claimed = Math.round(num(s.calendar.claimed, 0, 0, B.calendar.length));
   // Сохранение до счётчика открытых сундуков: считаем его по тому, что игрок точно получил.
   if (!isObj(raw.stats) || typeof raw.stats.chests !== "number") s.stats.chests = openedChests(s);
@@ -116,6 +137,9 @@ function openedChests(s: SaveData): number {
 }
 
 const DIFFS: readonly Difficulty[] = ["easy", "medium", "hard"];
+const WHO: readonly CharacterId[] = ["alice", "mark", "vera", "gleb"];
+/** Все задания дня: и обычные, и те, что заменяют их после финала. */
+const DAILY = new Set([...B.dailyTasks.pool, ...Object.values(B.dailyTasks.afterFinale)].map((d) => d.id));
 
 /** Гонка из сохранения. Нет её (сохранение до MECH-03) или она битая — гонок ещё не было, первая начнётся сама. */
 function race(x: unknown, def: SaveData["race"], seen: number): SaveData["race"] {
@@ -134,12 +158,12 @@ function race(x: unknown, def: SaveData["race"], seen: number): SaveData["race"]
   };
 }
 
-/** Копирует только известные поля с совпадающим типом. */
+/** Копирует только известные поля с совпадающим типом. Числа здесь — счётчики и сроки: целые и не меньше нуля. */
 function pickKnown(src: Record<string, unknown>, def: Record<string, unknown>, extra: boolean) {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(src)) {
     if (k in def) {
-      if (typeof v === typeof def[k] && Array.isArray(v) === Array.isArray(def[k]) && !(typeof v === "number" && !Number.isFinite(v))) out[k] = v;
+      if (typeof v === typeof def[k] && Array.isArray(v) === Array.isArray(def[k]) && !(typeof v === "number" && !Number.isFinite(v))) out[k] = typeof v === "number" ? Math.max(0, Math.floor(v)) : v;
     } else if (extra && ((k === "lang" && (v === "ru" || v === "en")) || (k === "reducedMotion" && typeof v === "boolean"))) out[k] = v;
   }
   return out;

@@ -141,7 +141,9 @@ export class OrdersBar {
     const s = this.g.s, show = !this.g.orderSlots() && s.orders.length < B.ftue.orders.length && this.g.canRepair();
     if (!show) { this.tip?.remove(); this.tip = null; return; }
     if (this.tip?.isConnected) return;
-    const n = this.tip = el("button", { class: "order tip", "aria-label": t("coach.porch"), onclick: () => this.toManor() },
+    // Подсказка встаёт на место сданного заказа: второе касание той же карточки ещё не значит «в усадьбу».
+    const born = performance.now();
+    const n = this.tip = el("button", { class: "order tip", "aria-label": t("coach.porch"), onclick: () => { if (performance.now() - born > 600) this.toManor(); } },
       el("span", { class: "wants" }, el("span", { class: "want" }, icon("hammer"))), el("span", { class: "go" }, el("span", { class: "word" }, t("coach.porch"))));
     this.root.append(n);
     if (!reduced) n.animate([{ opacity: 0, transform: "translateX(-28px)" }, { opacity: 1, transform: "none" }], { duration: 260, easing: "cubic-bezier(.2,.9,.3,1.1)", delay: 90, fill: "backwards" });

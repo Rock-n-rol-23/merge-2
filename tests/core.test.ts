@@ -167,6 +167,34 @@ describe("продажа и отмена", () => {
     put(g, 3, "sea.4"); g.sell(3);
     clock.add(B.undoSec - 0.1); g.tick(); expect(g.undoLeft).toBeGreaterThan(0);
     clock.add(0.1); g.tick(); expect(g.undoLeft).toBe(0); expect(g.undo()).toBe(false);
+    // Часы перевели назад, пока видно «Вернуть»: остаток прежний, а не час.
+    put(g, 3, "sea.4"); g.sell(3); clock.add(1); g.tick(); clock.add(-3600); g.tick(); expect(g.undoLeft).toBe((B.undoSec - 1) * 1000);
+  });
+  it("подарок, предмет из хранилища и покупка в лавке — тоже следующее действие; причину отказа игра называет настоящую", () => {
+    const { g } = empty(), said: string[] = [];
+    g.on((e: GameEvent) => { if (e.t === "toast") said.push(e.key); });
+    const full = () => { g.s.board.forEach((_, i) => put(g, i, "sea.7")); g.s.wallet.coins = 500; g.s.wallet.gems = 500; expect(g.sell(3)).toBe(true); expect(g.undoLeft).toBeGreaterThan(0); };
+    const acts: [string, () => unknown][] = [
+      ["подарок", () => { g.s.pending = [{ uid: 900, id: "chest:wood" }]; return g.placePending(); }],
+      ["из хранилища", () => { g.s.storage.items = [{ uid: 901, id: "sea.1" }]; return g.takeOut(0); }],
+      ["покупка", () => g.buyOffer(g.s.daily.offers.findIndex((o) => !o.sold))],
+    ];
+    for (const [name, act] of acts) { full(); expect(act(), name).toBe(true); expect(g.undoLeft, name).toBe(0); expect(g.s.board.every((c) => c.p), name).toBe(true); }
+    // Награда заняла последнюю клетку сама, без действия игрока: вернуть некуда, и дело не в монетах.
+    const why = () => { said.length = 0; expect(g.undo()).toBe(false); return said.join(); };
+    full(); put(g, 3, "coins.1"); expect(why()).toBe("toast.boardFull");
+    full(); g.s.wallet.coins = 0; expect(why()).toBe("toast.noCoins");
+  });
+  it("подсказка бездействия не зовёт слить то, что ждёт заказ", () => {
+    const { g } = empty();
+    g.s.orders = [{ ...game(1).g.s.orders[0]!, items: ["kitchen.4", "tools.5"] }];
+    put(g, 10, "kitchen.4"); put(g, 11, "kitchen.4");
+    expect(g.hint()).toEqual([10, 11]); expect(g.hint(true)).toBeNull(); // слили бы оба — заказ остался бы без своего
+    put(g, 12, "kitchen.4"); expect(g.hint(true)).not.toBeNull(); // третий лишний: пару отдать можно
+    g.s.board[12]!.s = CellState.Web; g.s.ftue.done = true;
+    expect(g.hint(true)).toEqual([10, 12]); // под паутиной — не свой: на слияние уходит один, второй ждёт заказ
+    g.s.board[11]!.p = null; expect(g.hint(true)).toBeNull();
+    put(g, 20, "sea.1"); put(g, 21, "sea.1"); expect(g.hint(true)).toEqual([20, 21]);
   });
   it("генератор не продаётся и не кладётся в хранилище", () => {
     const { g } = empty();
@@ -282,7 +310,7 @@ describe("генератор и энергия", () => {
   it("ритм по боту: за первые семь минут сессии все генераторы разом пустеют редко", () => {
     // Бот делает действие за 1,2 с — это быстрый игрок. Второй проход вдвое спокойнее.
     class Paced extends Clock { constructor(private k: number) { super(); } add(sec: number) { super.add(sec < 60 ? sec * this.k : sec); } }
-    const WINDOW = 7 * 60_000, report: string[] = [], share: number[] = [];
+    const WINDOW = 7 * 60_000, report: string[] = [], share: number[] = [], wait: number[] = [];
     for (const k of [1, 2]) {
       let sessions = 0, later = 0, lost = 0; const waits: number[] = [];
       for (const seed of [1, 2, 3]) {
@@ -302,14 +330,16 @@ describe("генератор и энергия", () => {
         });
         expect(playToEnd(g, clock).done).toBe(TASKS.length);
       }
-      waits.sort((a, b) => a - b); share.push(waits.length / sessions);
+      waits.sort((a, b) => a - b); share.push(waits.length / sessions); wait.push(waits[waits.length >> 1] ?? 0);
       report.push(`действие за ${(1.2 * k).toFixed(1)} с: сессий ${sessions}; энергия есть, а все генераторы отдыхают — в первые 7 минут в ${(100 * waits.length / sessions).toFixed(0)} % сессий (ближайший вернётся через ${waits.length ? Math.round(waits[waits.length >> 1]!) : 0} с), это ${(100 * lost / (sessions * WINDOW)).toFixed(1)} % времени семиминутной сессии; позже седьмой минуты — ещё в ${(100 * later / sessions).toFixed(0)} % сессий`);
     }
     console.log("ритм генераторов\n" + report.join("\n"));
-    // Быстрый игрок упирается в стену примерно в каждой шестой сессии, спокойный — ни в одной. Порог сторожит,
+    // Быстрый игрок упирается в стену примерно в каждой четвёртой сессии, спокойный — ни в одной. Порог сторожит,
     // чтобы не стало хуже: тогда разводить rechargeSec или заряды.
     expect(share[0], report[0]).toBeLessThanOrEqual(0.25);
     expect(share[1], report[1]).toBeLessThanOrEqual(0.1);
+    // Доля времени без генератора перезарядку не видит: бот уходит, как только ящики опустели. Поэтому ожидание у стены меряем отдельно.
+    expect(wait[0], report[0]).toBeLessThanOrEqual(600);
   }, 60000);
   it("ролик ускоряет перезарядку один раз за цикл", () => {
     const { g } = empty();
@@ -629,6 +659,45 @@ describe("сохранение", () => {
     expect(s.manor.done).toEqual([]);
     expect(() => new Game(s, clock.now).tick()).not.toThrow();
   });
+  it("испорчено любое одно поле: сохранение чинится, игра идёт дальше, генераторы оживают", () => {
+    // Настоящие сохранения посреди игры и после финала. Каждое поле по очереди заменяется мусором; в списках хватает одной записи каждого вида.
+    const mid = new Clock(), early = game(2, mid); playToEnd(early.g, mid, { maxDays: 2, sessionsPerDay: 4, reserveDays: 0 });
+    early.g.s.pending.push({ uid: 9001, id: "chest:wood" }); early.g.s.storage.items.push({ uid: 9002, id: "sea.1" });
+    const late = botRun(1), saves: [string, unknown][] = [["глава 1–2", early.g.s], ["после финала", late.g.s]];
+    const kind = (x: unknown) => { const c = x as { s?: number; id?: unknown; p?: { id: string } | null } | null; return typeof x + (c?.s ?? "") + String(c?.p?.id ?? c?.id ?? "").split(/[.:]/)[0]; };
+    const paths = (x: unknown, at: string[] = []): string[][] => {
+      if (typeof x !== "object" || x === null) return [at];
+      const seen = new Set<string>(), keys = Object.entries(x).filter(([, v]) => !Array.isArray(x) || (!seen.has(kind(v)) && !!seen.add(kind(v)))).map(([k]) => k);
+      return [...(at.length ? [at] : []), ...keys.flatMap((k) => paths((x as Record<string, unknown>)[k], [...at, k]))];
+    };
+    const bad: string[] = []; let runs = 0;
+    for (const [name, src] of saves) {
+      const text = JSON.stringify(src), t = (src as { savedAt: number }).savedAt;
+      for (const path of paths(JSON.parse(text))) for (const junk of [null, "x", "9999-12-31", -1, 0.5, 1e18, {}, [], [null]]) {
+        const raw = JSON.parse(text), last = path.at(-1)!; let to = raw; for (const k of path.slice(0, -1)) to = to[k]; to[last] = junk;
+        const clock = new Clock(t), s = sanitizeSave(raw, clock.t), at = `${name}: ${path.join(".")} = ${JSON.stringify(junk)}`; runs++;
+        if (!s) { if (path[0] !== "v" && path.join() !== "board") bad.push(`${at} — сохранение выброшено`); continue; }
+        try {
+          const g = new Game(s, clock.now), gens = () => g.s.board.flatMap((c, i) => (c.s === CellState.Open && c.p?.id.startsWith("gen:") ? [i] : []));
+          g.tick(); if (![g.energyGemPrice(), g.slotPrice()?.n ?? 1, g.guestPrice(), ...g.s.daily.offers.map((o) => o.price)].every((x) => x > 0)) bad.push(`${at} — пропала цена`);
+          for (let day = 0; day < 2; day++) {
+            g.tick(); for (const i of gens()) g.tapGenerator(i); for (let n = 0; n < 4; n++) { const h = g.hint(); if (h) g.drop(...h); }
+            for (const o of [...g.s.orders]) g.deliver(o.id); g.sell(g.s.board.findIndex((c) => c.s === CellState.Open && !!c.p && !c.p.id.includes(":")), true); g.undo();
+            g.placePending(); g.takeOut(0); g.claimBox(); g.claimCalendar(); g.buyOffer(0); g.refreshOffers("coins"); g.claimAlbum(); g.claimRace(); g.welcomeGuests(); const n = g.nextTask(); if (n) g.repair(n.id);
+            clock.add(20 * 86400);
+          }
+          g.tick();
+          if (!gens().length || gens().some((i) => !(g.s.board[i]!.p!.charges! > 0))) bad.push(`${at} — генератор не ожил`);
+          g.s.wallet.energy = 0; clock.add(86400); g.tick(); if (g.s.wallet.energy < B.energy.cap) bad.push(`${at} — энергия не копится`);
+          if (!g.claimBox()) bad.push(`${at} — подарок дня закрыт`); if (g.s.calendar.claimed < B.calendar.length && !g.claimCalendar()) bad.push(`${at} — календарь закрыт`);
+          if (g.s.daily.nextBonusAt > clock.t + B.orders.bonus.minGapSec * 1000) bad.push(`${at} — срочных заказов больше не будет`);
+          const nan = JSON.stringify(g.s, (_, v) => (typeof v === "number" && !Number.isFinite(v) ? "НЕ ЧИСЛО" : v)); if (nan.includes("НЕ ЧИСЛО")) bad.push(`${at} — в сохранении не число`);
+        } catch (e) { bad.push(`${at} — ${String(e).slice(0, 90)}`); }
+      }
+    }
+    expect(runs).toBeGreaterThan(1500);
+    expect(bad.length, bad.slice(0, 12).join("\n")).toBe(0);
+  }, 60000);
   it("сохранение без счётчиков паутины и ящиков: в обучении с нуля, после обучения первое открытие уже было", () => {
     const { g, clock } = game(3);
     const old = JSON.parse(JSON.stringify(g.s)); delete old.stats.webs; delete old.stats.crates;

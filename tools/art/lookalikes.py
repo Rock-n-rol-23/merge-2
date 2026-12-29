@@ -27,7 +27,7 @@ def masks():
     sheet, cell = Image.open(ATLAS / meta["image"]).convert("RGBA"), meta["cell"]
     out = {}
     for name, (cx, cy) in meta["frames"].items():
-        if "." not in name or name.startswith(("gen:", "chest:")):
+        if name.startswith("gen:") or not ("." in name or name.startswith("chest:")):
             continue
         im = sheet.crop((cx * cell, cy * cell, (cx + 1) * cell, (cy + 1) * cell)).resize((SIZE, SIZE), Image.LANCZOS)
         out[name] = np.asarray(im.getchannel("A")) > 127

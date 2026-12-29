@@ -119,6 +119,7 @@ export class Game {
       if (s.daily.day > today) s.daily.day = today;
       if (s.calendar.lastDay > today) s.calendar.lastDay = today;
       if (s.purchases.starterOfferAt > t) s.purchases.starterOfferAt = t;
+      if (this.undoState) this.undoState.until -= back;
       // Гонка: остаток времени и пауза до следующей сохраняются, счёт соседей не меняется.
       for (const k of ["startAt", "endAt", "nextAt"] as const) if (s.race[k]) s.race[k] -= back;
       s.lastSeenAt = t;
@@ -312,6 +313,7 @@ export class Game {
     const i = this.freeCell(Math.floor(CELLS / 2));
     if (!this.s.pending.length) return false;
     if (i < 0) { this.emit({ t: "toast", key: "toast.boardFull" }); return false; }
+    this.clearUndo();
     const p = this.s.pending.shift()!;
     this.s.board[i]!.p = p;
     this.emit({ t: "place", index: i, piece: p, how: "pending" });
@@ -564,10 +566,11 @@ export class Game {
   neededBy(i: number): Order | null {
     const b = this.s.board, c = b[i], id = c?.p?.id;
     if (!id || c.s !== CellState.Open || c.p!.bubbleUntil || !this.wanted().has(id)) return null;
-    const asked = this.s.orders.reduce((n, o) => n + o.items.filter((x) => x === id).length, 0);
     const have = b.filter((x) => x.s === CellState.Open && x.p?.id === id && !x.p.bubbleUntil).length;
-    return have > asked ? null : this.s.orders.find((o) => o.items.includes(id)) ?? null;
+    return have > this.asked(id) ? null : this.s.orders.find((o) => o.items.includes(id)) ?? null;
   }
+  /** Сколько таких предметов просят все заказы на панели. */
+  private asked(id: string): number { return this.s.orders.reduce((n, o) => n + o.items.filter((x) => x === id).length, 0); }
   /** Продать предмет. То, что ждёт заказ, продаётся только с подтверждением (sure): без него игра переспрашивает. */
   sell(i: number, sure = false): boolean {
     this.tick();
@@ -590,9 +593,10 @@ export class Game {
   undo(): boolean {
     this.tick();
     const u = this.undoState;
-    if (!u || this.s.wallet.coins < u.coins) return false;
+    if (!u) return false;
     const i = this.s.board[u.index]!.p ? this.freeCell(u.index) : u.index;
-    if (i < 0) return false;
+    // Награда могла занять последнюю клетку, а монеты — уйти: причину называем настоящую.
+    if (i < 0 || this.s.wallet.coins < u.coins) { this.emit({ t: "toast", key: i < 0 ? "toast.boardFull" : "toast.noCoins" }); return false; }
     this.spend("coins", u.coins, "undo");
     this.s.board[i]!.p = u.piece;
     this.emit({ t: "place", index: i, piece: u.piece, how: "undo" });
@@ -698,6 +702,7 @@ export class Game {
     if (!p) return false;
     const i = this.freeCell(CELLS - 4);
     if (i < 0) { this.emit({ t: "toast", key: "toast.boardFull" }); return false; }
+    this.clearUndo();
     this.s.storage.items.splice(k, 1);
     this.s.board[i]!.p = p;
     this.emit({ t: "place", index: i, piece: p, how: "storage" });
@@ -1259,6 +1264,7 @@ export class Game {
     const o = this.s.daily.offers[k];
     if (!o || o.sold || !this.spend(o.cur, o.price, "shop")) return false;
     o.sold = true;
+    this.clearUndo();
     this.give(this.make(o.item));
     this.emit({ t: "daily" });
     this.commit();
@@ -1301,8 +1307,11 @@ export class Game {
 
   // ───────── подсказка ─────────
 
-  /** Пара для мерджа; паутина в приоритете, она открывает поле. */
-  hint(): [number, number] | null {
+  /**
+   * Пара для мерджа; паутина в приоритете, она открывает поле.
+   * safe — только пары, после которых заказам хватит того, что они просят: игра сама не зовёт слить нужное.
+   */
+  hint(safe = false): [number, number] | null {
     const board = this.s.board, open = CellState.Open, web = CellState.Web, crate = CellState.Crate;
     // Одинаковые фишки одного уровня собираются в списки; списки идут в порядке своей первой клетки.
     const first = new Map<string, number>(), lists = new Map<string, number[]>();
@@ -1323,8 +1332,10 @@ export class Game {
       // проверки. Внутри списка пара годится, если первая фишка лежит на открытой клетке.
       const from = list.find((i) => board[i]!.s === open);
       if (from === undefined || !this.canMerge(from, list[0] === from ? list[1]! : list[0]!)) continue;
+      // Сколько таких предметов можно отдать на слияние, чтобы заказам хватило: паутина своих не тратит.
+      const id = board[from]!.p!.id, spare = safe ? list.filter((i) => board[i]!.s === open).length - this.asked(id) : 2;
       for (const a of list) for (const b of list) {
-        if (a === b || board[a]!.s !== open) continue;
+        if (a === b || board[a]!.s !== open || spare < (board[b]!.s === open ? 2 : 1)) continue;
         const w = board[b]!.s === web ? 10 : 0;
         let v: number;
         if (done) {

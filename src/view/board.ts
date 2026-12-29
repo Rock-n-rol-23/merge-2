@@ -182,7 +182,8 @@ export class BoardView {
     const r = this.L.cell * 0.47, g = new Graphics();
     g.circle(0, 0, r).fill({ color: 0xd9c8ff, alpha: 0.28 }).stroke({ width: 1.5, color: 0xffffff, alpha: 0.85 });
     g.ellipse(-r * 0.4, -r * 0.48, r * 0.26, r * 0.14).fill({ color: 0xffffff, alpha: 0.85 });
-    g.arc(0, 0, r * 0.84, 0.5, 1.5).stroke({ width: 2, color: 0x9fe0dc, alpha: 0.7 });
+    // Дуга блика начинается со своей точки: без moveTo от центра пузыря к ней шла бы прямая черта.
+    g.moveTo(r * 0.84 * Math.cos(0.5), r * 0.84 * Math.sin(0.5)).arc(0, 0, r * 0.84, 0.5, 1.5).stroke({ width: 2, color: 0x9fe0dc, alpha: 0.7 });
     v.icon.scale.set(v.icon.scale.x * 0.78); v.shadow.visible = false;
     v.extra.addChild(g);
   }

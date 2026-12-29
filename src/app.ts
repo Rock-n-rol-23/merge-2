@@ -163,7 +163,7 @@ export class App {
     // Картина на всё окно слушает нажатия и за краем рамки: разговор идёт дальше, куда бы игрок ни нажал.
     document.querySelector<HTMLElement>(".scenery")?.addEventListener("click", () => { if ("vista" in document.body.dataset) this.dialog.click(); });
     this.board = new BoardView(this.st, this.fx, g, this.hit, {
-      select: () => { this.askSell = 0; this.drawCard(); }, tap: (i, dbl) => this.tapPiece(i, dbl), dropOutside: (i) => this.storeAt(i), overOutside: (i, p, out) => this.overStorage(i, p, out),
+      select: (i) => { this.askSell = 0; this.told = i; this.drawCard(); }, tap: (i, dbl) => this.tapPiece(i, dbl), dropOutside: (i) => this.storeAt(i), overOutside: (i, p, out) => this.overStorage(i, p, out),
       busy: () => this.screen !== "board" || this.win.isOpen || this.inDialog, pick: () => { this.audio.pick(); this.bottom.classList.remove("focus"); }, put: () => this.audio.put(),
       // Предмет вернулся на место: карточка сразу принимает прежний вид, а не со следующей секундой — иначе кнопки переехали бы уже под пальцем.
       back: () => { this.audio.back(); this.drawCard(); },
@@ -301,23 +301,28 @@ export class App {
    * Следующий шаг обучения: что сказать и куда показать. Решает одна функция, поэтому рука и текст
    * не расходятся, а игрок, который жмёт всё, что светится, не остаётся без подсказки.
    */
-  private lesson(): { key: string; to: "pair" | "manor" | "order" | "gen" } {
+  private lesson(): { key: string; to: "pair" | "manor" | "order" | "gen" | "rest" } {
     const g = this.g, step = g.s.ftue.step, pair = !!g.hint();
+    // Все ящики опустели: звать «нажимайте» незачем. Карточка ящика скажет, сколько ждать, и предложит ускорить.
+    const gen = (key: string) => (g.restIn() ? { key: "coach.rest", to: "rest" as const } : { key, to: "gen" as const });
     // Звёзд уже хватает, даже если три первых мерджа не закончены (заказ сдан раньше): зовём чинить,
     // как и подсказка «Почините крыльцо» на панели заказов. После ремонта обучение вернётся к мерджам.
     if (g.canRepair()) return { key: "coach.repair", to: "manor" };
     if (step <= 2 && pair) return { key: `coach.merge${step}`, to: "pair" };
     if (this.orders.ready) return { key: "coach.order", to: "order" };
-    if (step === 3) return { key: "coach.gen", to: "gen" };
+    if (step === 3) return gen("coach.gen");
     if (pair) return { key: "coach.collect", to: "pair" };
-    return { key: step <= 2 ? "coach.gen" : "coach.more", to: "gen" };
+    return gen(step <= 2 ? "coach.gen" : "coach.more");
   }
   private coach(): string | null {
     const g = this.g, { ftue: f, board } = g.s;
     // Поле полно или предмет только что продан: нужнее обычная карточка с «Продать» и «Вернуть».
     if (f.done || g.undoLeft || !board.some((c) => c.s === CellState.Open && !c.p)) return null;
-    return t(this.lesson().key);
+    const { key, to } = this.lesson(), p = g.cell(this.board.selected)?.p;
+    return to === "rest" && p?.readyAt ? null : t(key);
   }
+  /** Нажали на замок, ящик или паутину: выбрать там нечего, но карточка говорит, как эту клетку открыть. */
+  private told = -1;
   private drawCard() {
     const tip = this.coach(), p = this.g.cell(this.board.selected)?.p, undo = this.g.undoLeft > 0;
     // Вопрос про продажу относится к одному предмету и только пока он нужен заказу.
@@ -348,7 +353,8 @@ export class App {
       return;
     }
     delete this.card.dataset.tip;
-    const kids = itemCard(this.g, this.board.selected, { do: (n) => this.cardAction(n), ads: this.ads?.available ?? false, ask, gap }).filter((x): x is Node => !!x);
+    const cell = this.g.cell(this.told), at = this.board.selected < 0 && cell && cell.s !== CellState.Open ? this.told : this.board.selected;
+    const kids = itemCard(this.g, at, { do: (n) => this.cardAction(n), ads: this.ads?.available ?? false, ask, gap }).filter((x): x is Node => !!x);
     if (this.press.held) return;
     this.card.replaceChildren(...kids);
     // Рядом с «Вернуть» вопросу «Продать?» бывает тесно. Обрезанным его не показываем: остаются причина и два ответа.
@@ -381,7 +387,7 @@ export class App {
     if (f.done && idle >= B.hintSec * 1000 - 400) {
       const ready = this.orders.ready;
       this.orders.root.classList.toggle("nudge", !!ready);
-      if (!ready) { const h = this.g.hint(); if (h) this.board.showHint(h); }
+      if (!ready) { const h = this.g.hint(true); if (h) this.board.showHint(h); }
     }
   }
   /** Рука-указатель первых шагов показывает то же, о чём говорит текст. */
@@ -390,6 +396,7 @@ export class App {
     if (to === "pair") { const h = g.hint(); if (h) this.board.showHand(this.board.global(h[0]), this.board.global(h[1])); return; }
     if (to === "manor") return this.board.showHand(pt(this.manorBtn)!, null);
     if (to === "order") { const at = pt(this.orders.ready); if (at) this.board.showHand(at, null); return; }
+    if (to === "rest") return this.board.showHand(this.board.global(g.restIn()!.index), null);
     const can = (id?: string) => g.s.board.findIndex((c) => c.s === CellState.Open && c.p && (id ? c.p.id === id : isGenerator(c.p.id)) && !c.p.readyAt);
     const box = can("gen:toolbox"), gen = box >= 0 ? box : can();
     if (gen >= 0) this.board.showHand(this.board.global(gen), null);
@@ -557,7 +564,7 @@ export class App {
       case "sellSure": g.sell(i, true); break;
       case "keep": break;
       // Время вышло в самый момент нажатия: кнопка просто уходит, монеты тут ни при чём.
-      case "undo": if (g.undoLeft > 0 && !g.undo()) this.toast(t("toast.noCoins")); break;
+      case "undo": if (g.undoLeft > 0) g.undo(); break;
       case "store": this.storeAt(i); break;
       case "collect": g.collect(i); break;
       case "open": this.openChest(i); break;
@@ -610,15 +617,18 @@ export class App {
 
   // ───────── усадьба ─────────
 
-  private zoneNow() { return this.g.nextTask()?.zone ?? "lighthouse"; }
+  private zoneNow() { return (this.g.nextTask() ?? TASKS.at(-1)!).zone; }
   /** Картинка места ещё грузится, игрок уже уходит с поля: новость не мелькает перед уходом. */
   private leaving = false;
   async goManor() {
-    if (this.screen === "manor" || this.manor.playing) return;
+    if (this.screen === "manor" || this.manor.playing || this.leaving) return;
     this.board.stopHint(); this.board.stopHand(); this.board.abortDrag();
     this.viewZone = this.zoneNow();
     this.leaving = true;
-    await this.manor.show(this.viewZone, this.g.s.manor.done).finally(() => { this.leaving = false; });
+    // Картинка места ещё качается: кнопка показывает, что нажатие принято.
+    const slow = setTimeout(() => this.manorBtn.setAttribute("aria-busy", "true"), 180);
+    await this.manor.show(this.viewZone, this.g.s.manor.done).finally(() => { this.leaving = false; clearTimeout(slow); this.manorBtn.removeAttribute("aria-busy"); });
+    this.board.abortDrag(); // пока ждали, игрок мог снова взять предмет
     this.drawManor();
     this.swap("manor");
   }
@@ -630,10 +640,11 @@ export class App {
   private swap(to: "board" | "manor") {
     this.screen = to; this.showScreen(); this.playState();
     if (to === "manor") this.holdNews();
-    const layer = to === "manor" ? this.manor.root : this.st.board, base = to === "manor" ? this.L.scene : { x: 0, y: 0 };
+    const layer = to === "manor" ? this.manor.root : this.st.board;
     if (this.reduced) return;
     const dx = to === "manor" ? -26 : 26;
-    tween(320, (k) => { layer.alpha = k; layer.x = base.x + dx * (1 - k); }, ease.out);
+    // Место слоя берём на каждом кадре: окно могло измениться посреди перехода.
+    tween(320, (k) => { layer.alpha = k; layer.x = (to === "manor" ? this.L.scene.x : 0) + dx * (1 - k); }, ease.out);
   }
   private drawManor() {
     const g = this.g, next = g.nextTask(), chapter = B.chapters.find((c) => c.zones.some((z) => z.id === this.viewZone)) ?? B.chapters[0]!;

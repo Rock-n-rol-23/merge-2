@@ -101,8 +101,10 @@ export class Windows {
   }
   /** Второе нажатие двойного щелчка не должно тратить кристаллы или запускать ролик. */
   private lock = 0;
+  /** Двойное касание — одно действие. */
+  private once(act: () => void) { return () => { const now = performance.now(); if (now < this.lock) return; this.lock = now + 600; this.h.sound(); act(); this.refresh(); }; }
   private btn(label: (Node | string)[], act: () => void, cls = "", disabled = false) {
-    return el("button", { class: `btn ${cls}`, disabled, onclick: () => { const now = performance.now(); if (now < this.lock) return; this.lock = now + 600; this.h.sound(); act(); this.refresh(); } }, ...label);
+    return el("button", { class: `btn ${cls}`, disabled, onclick: this.once(act) }, ...label);
   }
   private adBtn(placement: string, label: string, act: () => void, disabled = false, cls = "") { // act помнит, что было до ролика
     return this.btn([icon("video"), label], () => { void this.h.ad(placement).then((ok) => { if (ok) act(); this.refresh(); }); }, `ad ${cls}`, disabled);
@@ -149,7 +151,7 @@ export class Windows {
     out.push(el("div", { class: "sec" }, el("h3", {}, t("shop.offers")), first
       ? this.adBtn("shop_refresh", t("shop.refresh"), () => g.refreshOffers("ad"))
       : this.btn([t("shop.refresh"), icon("coin"), String(B.shop.refreshCoins)], () => { if (!g.refreshOffers("coins")) this.h.toast("toast.noCoins"); })));
-    out.push(el("div", { class: "offers" }, ...d.offers.map((o, k) => el("button", { class: "offer", disabled: o.sold, onclick: () => { this.h.sound(); if (!g.buyOffer(k)) this.h.toast(o.cur === "gems" ? "toast.noGems" : "toast.noCoins"); this.refresh(); } },
+    out.push(el("div", { class: "offers" }, ...d.offers.map((o, k) => el("button", { class: "offer", disabled: o.sold, onclick: this.once(() => { if (!g.buyOffer(k)) this.h.toast(o.cur === "gems" ? "toast.noGems" : "toast.noCoins"); }) },
       item(o.item, "mid"), el("small", {}, pieceName(o.item)), el("span", { class: "price" }, o.sold ? t("shop.sold") : icon(o.cur === "gems" ? "gem" : "coin"), o.sold ? "" : String(o.price))))));
     const packs = this.packs(["gems1", "gems2", "gems3", "gems4", "gems5", "energy1"]);
     if (packs) out.push(el("h3", {}, t("shop.packs")), packs);
@@ -276,13 +278,14 @@ export function itemCard(g: Game, i: number, act: { do(name: string): void; ads:
   const c = g.cell(i), p = c?.p, undo = g.undoLeft > 0, slot = undo || !!act.gap;
   const b = (name: string, label: string, ic?: string, n?: number, cls = "") => el("button", { class: `mini ${cls}`, onclick: () => act.do(name) }, el("span", {}, label), ic ? el("span", { class: "cost" }, icon(ic), n ? String(n) : null) : null);
   // Рядом с «Вернуть» на телефоне стоя подсказке нет места: soft её прячет.
-  if (!p || c.s === 3 || c.s === 2) return [el("span", { class: slot ? "hint grow soft" : "hint grow" }, t(c?.s === 3 ? "toast.locked" : "card.empty")), undo ? el("span", { class: "btns" }, b("undo", t("card.undo"), "back", undefined, "undo")) : null];
+  if (!p || c.s === 3 || c.s === 2) return [el("span", { class: slot ? "hint grow soft" : "hint grow" }, t(c?.s === 3 ? "toast.locked" : c?.s === 2 ? "toast.crate" : "card.empty")), undo ? el("span", { class: "btns" }, b("undo", t("card.undo"), "back", undefined, "undo")) : null];
   const now = g.now;
   let name = pieceName(p.id), sub: string | Node = "";
   const btns: (Node | null)[] = [];
   // Рядом стоит «Вернуть» или телефон узкий (.w в style.css) — в подписи остаётся одно время, то же, что на самом предмете.
   const when = (key: string, ms: number) => { const v = fmtTime(ms), [a = "", b = ""] = t(key, { t: "|" }).split("|"); return slot ? v : el("span", {}, el("span", { class: "w" }, a), v + b); };
-  if (c.s === 1) sub = t("toast.webbed");
+  const web = c.s === 1;
+  if (web) sub = t("toast.webbed");
   else if (p.bubbleUntil) {
     sub = when("card.bubble", p.bubbleUntil - now);
     // Оба способа выкупа сразу в карточке, без отдельного окна.
@@ -308,5 +311,5 @@ export function itemCard(g: Game, i: number, act: { do(name: string): void; ads:
   if (undo) btns.push(el("button", { class: "mini undo", "aria-label": t("card.undo"), onclick: () => act.do("undo") }, icon("back")));
   else if (act.gap) btns.push(el("span", { class: "gap" }));
   const tight = p.readyAt || p.bubbleUntil || p.opensAt;
-  return [item(p.id, "pic"), el("span", { class: tight ? slot ? "grow txt tight short" : "grow txt tight" : "grow txt" }, el("b", {}, name), el("small", {}, sub)), el("span", { class: "btns" }, ...btns)];
+  return [item(p.id, "pic"), el("span", { class: tight ? slot ? "grow txt tight short" : "grow txt tight" : web ? "grow txt free" : "grow txt" }, el("b", {}, name), el("small", {}, sub)), el("span", { class: "btns" }, ...btns)];
 }

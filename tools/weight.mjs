@@ -1,4 +1,4 @@
-// Стартовый вес: всё, что игрок скачивает до первого хода. Порог из требований — 8 МБ, цель — 3 МБ.
+// Вес: старт (всё, что игрок скачивает до первого хода) не тяжелее 5 МБ, цель — 3 МБ; вся папка не больше 100 МБ (предел Яндекс Игр).
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -15,4 +15,5 @@ const mb = (n) => (n / 1048576).toFixed(2);
 let a = 0, all = 0;
 for (const f of files) { const p = relative(dir, f); all += statSync(f).size; if (start(p)) a += size(f); }
 console.log(`${dir}: старт ${mb(a)} МБ${hd ? " (большой экран с высокой плотностью; обычный легче)" : ""}, вся папка ${mb(all)} МБ, файлов ${files.length}`);
-if (a > 8 * 1048576) { console.error("Старт тяжелее 8 МБ"); process.exit(1); }
+if (a > 5 * 1048576) { console.error("Старт тяжелее 5 МБ"); process.exit(1); }
+if (all > 100 * 1048576) { console.error("Папка тяжелее 100 МБ"); process.exit(1); }
