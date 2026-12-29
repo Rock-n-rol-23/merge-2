@@ -63,7 +63,7 @@
   "energy.ok": "OK",
   "energy.goal": "{who} is waiting for the order. Items to go: {n}",
   "energy.adNone": "No more videos today",
-  "energy.noGems": "Gems needed: {n}",
+  "energy.noGems": "Gems still needed: {n}",
   "shop.title": "Shop",
   "shop.box": "Daily box",
   "shop.boxFree": "Free",

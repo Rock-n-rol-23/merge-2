@@ -708,8 +708,25 @@ describe("пузырь, хранилище, сундук, покупки", () =>
     const { g, clock } = empty();
     expect(g.claimCalendar()).toBeTruthy();
     expect(g.claimCalendar()).toBeNull();
-    for (let i = 0; i < 9; i++) { clock.add(86400); g.claimCalendar(); }
+    for (let i = 0; i < 9; i++) { clock.add(86400); g.s.wallet.energy = B.energy.cap; g.claimCalendar(); } // за день игрок тратит то, что получил сверх запаса
     expect(g.s.calendar.claimed).toBe(7);
+  });
+  it("подарок и коробка дня ждут, пока их энергия поместится: молча она не пропадает", () => {
+    const { g, clock } = empty(), box = B.dailyBox.energy!, k = B.calendar.findIndex((r) => r.energy), gift = B.calendar[k]!.energy!, said: string[] = [];
+    g.on((e) => { if (e.t === "toast") said.push(e.key); });
+    g.tick(); g.s.calendar = { claimed: k, lastDay: "2000-01-01" };
+    g.s.wallet.energy = B.energy.hardCap - box + 1; expect(g.claimBox()).toBe(false); expect(g.s.daily.boxClaimed).toBe(false);
+    g.s.wallet.energy = B.energy.hardCap - gift + 1; expect(g.claimCalendar()).toBeNull(); expect(g.calendarReady()).toBe(true);
+    expect(said).toEqual(["energy.noRoom", "energy.noRoom"]); expect(g.s.wallet.energy).toBe(B.energy.hardCap - gift + 1);
+    g.s.wallet.energy = B.energy.hardCap - gift; expect(g.claimCalendar()).toEqual(B.calendar[k]); expect(g.s.wallet.energy).toBe(B.energy.hardCap);
+    g.s.wallet.energy = B.energy.hardCap - box; expect(g.claimBox()).toBe(true); expect(g.s.wallet.energy).toBe(B.energy.hardCap);
+    // Утром, с полным запасом, помещаются оба подарка подряд, каким бы ни был день недели.
+    for (let i = 0; i < B.calendar.length; i++) { clock.add(86400); g.s.wallet.energy = B.energy.cap; g.s.calendar = { claimed: i, lastDay: "2000-01-01" }; expect([g.claimBox(), g.claimCalendar()]).toEqual([true, B.calendar[i]]); }
+  });
+  it("перелёт на запад не даёт второй подарок за ту же дату, а дата из далёкого будущего подарки не закрывает", () => {
+    const { g, clock } = empty(), key = (days: number) => new Date(clock.t + days * 864e5).toISOString().slice(0, 10), again = (days: number) => { const raw = JSON.parse(JSON.stringify(g.s)); raw.daily.day = raw.calendar.lastDay = key(days); const h = new Game(sanitizeSave(raw, clock.t)!, clock.now); h.tick(); return [h.claimBox(), !!h.claimCalendar()]; };
+    expect([g.claimBox(), !!g.claimCalendar()]).toEqual([true, true]);
+    expect([again(0), again(1), again(2)]).toEqual([[false, false], [false, false], [true, true]]);
   });
   it("лавка: полки наполняются за ролик один раз в день, дальше — за монеты", () => {
     const { g, clock } = empty(), left = () => g.s.daily.offers.filter((o) => !o.sold).length;
@@ -810,6 +827,19 @@ describe("сохранение", () => {
     expect(runs).toBeGreaterThan(1500);
     expect(bad.length, bad.slice(0, 12).join("\n")).toBe(0);
   }, 60000);
+  it("ящик с инструментами под паутиной, в коробке или под замком в испорченном сохранении стоит открыто и работает", () => {
+    for (const s of [CellState.Web, CellState.Crate, CellState.Locked]) {
+      const { g, clock } = game(5), at = g.s.board.findIndex((c) => c.p?.id === "gen:toolbox"), raw = JSON.parse(JSON.stringify(g.s)); expect(at).toBeGreaterThan(-1); raw.board[at].s = s;
+      const again = new Game(sanitizeSave(raw, clock.t)!, clock.now), taps = again.s.stats.taps; again.tapGenerator(at);
+      expect([again.s.board[at]!.s, again.s.board[at]!.p!.id, again.s.stats.taps - taps]).toEqual([CellState.Open, "gen:toolbox", 1]);
+    }
+  });
+  it("два ремонта сделаны, а на ящик ни разу не нажали: после перезагрузки обучение продолжается и кончается нажатием", () => {
+    const { g, clock } = game(5); for (let k = 0; k < 2; k++) { const t = g.nextTask()!; g.s.wallet.stars = t.stars; g.s.wallet.coins = t.coins; g.repair(t.id); }
+    Object.assign(g.s.stats, { merges: 5, orders: 2, taps: 0 }); g.s.ftue = { step: 3, done: false };
+    const again = new Game(sanitizeSave(JSON.parse(JSON.stringify(g.s)), clock.t)!, clock.now); expect(again.s.ftue).toEqual({ step: 3, done: false });
+    again.tapGenerator(again.s.board.findIndex((c) => c.p?.id === "gen:toolbox")); expect(again.s.ftue.done).toBe(true);
+  });
   it("сохранение без счётчиков паутины и ящиков: в обучении с нуля, после обучения первое открытие уже было", () => {
     const { g, clock } = game(3);
     const old = JSON.parse(JSON.stringify(g.s)); delete old.stats.webs; delete old.stats.crates;
@@ -1058,7 +1088,7 @@ describe("первые минуты", () => {
     const at = g.s.board.findIndex((c) => c.p?.id.startsWith("chest:"));
     expect(g.openChest(at)).toBe("opened");
     expect(g.s.stats.chests).toBe(1);
-    clock.add(3 * 86400); for (let d = 0; d < 4; d++) { clock.add(86400); g.claimCalendar(); }
+    clock.add(3 * 86400); for (let d = 0; d < 4; d++) { clock.add(86400); g.s.wallet.energy = 0; g.claimCalendar(); }
     expect(g.s.calendar.claimed).toBe(5);
     expect(chests()).toBe(1);
     expect(hints.filter((k) => k === "toast.chestHint")).toHaveLength(1);
@@ -1105,7 +1135,7 @@ describe("первые минуты", () => {
     const was = load(opened, a.clock);
     expect(was.g.s.stats.chests).toBe(1);
     expect(was.g.chestTipDue()).toBe(false);
-    for (let d = 0; d < 4; d++) { a.clock.add(86400); was.g.claimCalendar(); }
+    for (let d = 0; d < 4; d++) { a.clock.add(86400); was.g.s.wallet.energy = 0; was.g.claimCalendar(); }
     expect(chestAt(was.g)).toBeGreaterThanOrEqual(0);
     expect(was.hints).not.toContain("toast.chestHint");
     // Сундук из награды так и лежит: игрок его не открывал, подсказка ему нужна.
@@ -1202,7 +1232,7 @@ describe("после финала", () => {
     expect(seen.reduce((n, e) => n + (e.t === "lights" ? e.delta : 0), 0)).toBe(g.s.wallet.lights);
   });
   it("календарь после финала начинается заново на следующий день, а до финала неделя одна", () => {
-    const { g, clock } = finished(4), week = () => B.calendar.map(() => { clock.add(DAY); return g.claimCalendar(); });
+    const { g, clock } = finished(4), week = () => B.calendar.map(() => { clock.add(DAY); g.s.wallet.energy = 0; return g.claimCalendar(); });
     expect(week()).toEqual(B.calendar);
     // В тот же день видно, что все семь получены, и второго подарка нет.
     expect([g.calendarTaken(), g.calendarReady(), g.claimCalendar()]).toEqual([B.calendar.length, false, null]);

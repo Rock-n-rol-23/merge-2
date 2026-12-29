@@ -122,6 +122,7 @@ need(train.every((o) => o.stars >= cost[0].stars && o.coins >= cost[0].coins), `
 need(sum(train, "stars") >= sum(upTo(2), "stars") && sum(train, "coins") >= sum(upTo(2), "coins"), `ftue.orders: двух заказов должно хватать на второй ремонт (${tasks[1]})`);
 // Первый сундук — награда не позже конца главы 1; то, что можно забрать в первую минуту, сундуков не даёт.
 need(b.chapters[0].reward.chest in b.chests, "первый сундук: награда главы 1 должна давать сундук");
+need(b.energy.cap + (b.dailyBox.energy ?? 0) + Math.max(...b.calendar.map((r) => r.energy ?? 0)) <= b.energy.hardCap, "подарок и коробка дня: их энергия помещается вместе с полным запасом, иначе утром их нельзя забрать");
 need(!b.calendar[0].chest && !b.dailyBox.chest, "первый сундук: подарок первого дня и ежедневная коробка не дают сундук, он отвлёк бы от первого ремонта");
 
 const keys = [];

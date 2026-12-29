@@ -1227,7 +1227,7 @@ export class Game {
   }
   claimBox(): boolean {
     this.tick();
-    if (this.s.daily.boxClaimed) return false;
+    if (this.s.daily.boxClaimed || !this.fits(B.dailyBox)) return false;
     this.s.daily.boxClaimed = true;
     this.grant(B.dailyBox, "daily_box");
     this.emit({ t: "daily" });
@@ -1256,6 +1256,7 @@ export class Game {
     this.tick();
     if (!this.calendarReady()) return null;
     const k = this.calendarTaken(), r = B.calendar[k]!;
+    if (!this.fits(r)) return null;
     this.s.calendar.claimed = k + 1;
     this.s.calendar.lastDay = dayKey(this.now);
     this.grant(r, "calendar");

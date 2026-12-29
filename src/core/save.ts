@@ -68,8 +68,9 @@ export function sanitizeSave(raw: unknown, now: number): SaveData | null {
   for (const t of TASKS) { if (!done.includes(t.id)) break; s.manor.done.push(t.id); }
   s.board = raw.board.map((c, i): Cell => {
     if (!isObj(c)) return { s: CellState.Open, p: null };
-    const st = ([0, 1, 2, 3] as const).find((v) => v === c.s) ?? CellState.Open;
     const p = piece(c.p, seen);
+    // Ящик, из которого достают предметы, всегда стоит открыто: под паутиной до него не добраться, а новый игра не выдаст.
+    const st = p && isGenerator(p.id) ? CellState.Open : ([0, 1, 2, 3] as const).find((v) => v === c.s) ?? CellState.Open;
     const cell: Cell = { s: st, p };
     if (st === CellState.Locked) {
       // Зона клетки известна из balance.json, а не из сохранения. Её ремонт уже сделан или зоны здесь нет — клетка
@@ -118,8 +119,9 @@ export function sanitizeSave(raw: unknown, now: number): SaveData | null {
     if (isObj(src)) Object.assign(s[k], pickKnown(src, d[k] as unknown as Record<string, unknown>, k === "settings"));
   }
   // Обучение кончается вторым ремонтом. С испорченной отметкой оно шло бы вечно: без лавки, гонок и срочных заказов.
+  // Кто ни разу не нажал на ящик с инструментами, доучивается: подсказка про ящик ему ещё нужна.
   // Шаг дальше последнего — тоже порча: настоящий шаг правила посчитают сами после первого же действия.
-  if (s.manor.done.length >= 2) s.ftue.done = true;
+  if (s.manor.done.length >= 2 && s.stats.taps > 0) s.ftue.done = true;
   if (!s.ftue.done && s.ftue.step > 6) s.ftue.step = 0;
   // Сохранение старше счётчиков паутины и ящиков: после обучения первое открытие края уже было, акцент не повторяем.
   const old = isObj(raw.stats) ? raw.stats : {};
@@ -131,8 +133,9 @@ export function sanitizeSave(raw: unknown, now: number): SaveData | null {
   s.purchases.processed = strings([...s.purchases.processed, ...s.purchases.log.map((x) => x.token)]);
   s.purchases.noAds ||= s.purchases.log.length > 0;
   s.purchases.starter ||= s.purchases.log.some((x) => x.productId === "starter");
-  // День из будущего или не дата вовсе закрыл бы подарки навсегда: такая отметка снимается.
-  const latest = dayKey(Math.min(Math.max(now, seen), 8e15)), day = (x: string) => (/^\d{4}-\d\d-\d\d$/.test(x) && x <= latest ? x : "");
+  // День из будущего или не дата вовсе закрыл бы подарки навсегда: такая отметка снимается. Завтрашний день — не порча:
+  // игрок улетел на запад, и его «сегодня» там ещё не наступило. Второй подарок за ту же дату не выдаётся.
+  const latest = dayKey(Math.min(Math.max(now, seen) + 86_400_000, 8e15)), day = (x: string) => (/^\d{4}-\d\d-\d\d$/.test(x) && x <= latest ? x : "");
   s.daily.day = day(s.daily.day); s.calendar.lastDay = day(s.calendar.lastDay);
   s.daily.nextBonusAt = until(s.daily.nextBonusAt, seen, Math.max(B.orders.bonus.minGapSec, B.orders.bonus.firstAfterSec));
   s.purchases.starterOfferAt = Math.min(s.purchases.starterOfferAt, seen + 60_000);

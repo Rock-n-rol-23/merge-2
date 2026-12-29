@@ -157,11 +157,11 @@ export class Windows {
   }
   private shop() {
     const g = this.g, d = g.s.daily, left = g.starterLeft(), out: (Node | null)[] = [];
-    // Удвоить за ролик, когда энергии некуда деться, — посмотреть его зря: кнопка ждёт и говорит почему.
-    const full = d.boxClaimed && !d.boxDoubled && this.h.adsAvailable() && !g.energyFits(B.dailyBox.energy ?? 0);
+    // Энергии некуда деться: часть подарка пропала бы, а ролик был бы посмотрен зря. Кнопка ждёт и говорит почему.
+    const twice = d.boxClaimed && !d.boxDoubled && this.h.adsAvailable(), full = (!d.boxClaimed || twice) && !g.energyFits(B.dailyBox.energy ?? 0);
     out.push(el("div", { class: "box" }, item("giftbox", "mid"), el("div", { class: "grow" }, el("b", {}, t("shop.box")), this.rewards(B.dailyBox)),
-      !d.boxClaimed ? this.btn([t("shop.boxFree")], () => g.claimBox(), "cta")
-        : !d.boxDoubled && this.h.adsAvailable() ? this.adBtn("daily_box", t("shop.boxDouble"), () => g.doubleBox(d.day), full)
+      !d.boxClaimed ? this.btn([t("shop.boxFree")], () => g.claimBox(), "cta", full)
+        : twice ? this.adBtn("daily_box", t("shop.boxDouble"), () => g.doubleBox(d.day), full)
         : el("small", {}, t("shop.boxTomorrow")),
       full && el("small", { class: "why" }, t("energy.noRoom"))));
     if (left && this.h.canBuy("starter")) out.push(el("div", { class: "box starter" }, item("chest:gold", "mid"), el("div", { class: "grow" }, el("b", {}, t("shop.starter")), this.rewards(B.shop.products.starter!.gives), el("small", {}, t("shop.starterLeft", { t: fmtTime(left) }))), this.btn([this.price("starter")], () => this.h.buy("starter"), "cta")));
@@ -254,10 +254,11 @@ export class Windows {
       over ? this.btn([t(prize ? "calendar.claim" : "energy.ok"), ...(prize ? [this.rewards(prize)] : [])], () => { g.claimRace(); }, "cta wide") : null);
   }
   private calendar() {
-    const taken = this.g.calendarTaken(), ready = this.g.calendarReady();
+    const taken = this.g.calendarTaken(), ready = this.g.calendarReady(), full = ready && !this.g.energyFits(B.calendar[taken]!.energy ?? 0);
     return [
       el("div", { class: "days" }, ...B.calendar.map((r, i) => el("div", { class: `day ${i < taken ? "got" : i === taken && ready ? "today" : ""}` }, el("small", {}, t("calendar.day", { n: i + 1 })), this.rewards(r), i < taken && icon("check", "tick")))),
-      ready ? this.btn([t("calendar.claim")], () => { this.g.claimCalendar(); }, "cta wide") : el("p", { class: "dim" }, t(taken >= B.calendar.length && !this.g.guestsOpen() ? "calendar.done" : "calendar.tomorrow")),
+      ready ? this.btn([t("calendar.claim")], () => { this.g.claimCalendar(); }, "cta wide", full) : el("p", { class: "dim" }, t(taken >= B.calendar.length && !this.g.guestsOpen() ? "calendar.done" : "calendar.tomorrow")),
+      full ? el("p", { class: "dim" }, t("energy.noRoom")) : null,
     ];
   }
   /** Инструкция: настоящие предметы игры и простые слова. */
