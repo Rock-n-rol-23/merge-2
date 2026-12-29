@@ -117,7 +117,7 @@ button{transition:transform .1s var(--out)}
 .mini.sure{background:var(--coral-d);color:#fff;box-shadow:0 2px 0 #8d3826}.mini.keep{min-width:66px}
 /* Время отмены вышло: место стрелки «Вернуть» 0,7 с пустует, чтобы соседние кнопки не переехали под палец. */
 .card .gap{flex:none;width:46px;height:46px}
-.gift{width:48px;height:48px;border-radius:50%;background:var(--paper);box-shadow:0 0 0 3px var(--gold);z-index:4}.gift .pic{width:40px;height:40px;margin:4px}.gift.wait{pointer-events:none;transform:scale(.58);transform-origin:100% 100%}
+.gift{width:48px;height:48px;border-radius:50%;background:var(--paper);box-shadow:0 0 0 3px var(--gold);z-index:4}.gift .pic{width:40px;height:40px;margin:4px}.gift:disabled{pointer-events:none;transform:scale(.58);transform-origin:100% 100%}
 
 /* усадьба */
 .mhead{display:flex;align-items:center;gap:8px;padding:0 10px 0 6px;z-index:2}.mhead h1{font-size:24px}.mhead small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

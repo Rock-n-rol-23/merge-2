@@ -327,7 +327,7 @@ export class App {
       this.shopBtn.classList.toggle("off", !s.ftue.done);
       this.gift.hidden = !s.pending.length;
       // Поле полно: подарок только напоминает о себе. Он уменьшается и пропускает касания к предмету в углу.
-      this.gift.classList.toggle("wait", !s.board.some((c) => c.s === CellState.Open && !c.p));
+      this.gift.disabled = !s.board.some((c) => c.s === CellState.Open && !c.p);
       if (s.pending[0]) { const old = this.gift.querySelector(".pic"); old?.remove(); this.gift.prepend(el("i", { class: "ic pic", style: this.st.items.css(s.pending[0].id) })); }
       document.documentElement.style.setProperty("--bloom", String(s.manor.done.length / TASKS.length));
       if (this.win.isOpen) this.win.refresh();
