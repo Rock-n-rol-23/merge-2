@@ -116,14 +116,15 @@ async function grow(p, until) {
   }, until);
 }
 /** Текст не вылезает, кнопки не мельче 44 px, ничего не выходит за фрейм. */
-const audit = async (p, scope) => { await still(p, ".frame"); return S(p, (sel) => {
+const audit = async (p, scope) => { await still(p, ".frame"); const look = () => S(p, (sel) => {
   const bad = [], f = document.querySelector(".frame").getBoundingClientRect();
   for (const n of document.querySelectorAll(sel + " *")) {
     if (!n.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || n.closest("[inert]")) continue;
     const r = n.getBoundingClientRect(), cs = getComputedStyle(n);
     if (!r.width) continue;
     const inScroll = n.closest(".scroll");
-    if (n.tagName === "BUTTON" && !n.disabled && (r.width < 43.5 || r.height < 43.5)) bad.push(`мелкая кнопка ${n.className} ${r.width.toFixed(0)}×${r.height.toFixed(0)}`);
+    // В скобках размер в вёрстке, без увеличения и сдвига: видно, мала кнопка сама или её в этот миг сжимает анимация окна.
+    if (n.tagName === "BUTTON" && !n.disabled && (r.width < 43.5 || r.height < 43.5)) bad.push(`мелкая кнопка ${n.className} ${r.width.toFixed(0)}×${r.height.toFixed(0)} (в вёрстке ${n.offsetWidth}×${n.offsetHeight})`);
     if (n.tagName === "BUTTON" && !n.disabled && !inScroll) { const t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); if (t && !n.contains(t) && !t.closest(".modal")) bad.push(`кнопка закрыта: ${n.className} — ${t.className || t.tagName}`); }
     if (!inScroll && (r.left < f.left - 7 || r.right > f.right + 7 || r.bottom > f.bottom + 2) && n.tagName !== "IMG") bad.push(`за краем: ${n.className || n.tagName} ${n.textContent.slice(0, 20)}`);
     const own = [...n.childNodes].some((c) => c.nodeType === 3 && c.textContent.trim());
@@ -133,7 +134,15 @@ const audit = async (p, scope) => { await still(p, ".frame"); return S(p, (sel) 
     if (own && n.scrollWidth > n.clientWidth + 1 && cs.display !== "inline" && n.clientWidth) bad.push(`не влез: ${n.textContent.slice(0, 40)}`);
   }
   return [...new Set(bad)];
-}, scope); };
+}, scope);
+  // Окно въезжает и уезжает с увеличением, и замер посреди пути видит кнопку 44 px как 43. Мелкая кнопка — находка, только если
+  // она осталась мелкой, когда размеры встали: ждём этого события и меряем заново.
+  let bad = await look(); if (bad.some((x) => x.startsWith("мелкая кнопка"))) { await steady(p, scope); bad = await look(); }
+  return bad; };
+/** Размеры кнопок три кадра подряд одни и те же (не дольше двух секунд): окно доехало, нажатие отпущено. */
+const steady = (p, scope) => S(p, (sel) => new Promise((res) => { let was = "", same = 0; const t0 = performance.now();
+  const tick = () => { const now = [...document.querySelectorAll(sel + " button")].slice(0, 16).map((n) => { const r = n.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map((v) => v.toFixed(1)).join(); }).join("|");
+    same = now === was ? same + 1 : 0; was = now; if (same >= 3 || performance.now() - t0 > 2000) res(); else requestAnimationFrame(tick); }; tick(); }), scope);
 /** Карточка следующей задачи на экране усадьбы: название, цена, целиком ли она во фрейме и не закрыта ли чем-то (края, название, цена, кнопка). */
 const taskCard = (p) => S(p, () => { const n = document.querySelector(".mpanel .task"), f = document.querySelector(".frame").getBoundingClientRect(), r = n.getBoundingClientRect(), price = n.querySelector(".rws .rw"), mid = (e) => { const q = e.getBoundingClientRect(); return [q.left + q.width / 2, q.top + q.height / 2]; }, cx = r.left + r.width / 2, cy = r.top + r.height / 2, pts = [[cx, r.top + 3], [cx, r.bottom - 3], [r.left + 3, cy], [r.right - 3, cy], mid(n.querySelector("b")), mid(price), mid(n.querySelector("button"))]; return { title: n.querySelector("b").textContent, price: price?.textContent ?? "", star: !!price?.querySelector(".ic"), inside: r.top >= f.top - 1 && r.left >= f.left - 1 && r.right <= f.right + 1 && r.bottom <= f.bottom + 1, clear: pts.every(([x, y]) => n.contains(document.elementFromPoint(x, y))), shown: n.checkVisibility({ visibilityProperty: true, opacityProperty: true }) }; });
 
@@ -2157,10 +2166,13 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       for (const k of ["confetti", "sparks"]) { const f = a.fx[k].bind(a.fx); a.fx[k] = (...x) => { m[k]++; return f(...x); }; }
       new MutationObserver(() => { const t = performance.now(); if (fr.classList.contains("cinema")) m.start ??= t; else if (m.start) m.end ??= t; }).observe(fr, { attributes: true, attributeFilter: ["class"] });
       new MutationObserver(() => { if (m.end && !d.hidden) m.talk ??= performance.now(); }).observe(d, { attributes: true, attributeFilter: ["hidden"] }); });
-    const marks = (p) => S(p, () => window.__marks), settled = async (p) => { await endTalk(p); await p.waitForTimeout(600); return sceneShot(p); };
+    // Обучение притушает экран вокруг кнопки, на которую показывает рука, и картину места тоже. Здесь сравнивается сама картина:
+    // перед снимком рука и затемнение убраны и до следующего нажатия не возвращаются. Что они на месте, проверяет steps.
+    const calm = async (p) => { await S(p, () => { const a = window.__game; a.lastInput = performance.now() + 6e4; a.board.stopHand(); a.spot.hide(true); }); await frames2(p); };
+    const marks = (p) => S(p, () => window.__marks), settled = async (p) => { await endTalk(p); await calm(p); await p.waitForTimeout(600); return sceneShot(p); };
     let ref;
     for (const [w, h] of [[375, 667], [360, 640]]) {
-      const p = await open({ w, h }), tag = w + "×" + h; await first(p); await watch(p); const before = await sceneShot(p); await shot(p, "restore-before-" + w);
+      const p = await open({ w, h }), tag = w + "×" + h; await first(p); await watch(p); await calm(p); const before = await sceneShot(p); await shot(p, "restore-before-" + w);
       await p.locator(".repair").click(); await p.waitForFunction(() => window.__marks.end, null, { timeout: 9000 * K });
       let after = await sceneShot(p); const late = await S(p, () => !document.querySelector(".dialog").hidden); await shot(p, "restore-admire-" + w);
       ok(!late || !!soft, tag + ": снимок после сцены не успел до разговора"); await p.waitForFunction(() => window.__marks.talk, null, { timeout: 6000 * K }); const m = await marks(p);
@@ -2179,7 +2191,7 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
     // Второй ремонт вживую, тоже с пропуском: сцена приходит ровно к той картинке, какой место показывается готовым (её по всем 54 ремонтам сверяет warm).
     await S(p, () => { const a = window.__game, t = a.g.nextTask(), m = window.__marks; a.g.s.wallet.stars = t.stars; a.g.s.wallet.coins = Math.max(a.g.s.wallet.coins, t.coins); m.start = m.end = m.talk = undefined; a.drawManor(); });
     await p.locator(".repair").click(); await p.waitForTimeout(1150); await p.locator(".scenehit").click({ force: true }); await p.waitForFunction(() => window.__marks.talk, null, { timeout: 6000 * K }); const live2 = await settled(p);
-    ok((await state(p)).manor.done.length === 2, "второй ремонт сделан"); await S(p, () => { const a = window.__game; return a.manor.show("porch", a.g.s.manor.done); }); await frames2(p); if (soft) await p.waitForTimeout(400);
+    ok((await state(p)).manor.done.length === 2, "второй ремонт сделан"); await S(p, () => { const a = window.__game; return a.manor.show("porch", a.g.s.manor.done); }); await calm(p); if (soft) await p.waitForTimeout(400);
     const d2 = await compare(p, [live2, await sceneShot(p)]); ok(d2.changed[0] < 0.003, "второй ремонт: картинка после живой сцены отличается от готовой на " + (d2.changed[0] * 100).toFixed(2) + " % пикселей");
     // Последний ремонт места: конфетти, а не искры.
     await grow(p, 5); await S(p, () => { const a = window.__game; a.g.s.wallet.stars = 9; window.__marks.confetti = window.__marks.sparks = 0; return a.manor.show("porch", a.g.s.manor.done).then(() => a.drawManor()); }); await p.waitForTimeout(300);
@@ -2309,8 +2321,11 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       // Шаг 1: гвоздь на гвоздь.
       ok((await now()) === 1 && (await coach()) === say("coach.s1"), `${at}: шаг 1, подсказка «${await coach()}»`);
       let pr = await pair(false); await lit("шаг 1", pr); await shot(p, `steps-1-${w}x${h}-${lang}`);
+      // Затемнение уходит в миг касания, а через 1,3 с покоя возвращается уже к следующему шагу. Медленный сервер смотрит позже и
+      // видит второе: поэтому страница сама записывает, что было в первом кадре после касания.
+      await S(p, () => { window.__dimGone = null; addEventListener("pointerdown", () => requestAnimationFrame(() => { window.__dimGone = !window.__game.spot.shown; }), { capture: true, once: true }); });
       await drag(p, ...pr); ok(await reached(2), `${at}: первое слияние — шаг 2`);
-      ok(await soon(p, () => !window.__game.spot.shown, null, 1200), `${at}: с касанием затемнение ушло`);
+      ok(await soon(p, () => window.__dimGone !== null, null, 1200) && (await S(p, () => window.__dimGone)) === true, `${at}: с касанием затемнение ушло`);
       // Шаг 2: ещё два слияния до отвёртки. Сначала «ещё два гвоздя», потом «два молотка».
       ok((await coach()) === say("coach.s2a"), `${at}: шаг 2 — второй молоток: «${await coach()}»`);
       pr = await pair(false); await lit("шаг 2", pr); await drag(p, ...pr);
