@@ -27,7 +27,8 @@ export interface ChapterCfg {
   reward: Reward;
 }
 export interface ProductCfg {
-  fallback: { ru: string; en: string };
+  /** Цена, пока площадка не прислала свою. Для языка без своей строки берётся английская. */
+  fallback: { ru: string; en: string; pt?: string };
   gives: Reward;
   offerHours?: number;
   /** Сколько часов от первого запуска набор не предлагается вовсе. */
@@ -99,10 +100,13 @@ export interface Balance extends Omit<Raw, "chains" | "generators" | "orders" | 
     zoneUnlocks: Record<string, string>;
     zoneCrateShare: number;
     start: { at: number[]; id: string }[];
+    /** Что лежит в названных клетках с паутиной и ящиками с самого начала: урок про паутину не зависит от случая. */
+    preset: { at: number[]; id: string }[];
     webItems: string[];
     crateItems: string[];
   };
-  ftue: { orders: { who: CharacterId; items: string[]; coins: number; xp: number; stars: number }[] };
+  /** orders[k].step — с какого шага обучения заказ на панели (без него — с самого начала). genTaps — сколько нажатий на ящик просит шаг 5. */
+  ftue: { genTaps: number; orders: { who: CharacterId; items: string[]; coins: number; xp: number; stars: number; step?: number }[] };
   shop: {
     refreshCoins: number; offers: number; offerLevels: number[];
     offerCoinsPerLevel: number[]; offerGems: number[];

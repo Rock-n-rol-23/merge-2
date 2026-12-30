@@ -4,12 +4,14 @@ import {
 } from "./config";
 import { Rng } from "./rng";
 import {
-  CELLS, COLS, CellState, ROWS,
+  CELLS, COLS, CellState, FTUE_STEPS, ROWS,
   type Cell, type Currency, type Difficulty, type GameEvent, type Order, type Piece,
   type Purchase, type SaveData, type CharacterId, type RacePhase, type RaceRival, type RaceRow, type RaceState,
 } from "./types";
 
 export const SAVE_VERSION = 1;
+/** Счёт шагов обучения версии 0.3. Сохранение без этой отметки считало шаги по-старому: save.ts пересчитывает их. */
+export const FTUE_V = 2;
 const SEC = 1000, HOUR = 3600 * SEC, DAY = 24 * HOUR;
 const WHO: CharacterId[] = ["mark", "vera", "alice", "vera", "mark"];
 
@@ -73,6 +75,8 @@ export class Game {
         p: this.make(this.rng.pick(B.board.crateItems)),
       };
     });
+    // Под названной паутиной лежит названный предмет: уроку про паутину всегда есть что показать.
+    for (const { at, id } of B.board.preset) this.s.board[at[0]! + at[1]! * COLS]!.p = this.make(id);
     for (const { at, id } of B.board.start) {
       const p = this.make(id);
       if (isGenerator(id)) p.charges = this.genCap(p);
@@ -81,12 +85,17 @@ export class Game {
     this.trainingOrders();
     this.commit(false);
   }
-  /** Обучающие заказы из balance.json: по одному на слот, занятые слоты не трогаем. */
-  private trainingOrders() {
-    B.ftue.orders.forEach((o, slot) => {
-      if (this.s.orders.some((x) => x.slot === slot)) return;
-      this.s.orders.push({ ...o, items: [...o.items], id: ++this.s.orderSeq, slot, diff: "easy" });
+  /**
+   * Обучающие заказы из balance.json: по одному на слот, занятые слоты не трогаем. Заказ со step встаёт на панель
+   * с началом своего шага обучения (без step — с первого): выдаются заказы шагов from…until. Возвращает номер последнего.
+   */
+  private trainingOrders(from = 1, until = from): number {
+    let last = 0;
+    B.ftue.orders.forEach(({ step = 1, ...o }, slot) => {
+      if (step < from || step > until || this.s.orders.some((x) => x.slot === slot)) return;
+      this.s.orders.push({ ...o, items: [...o.items], id: (last = ++this.s.orderSeq), slot, diff: "easy" });
     });
+    return last;
   }
 
   private make(id: string): Piece { return { uid: ++this.s.uidSeq, id }; }
@@ -410,7 +419,59 @@ export class Game {
     this.maybeBubble(from, to, piece);
     this.dailyProgress("merge");
     this.advanceFtue();
+    this.chargeBeam(to);
     this.commit();
+  }
+
+  // ───────── луч маяка ─────────
+
+  /** Сколько заряда нужно на выстрел. */
+  get beamNeed(): number { return B.lighthouseBeam.threshold; }
+  /** Каждое слияние добавляет заряд. Шкала полна — маяк бьёт лучом в поле, если есть куда и обучение это уже разрешило. */
+  private chargeBeam(from: number) {
+    const s = this.s, need = this.beamNeed;
+    s.beam.charge = Math.min(need, s.beam.charge + B.lighthouseBeam.chargePerMerge);
+    this.emit({ t: "beam", phase: "charge", from, charge: s.beam.charge, full: s.beam.charge >= need });
+    this.fireBeam();
+  }
+  /**
+   * Куда ударит луч: в паутину, без паутины — в ящик, а на открытом поле — в предмет первого уровня. Из нескольких
+   * берёт ближний к середине поля: там он нужнее, и выбор не зависит от случая. Закрытые зоны луч не трогает.
+   */
+  beamTarget(): { index: number; how: "web" | "crate" | "up" } | null {
+    const b = this.s.board, mx = (COLS - 1) / 2, my = (ROWS - 1) / 2;
+    const near = (ok: (c: Cell) => boolean) => {
+      let best = -1, d = Infinity;
+      b.forEach((c, i) => { const v = Math.hypot((i % COLS) - mx, Math.floor(i / COLS) - my); if (ok(c) && v < d) { d = v; best = i; } });
+      return best;
+    };
+    const web = near((c) => c.s === CellState.Web);
+    if (web >= 0) return { index: web, how: "web" };
+    const crate = near((c) => c.s === CellState.Crate);
+    if (crate >= 0) return { index: crate, how: "crate" };
+    const first = (collect: boolean) => near((c) => {
+      if (c.s !== CellState.Open || !c.p || c.p.bubbleUntil || !isChainItem(c.p.id)) return false;
+      const { chain, level } = parseItem(c.p.id);
+      return level === 1 && !!B.chains[chain]!.collect === collect;
+    });
+    // Монеты и кристаллы на поле — в последнюю очередь: предмет цепочки ближе к заказу.
+    const up = first(false) >= 0 ? first(false) : first(true);
+    return up >= 0 ? { index: up, how: "up" } : null;
+  }
+  private fireBeam(): boolean {
+    const s = this.s, cfg = B.lighthouseBeam;
+    if (s.beam.charge < cfg.threshold || (!s.ftue.done && s.ftue.step < cfg.firstAfterStep)) return false;
+    const hit = this.beamTarget();
+    if (!hit) return false; // бить некуда: заряд ждёт
+    const c = s.board[hit.index]!;
+    s.beam.charge = 0; s.beam.shots++;
+    if (hit.how === "up") {
+      const { chain, level } = parseItem(c.p!.id);
+      c.p = this.make(`${chain}.${level + 1}`);
+    } else c.s = CellState.Open;
+    if (c.p) this.found(c.p.id);
+    this.emit({ t: "beam", phase: "fire", index: hit.index, how: hit.how, piece: c.p ?? undefined });
+    return true;
   }
 
   /**
@@ -512,7 +573,8 @@ export class Game {
     this.s.stats.taps++;
     p.charges--;
     const cfg = B.generators[p.id.slice(4)]!;
-    const item = this.make(this.s.stats.taps <= 2 ? cfg.drops[0]!.item : this.rng.weighted(this.dropTable(p)).item);
+    // Пока идёт обучение, ящик даёт только первый предмет своего списка: два гвоздя — это молоток, а не случай.
+    const item = this.make(this.s.ftue.done ? this.rng.weighted(this.dropTable(p)).item : cfg.drops[0]!.item);
     this.s.board[to]!.p = item;
     this.found(item.id);
     this.emit({ t: "spawn", from: i, to, piece: item });
@@ -770,7 +832,7 @@ export class Game {
     // Обучающие заказы пропали (битое сохранение), а на ремонт не хватает: без них звёзд не добыть.
     if (!slots && !this.canRepair() && !s.orders.some((o) => o.stars > 0)) {
       const n = s.orders.length;
-      this.trainingOrders();
+      this.trainingOrders(1, s.ftue.step + 1);
       changed ||= s.orders.length !== n;
     }
     // Режим гостей открыт: заказы, оставшиеся со времён ремонта (и из сохранения до обновления), просят
@@ -1133,23 +1195,71 @@ export class Game {
 
   // ───────── FTUE ─────────
 
-  /** 0–2 мерджи, 3 генератор, 4 заказ, 5 первый ремонт, 6 второй ремонт (тайна), 7 конец. */
+  /**
+   * Обучение — строгая очередь из FTUE_STEPS шагов; step — сколько из них пройдено. Следующий шаг начинается, только
+   * когда пройден предыдущий, а сделанное раньше времени в зачёт шага не идёт: ящик с энергией и паутину видит каждый.
+   * 1 первое слияние, 2 собрано то, что просит первый заказ, 3 заказ сдан, 4 первый ремонт, 5 ящик и энергия,
+   * 6 паутина или ящик-коробка, 7 второй ремонт. Номер пройденного шага уходит событием ftue.
+   */
   private advanceFtue() {
-    const s = this.s;
-    if (s.ftue.done) return;
-    const step = s.stats.merges < 3 ? s.stats.merges
-      : s.stats.taps < 1 ? 3
-      : s.stats.orders < 1 ? 4
-      : s.manor.done.length < 1 ? 5
-      : s.manor.done.length < 2 ? 6 : 7;
-    if (step <= s.ftue.step) return;
-    s.ftue.step = step;
-    if (step >= 7) {
-      s.ftue.done = true;
-      this.emit({ t: "unlock", what: "shop", id: "shop" });
+    const s = this.s, f = s.ftue;
+    while (!f.done && this.ftuePassed(f.step + 1)) {
+      f.step++;
+      // Что считает следующий шаг, считается с этой минуты.
+      f.mark = f.step === 4 ? s.stats.taps : f.step === 5 ? s.stats.webs + s.stats.crates : 0;
+      // Заказ, ждавший этого шага, встаёт на панель. Ради него шаг про ящик соберёт предмет.
+      f.order = this.trainingOrders(f.step + 1) || f.order;
+      // Первый выстрел луча — сразу после урока про паутину: заряд к нему уже полон.
+      if (f.step === B.lighthouseBeam.firstAfterStep && !s.beam.shots) s.beam.charge = this.beamNeed;
+      if (f.step >= FTUE_STEPS) {
+        f.done = true; f.mark = f.order = 0;
+        this.emit({ t: "unlock", what: "shop", id: "shop" });
+      }
+      this.emit({ t: "ftue", step: f.step });
     }
-    this.emit({ t: "ftue", step });
   }
+  /** Шаг n обучения выполнен? Смотрит только на свой шаг: очередь держит advanceFtue. */
+  private ftuePassed(n: number): boolean {
+    const s = this.s, f = s.ftue, fixed = s.manor.done.length, sold = s.stats.orders >= 1 || fixed >= 1;
+    switch (n) {
+      // Кто сдал заказ или починил крыльцо, первые шаги уже прошёл, даже если счётчик слияний в сохранении испорчен.
+      case 1: return s.stats.merges >= 1 || sold;
+      case 2: return sold || B.ftue.orders[0]!.items.every((id) => s.collection.found.includes(id));
+      case 3: return sold;
+      case 4: return fixed >= 1;
+      case 5: return this.ftueTapsLeft() === 0 && this.ftueOrderReady();
+      // Открывать нечего — урок не нужен: без этого шаг не прошёл бы никогда.
+      case 6: return s.stats.webs + s.stats.crates > f.mark || !s.board.some((c) => c.s === CellState.Web || c.s === CellState.Crate);
+      default: return s.manor.done.length >= 2;
+    }
+  }
+  /** Шаг обучения, который идёт сейчас: 1…FTUE_STEPS, после обучения — 0. */
+  ftueNow(): number { return this.s.ftue.done ? 0 : this.s.ftue.step + 1; }
+  /** Сколько раз ещё нажать на ящик на шаге про ящик и энергию. */
+  ftueTapsLeft(): number { return Math.max(0, B.ftue.genTaps - (this.s.stats.taps - this.s.ftue.mark)); }
+  /** Заказ, ради которого шаг 5 собирает предмет, уже можно сдать — или он сдан. */
+  private ftueOrderReady(): boolean {
+    const o = this.s.orders.find((x) => x.id === this.s.ftue.order);
+    return !o || !!this.orderCells(o);
+  }
+  /**
+   * Вступление — только нетронутой игре: ни слияния, ни ремонта, ни нажатия на ящик, ни сданного заказа. Игроку прежней
+   * версии, который успел хоть что-то сделать, оно не показывается.
+   */
+  get introDue(): boolean { const s = this.s; return !s.stats.merges && !s.manor.done.length && !s.stats.taps && !s.stats.orders && !s.ftue.tips.includes("intro"); }
+  /** Вступление показано и закрыто: второй раз его не будет, даже если игрок ничего не успел сделать. */
+  introSeen() { if (!this.s.ftue.tips.includes("intro")) { this.s.ftue.tips.push("intro"); this.commit(false); } }
+  /** Подсказка после обучения показывается один раз: true — её ещё не было, и теперь она отмечена. */
+  tipOnce(id: string): boolean {
+    const tips = this.s.ftue.tips;
+    // Про луч маяка говорим и в обучении: первый выстрел приходит прямо в нём.
+    if ((!this.s.ftue.done && id !== "beam") || tips.includes(id)) return false;
+    tips.push(id);
+    this.commit(false); // подсказку показала игра: ходом это не считается
+    return true;
+  }
+  /** Свободных клеток на открытом поле. */
+  freeCells(): number { return this.s.board.reduce((n, c) => n + (c.s === CellState.Open && !c.p ? 1 : 0), 0); }
 
   // ───────── коллекция ─────────
 
@@ -1215,9 +1325,14 @@ export class Game {
   }
   /** Влезет ли пополнение целиком: частично не продаём и ролик зря не показываем. */
   energyFits(n: number): boolean { return this.s.wallet.energy + n <= B.energy.hardCap; }
+  /**
+   * Запас почти полон: энергию за кристаллы не продаём. Выше обычного запаса она не копится сама, и купленное
+   * впрок съело бы то, что пришло бы бесплатно. Порог — energy.gemGuard, и в любом случае покупка должна поместиться.
+   */
+  energyGemGuard(): boolean { return this.s.wallet.energy >= B.energy.gemGuard || !this.energyFits(B.energy.gemAmount); }
   buyEnergy(): boolean {
     this.tick();
-    if (!this.energyFits(B.energy.gemAmount)) return false;
+    if (this.energyGemGuard()) return false;
     if (!this.spend("gems", this.energyGemPrice(), "energy")) return false;
     this.s.daily.gemEnergyBuys++;
     this.earn("energy", B.energy.gemAmount, "gems");
@@ -1339,8 +1454,9 @@ export class Game {
   /**
    * Пара для мерджа; паутина в приоритете, она открывает поле.
    * safe — только пары, после которых заказам хватит того, что они просят: игра сама не зовёт слить нужное.
+   * where — куда кладём: только на открытую клетку или только в паутину (так ведут шаги обучения).
    */
-  hint(safe = false): [number, number] | null {
+  hint(safe = false, where?: typeof CellState.Open | typeof CellState.Web): [number, number] | null {
     const board = this.s.board, open = CellState.Open, web = CellState.Web, crate = CellState.Crate;
     // Одинаковые фишки одного уровня собираются в списки; списки идут в порядке своей первой клетки.
     const first = new Map<string, number>(), lists = new Map<string, number[]>();
@@ -1364,7 +1480,7 @@ export class Game {
       // Сколько таких предметов можно отдать на слияние, чтобы заказам хватило: паутина своих не тратит.
       const id = board[from]!.p!.id, spare = safe ? list.filter((i) => board[i]!.s === open).length - this.asked(id) : 2;
       for (const a of list) for (const b of list) {
-        if (a === b || board[a]!.s !== open || spare < (board[b]!.s === open ? 2 : 1)) continue;
+        if (a === b || board[a]!.s !== open || spare < (board[b]!.s === open ? 2 : 1) || (where !== undefined && board[b]!.s !== where)) continue;
         const w = board[b]!.s === web ? 10 : 0;
         let v: number;
         if (done) {
@@ -1373,6 +1489,8 @@ export class Game {
         } else {
           // В обучении ведём по соседним открытым предметам: паутина и ящики подождут.
           v = 20 - Math.hypot((a % COLS) - (b % COLS), Math.floor(a / COLS) - Math.floor(b / COLS)) - w;
+          // Урок про паутину: лучше та, рядом с которой ящик, — он откроется тем же слиянием.
+          if (where === web && neighbours(b).some((n) => board[n]!.s === crate)) v += COLS + ROWS;
         }
         if (v > score) { score = v; best = [a, b]; }
       }
@@ -1403,7 +1521,8 @@ export function createSave(now: number, seed: number): SaveData {
       nextBonusAt: 0, tasks: [], milestones: 0, shopRefreshes: 0, offers: [],
     },
     calendar: { claimed: 0, lastDay: "" },
-    ftue: { step: 0, done: false },
+    ftue: { step: 0, done: false, v: FTUE_V, mark: 0, order: 0, tips: [] },
+    beam: { charge: 0, shots: 0 },
     purchases: { noAds: false, starter: false, starterOfferAt: 0, processed: [], log: [] },
     stats: { firstSeenAt: now, sessions: 0, merges: 0, webs: 0, crates: 0, taps: 0, orders: 0, playSec: 0, interstitials: 0, energyEmpty: 0, chests: 0 },
     settings: { music: true, sfx: true },

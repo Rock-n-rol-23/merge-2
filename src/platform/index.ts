@@ -12,6 +12,8 @@ export async function createPlatform(): Promise<PlatformAdapter> {
     if (__PLATFORM__ === "yandex") real = new (await import("./yandex")).YandexAdapter();
     else if (__PLATFORM__ === "crazygames") real = new (await import("./crazygames")).CrazyGamesAdapter();
     else if (__PLATFORM__ === "poki") real = new (await import("./poki")).PokiAdapter();
+    else if (__PLATFORM__ === "vk") real = new (await import("./vk")).VkAdapter();
+    else if (__PLATFORM__ === "gamedistribution") real = new (await import("./gamedistribution")).GameDistributionAdapter();
 
     if (real) {
       const adapter = real;

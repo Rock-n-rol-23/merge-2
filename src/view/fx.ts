@@ -1,4 +1,4 @@
-import { Sprite, Text, Texture } from "pixi.js";
+import { Graphics, Sprite, Text, Texture } from "pixi.js";
 import type { Stage } from "./stage";
 import { ease, lerp, tween } from "./tween";
 
@@ -16,6 +16,11 @@ const CHAIN_FX: Record<string, { tex: "spark" | "petal" | "dot"; colors: number[
   coins: { tex: "spark", colors: [0xf2b84b, 0xffe9a8, 0xffffff] },
   gems: { tex: "spark", colors: [0xc6adf5, 0x8e6bd1, 0xffffff] },
 };
+
+/** Искра слияния летит к фонарю столько; луч живёт BEAM_MS и доходит до клетки за долю BEAM_REACH этого времени. */
+export const SPARK_MS = 380, BEAM_MS = 900, BEAM_REACH = 0.28;
+/** Слои луча: ширина у фонаря и у клетки в долях клетки, сила и цвет. */
+const BEAM_LAYERS = [[0.09, 0.62, 0.24, 0xffc94a], [0.06, 0.4, 0.42, 0xffd873], [0.03, 0.18, 0.9, 0xfff6d8]] as const;
 
 let haloTex: Texture | null = null;
 /** Мягкое кольцо света: прозрачная середина, тёплая полоса у края. */
@@ -143,6 +148,43 @@ export class Fx {
       s.position.set(lerp(from.x, to.x, t), lerp(from.y, to.y, t) - Math.sin(Math.PI * t) * 36);
       s.width = s.height = lerp(size, end, t); s.alpha = t > 0.85 ? (1 - t) / 0.15 : 1;
     }, ease.inOut, delay).done.then(() => this.give(s));
+  }
+  /** Искра слияния летит в фонарь маяка: одна, по пологой дуге. При «меньше движения» не летит. */
+  spark(from: Pt, to: Pt, size: number, delay = 0): Promise<void> {
+    if (this.st.reduced) return Promise.resolve();
+    const s = this.take(this.st.spark), lift = Math.min(36, Math.hypot(to.x - from.x, to.y - from.y) * 0.16);
+    s.tint = 0xffc94a; s.position.set(from.x, from.y); s.alpha = 0;
+    return tween(SPARK_MS, (t) => {
+      s.position.set(lerp(from.x, to.x, t), lerp(from.y, to.y, t) - Math.sin(Math.PI * t) * lift);
+      s.width = s.height = size * (1 - 0.4 * t); s.alpha = Math.min(1, t * 6); s.rotation = t * 2.2;
+    }, ease.inOut, delay).done.then(() => this.give(s));
+  }
+  /**
+   * Луч маяка: золотой клин от фонаря до клетки и тёплое пятно там, куда он попал. Три слоя разной ширины дают мягкий край.
+   * hit зовётся один раз, когда луч дошёл (и если анимацию оборвали — тоже). «Меньше движения»: луч не растёт, а проступает и гаснет.
+   */
+  beam(from: Pt, to: Pt, cell: number, hit: () => void): Promise<void> {
+    const g = new Graphics(), spot = this.take(this.st.soft), calm = this.st.reduced;
+    this.st.fx.addChild(g);
+    spot.tint = 0xffd873; spot.position.set(to.x, to.y); spot.alpha = 0;
+    const dx = to.x - from.x, dy = to.y - from.y, len = Math.hypot(dx, dy) || 1, nx = -dy / len, ny = dx / len;
+    const draw = (k: number, a: number) => {
+      g.clear();
+      const ex = from.x + dx * k, ey = from.y + dy * k;
+      for (const [w0, w1, alpha, color] of BEAM_LAYERS) {
+        const a0 = cell * w0, a1 = cell * lerp(w0, w1, k);
+        g.poly([from.x + nx * a0, from.y + ny * a0, ex + nx * a1, ey + ny * a1, ex - nx * a1, ey - ny * a1, from.x - nx * a0, from.y - ny * a0]).fill({ color, alpha: alpha * a });
+      }
+    };
+    let done = false;
+    const land = () => { if (!done) { done = true; hit(); } };
+    return tween(calm ? 420 : BEAM_MS, (v) => {
+      const reach = calm ? 1 : ease.out(Math.min(1, v / BEAM_REACH)), glow = Math.max(0, (v - BEAM_REACH) / (1 - BEAM_REACH));
+      draw(reach, calm ? 0.8 * (1 - v) : v < 0.6 ? 1 : 1 - (v - 0.6) / 0.4);
+      if (calm || v >= BEAM_REACH) land();
+      spot.width = spot.height = cell * (calm ? 1.6 : lerp(1, 2.1, ease.out(glow)));
+      spot.alpha = calm ? 0.6 * (1 - v) : v < BEAM_REACH ? 0 : Math.sin(Math.PI * Math.min(1, glow)) * 0.8;
+    }, ease.linear).done.then(() => { land(); g.destroy(); this.give(spot); });
   }
   label(text: string, at: Pt, size: number) {
     const s = new Text({ text, resolution: 3, style: { fontFamily: "Nunito Variable, Nunito, sans-serif", fontWeight: "900", fontSize: size, fill: 0xfff8ec, stroke: { color: 0x4a3326, width: size * 0.28, join: "round" } } });

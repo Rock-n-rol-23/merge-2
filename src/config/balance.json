@@ -41,7 +41,7 @@
   "energy": {
     "cap": 100, "hardCap": 200, "regenSec": 120,
     "rewardedAmount": 25, "rewardedPerDay": 5,
-    "gemAmount": 100, "gemPrices": [10, 20, 40],
+    "gemAmount": 100, "gemPrices": [10, 20, 40], "gemGuard": 80,
     "nearGoal": 3
   },
   "start": { "energy": 100, "coins": 0, "gems": 10, "stars": 0, "lights": 0 },
@@ -176,18 +176,28 @@
     "zoneUnlocks": { "1": "porch.flowers", "2": "kitchen.shelves", "3": "living.chandelier", "4": "library.niche" },
     "zoneCrateShare": 0.55,
     "start": [
-      { "at": [2, 4], "id": "tools.1" }, { "at": [3, 4], "id": "tools.1" },
+      { "at": [2, 4], "id": "tools.1" }, { "at": [3, 4], "id": "tools.1" }, { "at": [4, 4], "id": "tools.1" },
       { "at": [2, 5], "id": "tools.1" }, { "at": [4, 5], "id": "tools.1" },
       { "at": [3, 3], "id": "gen:toolbox" }
+    ],
+    "preset": [
+      { "at": [1, 4], "id": "tools.1" }, { "at": [5, 4], "id": "tools.1" }, { "at": [2, 6], "id": "tools.1" }
     ],
     "webItems": ["tools.1", "tools.2", "tools.3"],
     "crateItems": ["tools.1", "tools.2", "tools.3", "garden.1", "garden.2", "coins.1"]
   },
   "ftue": {
+    "comment": "Обучение — семь шагов по очереди. Гвоздей на старте пять: четыре уходят в отвёртку Марку, пятый ждёт урока про паутину. Заказ Веры (step 4) встаёт на панель, когда сдан заказ Марка: раньше его сдали бы первым же молотком, и до отвёртки дело бы не дошло, а позже панель осталась бы пустой. genTaps — сколько нажатий на ящик просит шаг 5. Клетки board.preset держат гвозди под паутиной рядом с открытым полем: шагу 6 всегда есть что показать. Пока обучение идёт, ящик с инструментами даёт только первый предмет своего списка.",
+    "genTaps": 2,
     "orders": [
       { "who": "mark", "items": ["tools.3"], "coins": 10, "xp": 8, "stars": 1 },
-      { "who": "vera", "items": ["tools.2"], "coins": 8, "xp": 6, "stars": 1 }
+      { "who": "vera", "items": ["tools.2"], "coins": 8, "xp": 6, "stars": 1, "step": 4 }
     ]
+  },
+  "tips": { "comment": "Разовые подсказки после обучения. storageFree — при стольких свободных клетках и меньше один раз напоминаем про хранилище.", "storageFree": 3 },
+  "lighthouseBeam": {
+    "comment": "Луч маяка: каждое слияние даёт chargePerMerge заряда, на threshold маяк снимает одну паутину, без паутины открывает ящик, а на открытом поле поднимает предмет 1-го уровня до 2-го. В обучении заряд копится, а первый выстрел приходит сразу после шага firstAfterStep.",
+    "chargePerMerge": 1, "threshold": 10, "firstAfterStep": 6
   },
   "ads": { "interstitialMinSessionSec": 180, "interstitialCooldownSec": 210, "bubblesEnabled": true },
   "shop": {

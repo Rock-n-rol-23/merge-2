@@ -1,15 +1,27 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import { readFileSync } from "node:fs";
 
 const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
 
 // Одна сборка под все площадки: площадка выбирается параметром --mode
-// (standalone по умолчанию, yandex, crazygames, poki). Пути только относительные:
+// (standalone по умолчанию, yandex, crazygames, poki, vk, gamedistribution). Пути только относительные:
 // этого требуют CrazyGames и архив Яндекс Игр.
 export default defineConfig(({ mode }) => {
-  const platform = ["yandex", "crazygames", "poki"].includes(mode) ? mode : "standalone";
+  const platform = ["yandex", "crazygames", "poki", "vk", "gamedistribution"].includes(mode) ? mode : "standalone";
+  const env = loadEnv(mode, process.cwd(), "VITE_");
   return {
     base: "./",
+    plugins: [
+      {
+        // Без номера игры адаптер GameDistribution не подключает SDK: сборка вышла бы без рекламы, и заметили бы это уже на площадке.
+        name: "gd-game-id",
+        apply: "build" as const,
+        buildStart() {
+          if (platform === "gamedistribution" && !env.VITE_GD_GAME_ID)
+            this.error("Сборке для GameDistribution нужен номер игры: VITE_GD_GAME_ID=<номер из кабинета площадки> npm run build:gd. Для пробной сборки подойдёт любое значение.");
+        },
+      },
+    ],
     define: {
       __PLATFORM__: JSON.stringify(platform),
       __VERSION__: JSON.stringify(pkg.version),

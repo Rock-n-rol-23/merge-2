@@ -3,10 +3,12 @@ import ruC from "./content.ru.json";
 import enC from "./content.en.json";
 import ruU from "./ui.ru.json";
 import enU from "./ui.en.json";
+import ptC from "./content.pt.json";
+import ptU from "./ui.pt.json";
 
 /** Тире не начинает строку: пробел перед ним неразрывный. */
 const glue = (d: Record<string, string>) => Object.fromEntries(Object.entries(d).map(([k, s]) => [k, s.replace(/ —/g, "\u00a0—")]));
-const dict: Record<Lang, Record<string, string>> = { ru: glue({ ...ruC, ...ruU }), en: glue({ ...enC, ...enU }) };
+const dict: Record<Lang, Record<string, string>> = { ru: glue({ ...ruC, ...ruU }), en: glue({ ...enC, ...enU }), pt: glue({ ...ptC, ...ptU }) };
 let lang: Lang = "ru";
 
 export function setLang(l: Lang) { lang = l; if (typeof document !== "undefined") document.documentElement.lang = l; }

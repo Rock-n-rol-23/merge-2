@@ -3,12 +3,12 @@ import type { Lang, Product, Purchase, PurchaseResult, SaveData } from "../core/
 /** Ответ облака. ok: false — прочитать не удалось; писать поверх такого облака нельзя. none — облака у площадки нет вовсе. */
 export type CloudLoad = { ok: true; save: SaveData | null; none?: true } | { ok: false };
 
-export type PlatformId = "yandex" | "crazygames" | "poki" | "standalone";
+export type PlatformId = "yandex" | "crazygames" | "poki" | "vk" | "gamedistribution" | "standalone";
 
 /**
  * Слой площадок. Игровая логика и интерфейс не вызывают SDK напрямую —
  * только через этот интерфейс. Реализация выбирается параметром сборки
- * (vite --mode yandex | crazygames | poki), см. src/platform/index.ts.
+ * (vite --mode yandex | crazygames | poki | vk | gamedistribution), см. src/platform/index.ts.
  *
  * Общие правила для всех реализаций:
  *  - ни один метод не бросает исключение наружу: сбой SDK превращается в

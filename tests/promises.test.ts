@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { TASKS, balance as B, parseItem, xpForLevel } from "../src/core/config";
 import type { Game } from "../src/core/game";
 import { CELLS, type GameEvent } from "../src/core/types";
-import { Clock, empty, game, put, reopen } from "./helpers";
+import { Clock, empty, ftue, game, put, reopen } from "./helpers";
 
 /**
  * Прямые проверки без бота: сколько обещано или оплачено, столько и приходит, а перезапуск этого не меняет.
@@ -78,7 +78,7 @@ describe("сколько обещано, столько и приходит", ()
     expect(g.drop(5, 4)).not.toBe("merge"); expect(g.drop(4, 5)).not.toBe("merge"); expect(g.s.board.filter((c) => c.p?.id === "tools.5")).toHaveLength(0);
   });
   it("набор новичка ждёт столько часов, сколько обещал, и новая пустая энергия срок не продлевает", () => {
-    const { g, clock } = empty(), S = B.shop.products.starter!, all = S.offerHours! * 3600e3; put(g, 0, "gen:toolbox", { charges: 9 }); g.s.ftue = { step: 7, done: true }; clock.add(S.offerAfterHours! * 3600);
+    const { g, clock } = empty(), S = B.shop.products.starter!, all = S.offerHours! * 3600e3; put(g, 0, "gen:toolbox", { charges: 9 }); g.s.ftue = ftue(7); clock.add(S.offerAfterHours! * 3600);
     const dry = () => { g.s.wallet.energy = 0; g.s.energyAt = clock.t; g.tapGenerator(0); };
     dry(); expect(g.starterLeft()).toBe(all); clock.add(20 * 3600); dry(); expect(g.starterLeft()).toBe(all - 20 * 3600e3);
     clock.add(-30 * 3600); g.tick(); expect(g.starterLeft(), "часы перевели назад — дольше обещанного набор не висит").toBeLessThanOrEqual(all); clock.add(30 * 3600);

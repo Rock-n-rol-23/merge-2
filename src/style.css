@@ -18,6 +18,8 @@ h1,h2,h3,p{margin:0}h1,h2,h3{font-weight:900;line-height:1.1;text-wrap:balance}s
 /* фон по бокам: побережье светлеет вместе с усадьбой */
 /* небо и море тех же цветов, что на картинах: они видны, только если окно шире обеих картин */
 .scenery{position:fixed;inset:0;overflow:hidden;background:var(--sand)}
+/* шаг обучения затемняет игру (src/view/spot.ts, тот же цвет) — берег вокруг темнеет вместе с ней и чуть сильнее: игра остаётся светлее полос по бокам */
+.scenery::after{content:"";position:absolute;inset:0;background:#2b1d14;opacity:0;pointer-events:none;transition:opacity .16s}.dimmed .scenery::after{opacity:.55;transition-duration:.24s}.calm .scenery::after{transition:none}
 /* --k — во сколько раз картины сейчас увеличены: горизонт подложки стоит там же, где на них */
 .sides .scenery{--k:1;background:linear-gradient(#bb96ad calc(22% - 22%*var(--k)),#e8a590 calc(22% - 7%*var(--k)),#fbb674 calc(22% + 8%*var(--k)),#fec86b calc(22% + 21.6%*var(--k)),#78a896 calc(22% + 22.6%*var(--k)),#22908d calc(22% + 48%*var(--k)),#02616a calc(22% + 78%*var(--k)));filter:saturate(calc(.88 + .12*var(--bloom,0))) brightness(calc(.96 + .04*var(--bloom,0)));transition:filter 1.2s}
 .scenery i{position:absolute;top:0;height:100%;width:var(--iw)}
@@ -100,7 +102,7 @@ button{transition:transform .1s var(--out)}
 .dotted::before,.dot{content:"";position:absolute;right:-2px;top:-4px;width:14px;height:14px;border-radius:50%;background:var(--coral);box-shadow:0 0 0 2px var(--paper)}.off{filter:grayscale(.8) brightness(.9)}
 .card{flex:1;min-width:0;display:flex;align-items:center;gap:5px;padding:0 5px;border-radius:14px;background:var(--paper);box-shadow:inset 0 0 0 1.5px #c9a878}
 .card{container-type:inline-size}.card .pic{width:38px;height:38px}.pic.none{display:none}@container (max-width:235px){[data-mode=portrait] .card .pic,[data-mode=portrait] .mini.roomy{display:none}[data-mode=portrait] .card .txt{padding-left:5px}}@container (max-width:300px){[data-mode=portrait] .focus .card .pic{display:none}}@container (max-width:262px){[data-mode=portrait] .card .w{display:none}}[data-mode=portrait] .focus :is(.n-storage,.n-shop){display:none}
-.coach{display:flex;align-items:center;gap:8px;width:100%}.coach p{flex:1;min-width:0;font-size:15px;line-height:1.15;text-wrap:pretty;hyphens:auto;overflow-wrap:break-word}.ask{flex:none;width:44px;height:44px;border-radius:50%;background:#d3ebe6;box-shadow:0 2px 0 #8fc0b8;font-size:22px;font-weight:900}.learn :is(.n-storage,.n-shop){display:none}
+.coach{display:flex;align-items:center;gap:8px;width:100%}.coach p{flex:1;min-width:0;font-size:15px;line-height:1.1;text-wrap:pretty;hyphens:auto;overflow-wrap:break-word}.ask{flex:none;width:44px;height:44px;border-radius:50%;background:#d3ebe6;box-shadow:0 2px 0 #8fc0b8;font-size:22px;font-weight:900}.learn :is(.n-storage,.n-shop){display:none}
 .card .txt.tight{min-width:96px}.tight small{letter-spacing:-.035em}.hint{color:var(--ink2);text-align:center}.txt.free small{white-space:normal}[data-mode=portrait] .soft{font-size:0}.btns{display:contents}.btns:empty{display:none}
 /* Рядом с двумя кнопками встало «Вернуть»: уступает подпись, а не кнопки — «Вернуть» всегда целиком в карточке. */
 .card .txt.tight.short{min-width:0}
@@ -131,7 +133,7 @@ button{transition:transform .1s var(--out)}
 /* места картинками: колонкой рядом со сценой или рядом под карточкой задачи; подпись на тёмном крае снизу */
 .pics .zones{flex:1;min-height:0;gap:9px;container-type:inline-size}.pics .zone{position:relative;overflow:hidden;max-height:210px;justify-content:flex-end;gap:2px;padding:0 4px 8px;border-radius:16px;background:#cbb48e;color:#fff;font-size:clamp(14px,4.5cqw,16px);font-weight:900;box-shadow:inset 0 0 0 2px #c9a878}.pics .zone>span{max-width:100%}
 /* картинка места на кнопке: старая, поверх неё новая, тем заметнее, чем больше починено */
-.place{display:none}.pics .zone>.place,.desk [data-mode=wide] .n-manor>.place{display:block;position:absolute;inset:0;z-index:0;width:100%;height:100%;border-radius:inherit;object-fit:cover}.place+.place{opacity:var(--warm,0)}
+.place{display:none}.pics .zone>.place,[data-mode=wide] .n-manor>.place{display:block;position:absolute;inset:0;z-index:0;width:100%;height:100%;border-radius:inherit;object-fit:cover}.place+.place{opacity:var(--warm,0)}
 .pics .zone::after{content:"";position:absolute;inset:0;border-radius:inherit;background:linear-gradient(#3b2a1e00 45%,#3b2a1ee0);box-shadow:inset 0 0 0 2px #c9a878}
 .pics .zone.on::after{box-shadow:inset 0 0 0 4px var(--gold)}.pics .zone>*{position:relative;z-index:1}.pics .zone small{color:#fff;font-size:15px}
 .pics .zone:disabled{opacity:1}.pics .zone:disabled::after{background:linear-gradient(#3b2a1e26,#3b2a1ed0)}
@@ -202,7 +204,7 @@ button{transition:transform .1s var(--out)}
 /* Панель задачи сбоку от картинки: разговор идёт поверх картинки, а не поверх панели. Ночная сцена закрывает весь экран и остаётся по центру. */
 .sidepanel .dialog:not(.tbc){padding-top:calc(var(--scene-y,0px) + var(--scene-h,0px)*.2)}
 .sidepanel .dialog:not(.tbc,.night){padding-left:calc(var(--scene-x,0px) + 8px);padding-right:calc(100% - var(--scene-x,0px) - var(--scene-w,0px) + 8px)}
-.toasts{left:0;right:0;top:calc(var(--sat) + 54px);z-index:8;display:grid;justify-items:center;gap:6px;pointer-events:none}.toast{padding:10px 18px;border-radius:20px;background:#3b2a1ef2;color:var(--paper);font-weight:800;max-width:86%;text-align:center;animation:rise .2s var(--out)}.toast.out{opacity:0;transition:opacity .2s}
+.toasts{left:0;right:0;top:calc(var(--sat) + 54px);z-index:8;display:grid;justify-items:center;gap:6px;pointer-events:none}.toast{padding:10px 18px;border-radius:20px;background:#3b2a1ef2;color:var(--paper);font-weight:800;max-width:86%;text-align:center;animation:rise .2s var(--out)}.toast.out{opacity:0;transition:opacity .2s}.toasts.low{top:auto!important;bottom:calc(var(--sab) + 16px)}
 
 /* телефон на боку */
 /* уровень, энергия и меню — в первом ряду, монеты и кристаллы — во втором */
@@ -212,10 +214,21 @@ button{transition:transform .1s var(--out)}
 /* в широкой раскладке кнопки карточки — своим рядом во всю ширину; не влезли в один ряд — переносятся */
 [data-mode=wide] .btns:not(:empty){flex:1 0 100%;display:flex;flex-wrap:wrap;gap:4px}[data-mode=wide] .btns .mini{flex:1 1 auto;padding:0 3px}[data-mode=wide] .btns :is(.undo[aria-label],.gap){flex:1 1 44px;min-width:44px}[data-mode=wide] .hint{flex-basis:100%}[data-mode=wide] .card .txt b{-webkit-line-clamp:3}
 [data-mode=wide] .card{order:-1;flex:1 1 100%;flex-wrap:wrap;padding:8px;min-height:104px;align-content:center;justify-content:center}[data-mode=wide] .nav{flex:1;width:auto;height:62px}[data-mode=wide] .nav>.ic{margin:0}
-[data-mode=wide][data-screen=manor] .hud{display:flex;left:auto!important;right:0;flex-wrap:nowrap;gap:4px;width:310px!important;height:48px!important}[data-mode=wide][data-screen=manor] .chip{flex:1 1 0;padding-right:4px;gap:1px}[data-mode=wide][data-screen=manor] .chip .ic{width:23px;height:23px}[data-mode=wide][data-screen=manor] .chip .num{font-size:15px;letter-spacing:-.03em}[data-mode=wide] .toasts{top:8px}[data-mode=wide] .mhead h1{font-size:20px}[data-mode=wide] .mhead small{white-space:normal;line-height:1.05}[data-mode=wide] .mpanel{gap:6px;padding:4px 8px 8px}
+[data-mode=wide][data-screen=manor] .hud{display:flex;left:auto!important;right:0;flex-wrap:nowrap;gap:4px;width:310px!important;height:48px!important}[data-mode=wide][data-screen=manor] .chip{flex:1 1 0;padding-right:4px;gap:1px}[data-mode=wide][data-screen=manor] .chip .ic{width:23px;height:23px}[data-mode=wide][data-screen=manor] .chip .num{font-size:15px;letter-spacing:-.03em}[data-mode=wide] .toasts{top:8px}[data-mode=wide][data-screen=board] .toasts{left:var(--board-x);right:auto;width:var(--board-w);top:calc(var(--board-y) + 30px)}[data-mode=wide][data-screen=board] .toast{max-width:calc(100% - 12px)}[data-mode=wide] .mhead h1{font-size:20px}[data-mode=wide] .mhead small{white-space:normal;line-height:1.05}[data-mode=wide] .mpanel{gap:6px;padding:4px 8px 8px}
 [data-mode=wide] .dialog{padding-left:20%;padding-right:20%}[data-mode=wide] .dialog.night{padding-left:34%;padding-right:6%}
 /* Узкая колонка: значок энергии мельче, чтобы трёхзначное число не упиралось в край. */
 [data-mode=wide] .hud{container-type:inline-size}@container (max-width:182px){[data-mode=wide] .chip.energy{padding-right:4px}[data-mode=wide] .chip.energy .ic{width:24px;height:24px}}@container (max-width:161px){[data-mode=wide] .chip.energy .ic{width:21px}[data-mode=wide] .chip.energy .num{letter-spacing:-.03em}}
+/* телефон на боку: справа карточка, под ней плитка усадьбы с картинкой места на всё свободное место, внизу хранилище и магазин */
+body:not(.desk) [data-mode=wide] .bottom{display:grid;grid-template:auto minmax(48px,1fr) 62px/minmax(0,1fr) minmax(0,1fr);gap:6px}
+body:not(.desk) [data-mode=wide] .bottom.learn{grid-template-rows:auto minmax(48px,1fr)}
+body:not(.desk) [data-mode=wide] .card{grid-area:1/1/2/3;min-width:0}
+body:not(.desk) [data-mode=wide] .nav{height:auto;min-height:0}
+body:not(.desk) [data-mode=wide] .n-manor{grid-area:2/1/3/3;justify-content:flex-end;overflow:hidden;box-shadow:0 0 0 2px var(--walnut),0 2px 0 2px var(--dark)}
+body:not(.desk) [data-mode=wide] .n-manor.ready{box-shadow:0 0 0 2px var(--coral),0 2px 0 2px var(--coral-d)}
+[data-mode=wide] .n-manor>.place{transition:opacity .8s}[data-mode=wide] .n-manor>.ic{display:none}
+[data-mode=wide] .n-manor>span{position:relative;align-self:stretch;padding:18px 8px 7px;border-radius:0 0 14px 14px;background:linear-gradient(#3b2a1e00,#3b2a1ed9 62%);font-size:16px;font-weight:900;letter-spacing:0;text-align:center}
+[data-mode=wide] .n-manor.ready>span{background:linear-gradient(#b94f3900,#b94f39e6 62%)}
+[data-mode=wide] .n-manor .stars{right:6px;top:6px}[data-mode=wide] .n-manor .stars .ic{display:block}
 /* планшет на боку и компьютер: слева заказы, справа карточка, картинка усадьбы и кнопки; обе колонки заняты сверху донизу */
 .desk [data-mode=wide] .hud{padding:0}
 .desk [data-mode=wide] .orders{justify-content:flex-start;gap:8px;padding:6px 0 0}
@@ -237,3 +250,43 @@ button{transition:transform .1s var(--out)}
 .desk [data-mode=wide] :is(.n-storage,.n-shop){grid-row:3;width:auto;height:66px}.desk [data-mode=wide] :is(.n-storage,.n-shop)>.ic{margin:-2px 0 -1px}.desk [data-mode=wide] :is(.n-storage,.n-shop)>span{display:block}
 .calm *{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 @media (prefers-reduced-motion:reduce){.nav.ready>.stars,.nav[aria-busy]>*,:is(.btn,.mini,.zone)[aria-busy],.more,.nudge .go{animation:none}}
+/* ───── вступление новой игры: обветшалый маяк в сумерках, Алиса, одна фраза и одна кнопка ───── */
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;pointer-events:none}
+.intro{position:absolute;inset:0;z-index:7;outline:0;display:grid;place-items:center;padding:calc(14px + var(--sat)) calc(14px + var(--sar)) calc(14px + var(--sab)) calc(14px + var(--sal));background:radial-gradient(120% 90% at 50% 0,#4a3a55f2,#2b1d14f5 70%);cursor:pointer;animation:fade .22s}
+.intro .sheet{width:min(100%,440px);max-height:100%;min-height:0;display:flex;flex-direction:column;gap:12px}
+.intro .view{position:relative;flex:1 1 auto;min-height:0;aspect-ratio:1;max-height:min(46vh,440px);align-self:center;max-width:100%;border-radius:24px;overflow:hidden;box-shadow:0 0 0 4px var(--walnut),0 0 0 5.5px #c99a63,0 14px 36px #1a100acc;background:#3b2a1e}
+.intro .view img{display:block;width:100%;height:100%;object-fit:cover;object-position:50% 40%}
+/* сумерки: холодный верх, тёплая полоса заката у земли, тёмные края — фонарь на картинке не горит */
+.intro .view::after{content:"";position:absolute;inset:0;background:radial-gradient(46% 15% at 76% 23%,#1b2547f2 30%,#1b254700),linear-gradient(#2c3a6e8c,#5a3f6a59 48%,#e8745b47 78%,#3b2a1e8c),radial-gradient(90% 80% at 50% 45%,#0000 40%,#1a100a80);pointer-events:none}
+.intro .talk{flex:none;display:flex;align-items:flex-end;gap:0}
+.intro .me{flex:none;width:92px;height:92px;margin:0 -10px -4px -8px;object-fit:contain;object-position:left bottom;position:relative;z-index:1;pointer-events:none}
+.intro .words{flex:1;min-width:0;padding:10px 14px 12px 18px;border-radius:20px;background:var(--paper);box-shadow:0 0 0 3px var(--walnut);text-align:left}
+.intro .words b{display:block;font-size:15px;font-weight:900;color:var(--coral-d)}.intro .words p{font-size:18px;line-height:1.25;text-wrap:pretty}
+.intro .btn{flex:none;min-height:56px;font-size:20px}
+.intro.out{pointer-events:none;animation:fade .2s reverse forwards}
+/* низкий экран: картинка слева во всю высоту, слова и кнопка справа */
+.low .intro .sheet{width:min(100%,760px);height:100%;display:grid;grid-template:minmax(0,1fr) auto/auto minmax(0,1fr);gap:10px 16px;align-items:end}
+.low .intro .view{grid-row:1/3;height:100%;max-height:none;align-self:stretch}.low .intro .talk{align-self:center}.low .intro .words p{font-size:17px}
+/* ───── цепочка предмета ───── */
+.chainrow{display:flex;justify-content:center;align-items:flex-start;gap:3px}
+.step{position:relative;flex:1 1 0;min-width:0;max-width:56px;display:grid;justify-items:center;gap:1px;padding:3px 1px 2px;border-radius:10px;background:#ead9be}
+.step .ic{width:100%;height:auto;aspect-ratio:1;max-width:46px}.step b{font-size:14px;line-height:1.1;font-weight:900;color:var(--ink2)}
+.step.gen{background:none;align-self:center}.arrow{flex:none;align-self:center;font-style:normal;font-size:22px;font-weight:900;color:var(--walnut)}
+.step.cur{background:var(--paper)}.step.need{box-shadow:0 0 0 2.5px var(--gold)}.step.mine{box-shadow:inset 0 0 0 2.5px var(--green)}.step.mine.need{box-shadow:inset 0 0 0 2.5px var(--green),0 0 0 2.5px var(--gold)}
+.step.mine b{color:var(--green-d)}
+.legend{display:flex;justify-content:center;gap:16px;font-size:14px}.key{display:inline-flex;align-items:center;gap:5px}.key i{width:14px;height:14px;border-radius:5px;background:#ead9be}.key.mine i{box-shadow:inset 0 0 0 2.5px var(--green)}.key.need i{box-shadow:0 0 0 2.5px var(--gold)}
+.center{text-align:center}
+/* значок «i» у названия предмета: вся подпись — кнопка, открывает цепочку */
+.txt.info{text-align:left;justify-content:center;min-height:44px;cursor:pointer}.noi .txt .i{display:none}.txt .i{flex:none;display:inline-block;width:15px;height:15px;margin-left:5px;border-radius:50%;background:var(--deep);color:#fff;font:italic 900 14px/15px Georgia,serif;text-align:center;vertical-align:top}
+/* три языка в меню: кнопки в свою строку, если рядом с подписью не помещаются */
+.toggle.langs{flex-wrap:wrap;row-gap:6px}.toggle.langs .grow{flex:1 0 auto}.pick{display:flex;flex:1 1 auto;flex-wrap:wrap;gap:6px}.pick .lang{flex:1 0 auto}
+/* заказ из одного предмета: рядом с ним его название, а где карточка узкая — предмет крупнее */
+.what{order:-1;flex:0 1 auto;min-width:0;max-height:100%;overflow:hidden;font-size:14px;line-height:1.1;font-weight:800;text-align:right;text-wrap:balance;overflow-wrap:break-word;hyphens:auto;display:none}
+@container (min-width:196px){.n1:not(.bonus) .what{display:block;flex:1 1 auto;text-align:center}.n1:not(.bonus) .wants{gap:4px}}
+@container (max-width:195.9px) and (min-width:105px){.n1:not(.bonus) .wants{justify-content:center;padding-left:48%}.n1:not(.bonus) .want{flex-basis:54px}}
+@container (min-height:165px){.desk [data-mode=wide] .what{display:none}}
+.ic.inl{width:1.15em;height:1.15em;vertical-align:-.22em;margin:0 -.05em}
+/* длинная подсказка обучения: три строки помещаются в карточку и на самом узком телефоне */
+.coach p.long{font-size:14px}.desk [data-mode=wide] .coach p.long{font-size:17px}
+/* состояние переключателя словом: не только цветом */
+.toggle .state{display:block;line-height:1.1}

@@ -1,9 +1,12 @@
 // Общие типы игры. Логика в src/core не знает ни про DOM, ни про PixiJS:
 // её можно гонять в тестах и на сервере.
 
-export type Lang = "ru" | "en";
+export type Lang = "ru" | "en" | "pt";
+export const LANGS: readonly Lang[] = ["ru", "en", "pt"];
 
 export const COLS = 7;
+/** Шагов в обучении: 1 первое слияние, 2 отвёртка, 3 заказ, 4 первый ремонт, 5 ящик и энергия, 6 паутина, 7 второй ремонт. */
+export const FTUE_STEPS = 7;
 export const ROWS = 9;
 export const CELLS = COLS * ROWS;
 
@@ -186,7 +189,15 @@ export interface SaveData {
     offers: ShopOffer[];
   };
   calendar: { claimed: number; lastDay: string };
-  ftue: { step: number; done: boolean };
+  /**
+   * Обучение. step — сколько шагов пройдено (всего их FTUE_STEPS), v — счёт шагов версии 0.3: в сохранениях старше его нет.
+   * mark — счётчик на начало шага: сколько раз нажали на ящик (шаг 5) или сколько паутин и ящиков открыто (шаг 6);
+   * сделанное раньше в зачёт шага не идёт. order — номер заказа, ради которого шаг 5 собирает молоток.
+   * tips — подсказки после обучения, показанные по одному разу.
+   */
+  ftue: { step: number; done: boolean; v: number; mark: number; order: number; tips: string[] };
+  /** Луч маяка: заряд копится слияниями, shots — сколько раз луч сработал. */
+  beam: { charge: number; shots: number };
   purchases: { noAds: boolean; starter: boolean; starterOfferAt: number; processed: string[];
     /** Журнал выданного: по нему купленное переносится, если победила другая копия сохранения. */
     log: Purchase[] };
@@ -245,6 +256,12 @@ export type GameEvent =
   | { t: "toast"; key: string; vars?: Record<string, string | number> }
   | { t: "undo"; available: boolean }
   | { t: "ftue"; step: number }
+  /**
+   * Луч маяка. charge — слияние в клетке from добавило заряд (full — шкала полна). fire — луч ударил в клетку index:
+   * снял паутину (web), открыл ящик (crate) или поднял предмет на уровень (up, piece — новый предмет).
+   */
+  | { t: "beam"; phase: "charge"; from: number; charge: number; full: boolean }
+  | { t: "beam"; phase: "fire"; index: number; how: "web" | "crate" | "up"; piece?: Piece }
   /** Состояние изменилось. mine — это сделал игрок; иначе само: новый день, срочный заказ, гонка. */
   | { t: "saved"; mine: boolean };
 
