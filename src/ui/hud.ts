@@ -42,6 +42,8 @@ class Counter {
 export class Hud {
   root: HTMLElement;
   menu: HTMLElement;
+  /** Счётчик энергии: его подсвечивает урок про ящик. */
+  energy: HTMLElement;
   counters: Record<Exclude<Currency, "stars">, Counter>;
   private level: HTMLElement; private ring: HTMLElement; private timer: HTMLElement; private bar: HTMLElement;
   constructor(private g: Game, on: { energy(): void; shop(): void; menu(): void; level(): void }) {
@@ -54,7 +56,7 @@ export class Hud {
     this.timer = el("small", { class: "timer" });
     this.bar = el("span", { class: "bar" }, el("i"));
     const e = chip("energy", "energy", on.energy, this.timer), c = chip("coins", "coin", on.shop), m = chip("gems", "gem", on.shop);
-    e.root.append(this.bar);
+    e.root.append(this.bar); this.energy = e.root;
     this.counters = { energy: e.c, coins: c.c, gems: m.c };
     this.level = el("b"); this.ring = el("button", { class: "level", onclick: on.level }, this.level, icon("flag", "mark"));
     this.root = el("header", { class: "hud" }, this.ring, e.root, c.root, m.root, (this.menu = el("button", { class: "round", "aria-label": t("hud.menu"), onclick: on.menu }, icon("settings"))));
@@ -89,7 +91,7 @@ export class OrdersBar {
   private tip: HTMLElement | null = null;
   /** Сколько раз заказ на глазах стал выполнимым: для проверок. */
   lits = 0;
-  constructor(private g: Game, private deliver: (id: number, card: HTMLElement) => void, private toManor: () => void = () => {}) {}
+  constructor(private g: Game, private deliver: (id: number, card: HTMLElement) => void, private toManor: () => void = () => {}, private info: (id: string) => void = () => {}) {}
   card(id: number) { return this.cards.get(id)?.el; }
   get ready() { return [...this.cards.values()].find((c) => c.el.classList.contains("ready"))?.el; }
   update(reduced: boolean) {
@@ -109,7 +111,13 @@ export class OrdersBar {
       const [prize, count] = o.lights ? ["lights", o.lights] : o.stars > 0 ? ["star", o.stars] : ["", 0], key = [have.join(), !!cells, prize, count].join();
       let c = this.cards.get(o.id);
       if (!c) {
-        const n = el("button", { class: `order n${o.items.length} ${o.slot === 3 ? "bonus" : ""}`, onclick: () => this.deliver(o.id, n) });
+        // Заказ ещё не собран: нажатие на предмет показывает его цепочку — из чего он получается. Собранный сдаётся нажатием в любом месте.
+        const n = el("button", { class: `order n${o.items.length} ${o.slot === 3 ? "bonus" : ""}`, onclick: (e) => {
+          const want = (e.target as Element).closest?.<HTMLElement>(".want"), ready = n.classList.contains("ready");
+          // С клавиатуры нажатие приходит в саму карточку (detail 0): у несобранного заказа показываем цепочку первого недостающего предмета.
+          const id = want?.dataset.id ?? ((e as UIEvent).detail === 0 ? o.items.find((x) => !this.g.s.board.some((c) => c.s === 0 && c.p?.id === x && !c.p.bubbleUntil)) : undefined);
+          if (id && !ready) this.info(id); else this.deliver(o.id, n);
+        } });
         c = { el: n, o, key: "", ready: false };
         n.addEventListener("animationend", (e) => { if (e.animationName === "lit") n.classList.remove("lit"); });
         this.cards.set(o.id, c);
@@ -125,7 +133,8 @@ export class OrdersBar {
         c.el.setAttribute("aria-label", `${o.items.map(pieceName).join(", ")}. ${cells ? t("order.deliver") : ""}`);
         c.el.replaceChildren(
           c.el.querySelector(".who") ?? portrait(o.who, MOOD[o.who], "who"),
-          el("span", { class: "wants" }, ...o.items.map((id, i) => el("span", { class: have[i] ? "want have" : "want" }, item(id), have[i] && icon("check", "tick")))),
+          // Один предмет в заказе: рядом его название, чтобы половина карточки не пустовала.
+          el("span", { class: "wants" }, ...o.items.map((id, i) => el("span", { class: have[i] ? "want have" : "want", "data-id": id }, item(id), have[i] && icon("check", "tick"))), o.items.length === 1 && el("small", { class: "what" }, pieceName(o.items[0]!))),
           cells ? el("span", { class: "go" }, el("span", { class: "word" }, t("order.deliver")), prize && icon(prize), prize && el("span", { class: "cnt" }, String(count))) : reward,
         );
         // Время срочного заказа лежит на карточке, а не в строке награды: на узкой карточке втроём с монетами и огоньками оно не помещается.

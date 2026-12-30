@@ -1,6 +1,6 @@
 {
   "name": "lighthouse-manor",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Усадьба у маяка (Lighthouse Manor) — merge-2 с сюжетом. TypeScript + PixiJS v8 + Vite.",
   "license": "UNLICENSED",
@@ -17,6 +17,8 @@
     "build:yandex": "npm run validate && tsc --noEmit && vite build --mode yandex --outDir dist-yandex",
     "build:crazygames": "npm run validate && tsc --noEmit && vite build --mode crazygames --outDir dist-crazygames",
     "build:poki": "npm run validate && tsc --noEmit && vite build --mode poki --outDir dist-poki",
+    "build:vk": "npm run validate && tsc --noEmit && vite build --mode vk --outDir dist-vk",
+    "build:gd": "npm run validate && tsc --noEmit && vite build --mode gamedistribution --outDir dist-gd",
     "preview": "vite preview --host 127.0.0.1 --port 5181",
     "weight": "node tools/weight.mjs",
     "layout": "node --disable-warning=ExperimentalWarning tools/layout-matrix.mjs",

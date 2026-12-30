@@ -4,6 +4,8 @@ import { CELLS, CellState, type SaveData } from "../src/core/types";
 
 export class Clock { constructor(public t = Date.UTC(2027, 0, 4, 9)) {} now = () => this.t; add(sec: number) { this.t += sec * 1000; } }
 export function game(seed = 7, clock = new Clock(), save: SaveData | null = null) { return { g: new Game(save, clock.now, seed), clock }; }
+/** Отметка обучения: step шагов пройдено. Семь — обучение позади. */
+export const ftue = (step: number, done = step >= 7): SaveData["ftue"] => ({ step, done, v: 2, mark: 0, order: 0, tips: [] });
 /** Чистое поле без заказов: удобно ставить предметы руками. */
 export function empty(seed = 7) {
   const r = game(seed);

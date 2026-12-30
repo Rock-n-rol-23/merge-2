@@ -4,6 +4,13 @@ import { BaseAdapter, warn } from "./base";
 
 const AD_MS = 3000;
 
+/** Подписи демо-рекламы и демо-покупки: в готовой игре их не видно, поэтому они здесь, а не в src/i18n. */
+const TEXT: Record<Lang, { ad: string; close: string; buy: string; get: string; cancel: string }> = {
+  ru: { ad: "Реклама (демо)", close: "Закрыть", buy: "Демо-покупка: деньги не списываются", get: "Получить", cancel: "Отмена" },
+  en: { ad: "Ad (demo)", close: "Close", buy: "Demo purchase: no money is charged", get: "Get", cancel: "Cancel" },
+  pt: { ad: "Anúncio (demo)", close: "Fechar", buy: "Compra de demonstração: nada será cobrado", get: "Receber", cancel: "Cancelar" },
+};
+
 interface Overlay {
   root: HTMLDivElement;
   panel: HTMLDivElement;
@@ -14,9 +21,6 @@ export class StandaloneAdapter extends BaseAdapter {
   readonly id = "standalone" as const;
   private readonly demo: boolean;
   private overlayOpen = false;
-
-  /** Своя страница игры — на русском, английский включают в меню. Аварийный режим площадки берёт язык браузера. */
-  override getLanguage(): Lang { return __PLATFORM__ === "standalone" ? "ru" : super.getLanguage(); }
 
   constructor(options: { demo?: boolean } = {}) {
     super();
@@ -38,10 +42,10 @@ export class StandaloneAdapter extends BaseAdapter {
 
   override showRewarded(_placement: string, give: () => void): Promise<"rewarded" | "closed" | "error"> {
     if (!this.demo || this.overlayOpen) return Promise.resolve("error");
-    const ru = this.getLanguage() === "ru";
+    const text = TEXT[this.getLanguage()];
     return new Promise((resolve) => {
       try {
-        const overlay = this.openOverlay(ru ? "Реклама (демо)" : "Ad (demo)");
+        const overlay = this.openOverlay(text.ad);
         const track = document.createElement("div");
         track.style.cssText = "height:12px;border-radius:6px;background:#ead9bd;overflow:hidden";
         const bar = document.createElement("div");
@@ -56,7 +60,7 @@ export class StandaloneAdapter extends BaseAdapter {
           resolve(result);
           if (result === "rewarded") give();
         };
-        const close = button(ru ? "Закрыть" : "Close", false, () => finish("closed"));
+        const close = button(text.close, false, () => finish("closed"));
         overlay.panel.append(track, close);
         const timer = setTimeout(() => finish("rewarded"), AD_MS);
         // Принудительный расчёт стилей, чтобы переход начался от нуля.
@@ -73,22 +77,20 @@ export class StandaloneAdapter extends BaseAdapter {
   override purchase(productId: string): Promise<PurchaseResult> {
     if (!this.demo) return Promise.resolve({ ok: false, reason: "unsupported" });
     if (this.overlayOpen) return Promise.resolve({ ok: false, reason: "error" });
-    const ru = this.getLanguage() === "ru";
+    const text = TEXT[this.getLanguage()];
     return new Promise((resolve) => {
       try {
-        const overlay = this.openOverlay(
-          ru ? "Демо-покупка: деньги не списываются" : "Demo purchase: no money is charged",
-        );
+        const overlay = this.openOverlay(text.buy);
         const finish = (result: PurchaseResult): void => {
           overlay.remove();
           resolve(result);
         };
-        const get = button(ru ? "Получить" : "Get", true, () => {
+        const get = button(text.get, true, () => {
           const token = `demo-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
           const purchase: Purchase = { productId, token };
           finish({ ok: true, purchase });
         });
-        const cancel = button(ru ? "Отмена" : "Cancel", false, () =>
+        const cancel = button(text.cancel, false, () =>
           finish({ ok: false, reason: "cancelled" }),
         );
         overlay.panel.append(get, cancel);

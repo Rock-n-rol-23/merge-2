@@ -1,6 +1,6 @@
-import { balance as B, isChainItem, type Reward } from "../core/config";
+import { balance as B, isChainItem, parseItem, type Reward } from "../core/config";
 import type { Game } from "../core/game";
-import type { Lang, Product } from "../core/types";
+import { CellState, LANGS, type Lang, type Product } from "../core/types";
 import { fmtTime, getLang, pieceName, t } from "../i18n";
 import { el, holding, icon, item, portrait, tappedAt } from "./dom";
 import { MOOD } from "./hud";
@@ -27,10 +27,14 @@ export interface WinHooks {
   putAway(): void;
   /** Есть ли облако площадки: от этого зависит совет про сохранение. */
   cloud(): boolean;
+  /** Выгрузить отчёт воронки файлом. Кнопки нет, если площадка этого не даёт (нет ?analytics=1). */
+  report?: () => void;
 }
+/** Языки называют себя сами, поэтому в переводы не входят. */
+const LANG_NAME: Record<Lang, string> = { ru: "Русский", en: "English", pt: "Português (BR)" };
 /** Новый уровень: сколько кристаллов и энергии игрок получил на самом деле. */
 export type LevelUp = { level: number; gems: number; energy: number };
-type Kind = "energy" | "shop" | "storage" | "menu" | "book" | "tasks" | "calendar" | "level" | "guide";
+type Kind = "energy" | "shop" | "storage" | "menu" | "book" | "tasks" | "calendar" | "level" | "guide" | "chain";
 
 /** Награда значками: сколько чего и сундук. После финала вместо звезды приходит огонёк, так и показываем. */
 export function rewards(r: Reward, guests = false) {
@@ -64,11 +68,12 @@ export class Windows {
   open(kind: Kind, data?: LevelUp) {
     const views: Record<Kind, () => (Node | null)[]> = {
       energy: () => this.energy(), shop: () => this.shop(), storage: () => this.storage(), menu: () => this.menu(),
-      book: () => this.book(), tasks: () => this.tasks(), calendar: () => this.calendar(), level: () => this.level(data!), guide: () => this.guide(),
+      book: () => this.book(), tasks: () => this.tasks(), calendar: () => this.calendar(), level: () => this.level(data!), guide: () => this.guide(), chain: () => this.chainView(),
     };
     const titles: Record<Kind, () => string> = {
       energy: () => t(this.g.s.wallet.energy < 1 ? "energy.title" : "energy.titleOk"), shop: () => t("shop.title"), storage: () => t("storage.title"),
       menu: () => t("menu.title"), book: () => t("book.title"), tasks: () => t(this.racing ? "menu.tasks" : "tasks.title"), calendar: () => t("calendar.title"), level: () => t("level.title", { n: data?.level ?? 0 }), guide: () => t("guide.title"),
+      chain: () => t(`chain.${parseItem(this.chainOf).chain}`),
     };
     if (!this.kind) this.from = document.activeElement;
     this.kind = kind; this.openedAt = performance.now(); this.touch = false; this.lock.till = 0;
@@ -95,6 +100,9 @@ export class Windows {
     clearInterval(this.timer);
     if (kind === "energy" || kind === "shop" || kind === "tasks") this.timer = window.setInterval(() => this.refresh(), 1000);
   }
+  /** Цепочка предмета: компактное окно с его уровнями. */
+  private chainOf = "tools.1";
+  chain(id: string) { if (!isChainItem(id)) return; this.chainOf = id; this.open("chain"); }
   /** Перерисовать, но не выбивать кнопку или прокрутку из-под пальца: пока её держат, ждём. */
   refresh() {
     clearTimeout(this.later);
@@ -143,7 +151,8 @@ export class Windows {
     const g = this.g, w = g.s.wallet, full = w.energy >= B.energy.cap, left = g.rewardedEnergyLeft(), price = g.energyGemPrice();
     const near = w.energy < 1 ? g.nearOrder() : null;
     const adWhy = !left ? t("energy.adNone") : g.energyFits(B.energy.rewardedAmount) ? "" : t("energy.noRoom");
-    const gemWhy = !g.energyFits(B.energy.gemAmount) ? t("energy.noRoom") : w.gems < price ? t("energy.noGems", { n: price - w.gems }) : "";
+    // Запас почти полон: энергия за кристаллы большей частью пропала бы, поэтому кнопка ждёт. Кристаллы — самое дорогое, что есть у игрока.
+    const gemWhy = g.energyGemGuard() ? t("energy.almostFull") : w.gems < price ? t("energy.noGems", { n: price - w.gems }) : "";
     // На площадке без роликов кнопки ролика нет вовсе.
     const ad = this.h.adsAvailable() ? el("div", { class: "opt" }, this.adBtn("energy", t("energy.ad", { n: B.energy.rewardedAmount }), () => g.rewardedEnergy(true), !!adWhy, "wide"), el("small", {}, adWhy || t("energy.adLeft", { n: left, max: B.energy.rewardedPerDay }))) : null;
     const wait = el("div", { class: "opt" }, this.btn([t(full ? "energy.ok" : "energy.wait")], () => this.close(), ad && !adWhy ? "wide" : "cta wide"));
@@ -157,7 +166,7 @@ export class Windows {
       g.s.ftue.done ? this.packs(["energy1", "energy2"]) : null,
     ];
   }
-  private price(id: string) { return this.h.catalog().find((p) => p.id === id)?.price ?? B.shop.products[id]!.fallback[getLang()]; }
+  private price(id: string) { return this.h.catalog().find((p) => p.id === id)?.price ?? B.shop.products[id]!.fallback[getLang()] ?? B.shop.products[id]!.fallback.en; }
   private packs(ids: string[]) {
     const sold = ids.filter((id) => this.h.canBuy(id));
     return sold.length ? el("div", { class: "packs" }, ...sold.map((id) => this.pack(id))) : null;
@@ -203,7 +212,7 @@ export class Windows {
   }
   private menu() {
     const s = this.g.s.settings, c = this.g.s.collection;
-    const sw = (ic: string, key: string, on: boolean, act: () => void) => el("button", { class: "toggle", role: "switch", "aria-checked": String(on), onclick: () => { act(); this.h.settings(); this.h.sound(); this.refresh(); } }, icon(ic), el("span", { class: "grow" }, t(key)), el("span", { class: on ? "sw on" : "sw" }));
+    const sw = (ic: string, key: string, on: boolean, act: () => void) => el("button", { class: "toggle", role: "switch", "aria-checked": String(on), onclick: () => { act(); this.h.settings(); this.h.sound(); this.refresh(); } }, icon(ic), el("span", { class: "grow" }, t(key), el("small", { class: "state" }, t(on ? "menu.on" : "menu.off"))), el("span", { class: on ? "sw on" : "sw" }));
     const link = (kind: Kind, ic: string, dot: boolean) => el("button", { class: "tile", onclick: () => { this.h.sound(); this.open(kind); } }, icon(ic, "mid"), el("span", {}, t(`menu.${kind}`)), dot && el("i", { class: "dot" }));
     const L = getLang();
     return [
@@ -211,7 +220,8 @@ export class Windows {
       el("div", { class: "tiles" }, link("book", "book", c.found.length > c.claimed.length || this.g.albumChains().length > 0 || this.g.albumReady()), link("tasks", "tasks", this.g.racePhase() === "over"), link("calendar", "calendar", this.g.calendarReady())),
       sw("music", "menu.music", s.music, () => { s.music = !s.music; }), sw("sound", "menu.sfx", s.sfx, () => { s.sfx = !s.sfx; }),
       sw("clock", "menu.motion", !!s.reducedMotion, () => { s.reducedMotion = !s.reducedMotion; }),
-      el("div", { class: "toggle" }, el("span", { class: "grow" }, t("menu.lang")), ...(["ru", "en"] as const).map((l) => el("button", { class: L === l ? "lang on" : "lang", "aria-pressed": String(L === l), onclick: () => { this.h.setLang(l); this.refresh(); } }, l === "ru" ? "Русский" : "English"))),
+      el("div", { class: "toggle langs" }, el("span", { class: "grow" }, t("menu.lang")), el("span", { class: "pick" }, ...LANGS.map((l) => el("button", { class: L === l ? "lang on" : "lang", lang: l, "aria-pressed": String(L === l), onclick: () => { this.h.setLang(l); this.refresh(); } }, LANG_NAME[l])))),
+      this.h.report ? this.btn([icon("tasks"), t("menu.export")], () => this.h.report!(), "wide report") : null,
       this.btn([t("menu.resume")], () => this.close(), "cta wide"),
     ];
   }
@@ -287,6 +297,7 @@ export class Windows {
       box("full", [icon("storage", "one"), icon("coin")], { s: B.undoSec }),
       box("energy", [icon("energy", "one"), item("giftbox")], { n: B.dailyBox.energy ?? 0 }),
       box("rest", [icon("clock", "one")]),
+      box("beam", [icon("lights", "one"), item("web")], { n: B.lighthouseBeam.threshold }),
       this.g.s.ftue.done ? null : el("p", { class: "dim" }, t("guide.later")),
       el("h3", {}, t("guide.extra")),
       box("chests", [item("chest:wood"), item("chest:gold"), item("coins.3"), item("gems.2")], { m: B.chests.gold!.openSec / 60 }),
@@ -296,6 +307,30 @@ export class Windows {
       box("guests", [icon("lights", "one")]),
       this.h.cloud() ? null : box("save", [icon("check", "one")]),
       this.btn([t("guide.play")], () => this.close(), "cta wide"))];
+  }
+  /**
+   * Цепочка предмета одной полоской: ящик, из которого она идёт, и все уровни по порядку. Обведены тот, что уже есть у
+   * игрока (самый старший на открытом поле), и те, что просят заказы. Ещё не найденные уровни — силуэтами, как в коллекции;
+   * нужный заказу виден всегда.
+   */
+  private chainView() {
+    const g = this.g, { chain, level } = parseItem(this.chainOf), cfg = B.chains[chain]!, found = g.s.collection.found;
+    const of = (id: string) => (isChainItem(id) ? parseItem(id) : null);
+    const asked = new Set(g.s.orders.flatMap((o) => o.items).filter((id) => of(id)?.chain === chain).map((id) => parseItem(id).level));
+    const have = Math.max(0, ...g.s.board.filter((c) => c.s === CellState.Open && c.p && !c.p.bubbleUntil && of(c.p.id)?.chain === chain).map((c) => parseItem(c.p!.id).level));
+    const gens = Object.entries(B.generators).filter(([, gen]) => gen.drops.some((d) => of(d.item)?.chain === chain)).map(([id]) => id);
+    const key = (cls: string, text: string) => el("span", { class: `key ${cls}` }, el("i", { "aria-hidden": "true" }), text);
+    return [el("div", { class: "chainrow", role: "list" },
+      ...gens.map((id) => el("span", { class: "step gen", role: "listitem", "aria-label": t(`gen.${id}`) }, item(`gen:${id}`))),
+      gens.length ? el("i", { class: "arrow", "aria-hidden": "true" }, "›") : null,
+      ...Array.from({ length: cfg.levels }, (_, k) => {
+        const n = k + 1, id = `${chain}.${n}`, need = asked.has(n), mine = n === have, known = found.includes(id) || need || mine || n === level;
+        const say = [known ? pieceName(id) : t("book.unknown"), t("card.level", { n }), mine && t("chain.have"), need && t("chain.need")].filter(Boolean).join(", ");
+        return el("span", { class: ["step", !known && "unknown", need && "need", mine && "mine", n === level && "cur"].filter(Boolean).join(" "), role: "listitem", "aria-label": say }, item(id), el("b", { "aria-hidden": "true" }, String(n)));
+      })),
+      have || asked.size ? el("p", { class: "legend" }, have ? key("mine", t("chain.have")) : null, asked.size ? key("need", t("chain.need")) : null) : null,
+      el("p", { class: "dim center" }, [`${pieceName(this.chainOf)} — ${t("card.level", { n: level })}`, gens.length ? t("chain.from", { name: gens.map((id) => t(`gen.${id}`)).join(", ") }) : ""].filter(Boolean).join(" · ")),
+      this.btn([t("energy.ok")], () => this.close(), "cta wide")];
   }
   private level(d: LevelUp) {
     return [el("div", { class: "hero" }, icon("star", "big pop"), el("b", { class: "huge" }, String(d.level)), el("p", {}, t("level.full")), el("span", { class: "rws" }, d.energy > 0 && el("span", { class: "rw" }, icon("energy"), `+${d.energy}`), el("span", { class: "rw" }, icon("gem"), `+${d.gems}`))), this.btn([t("level.claim")], () => this.close(), "cta wide")];
@@ -348,5 +383,10 @@ export function itemCard(g: Game, i: number, act: { do(name: string, e: Event): 
   if (undo) btns.push(el("button", { class: "mini undo", "aria-label": t("card.undo"), onclick: (e) => act.do("undo", e) }, icon("back")));
   else if (act.gap) btns.push(el("span", { class: "gap" }));
   const tight = p.readyAt || p.bubbleUntil || p.opensAt;
-  return [item(p.id, "pic"), el("span", { class: tight ? slot ? "grow txt tight short" : "grow txt tight" : web ? "grow txt free" : "grow txt" }, el("b", {}, ...name.split(" ").flatMap((w, k) => [k ? " " : null, el("span", {}, w)])), el("small", {}, sub)), el("span", { class: "btns" }, ...btns)];
+  const cls = tight ? slot ? "grow txt tight short" : "grow txt tight" : web ? "grow txt free" : "grow txt", words = name.split(" ").flatMap((w, k) => [k ? " " : null, el("span", {}, w)]);
+  // У предмета цепочки название — кнопка: значок «i» рядом с уровнем открывает всю цепочку. Вопрос про продажу кнопкой не делаем.
+  const info = isChainItem(p.id) && !web && !(act.ask && name !== pieceName(p.id));
+  const txt = info ? el("button", { class: `${cls} info`, "aria-label": `${t("card.info")}: ${name}`, onclick: (e) => act.do("info", e) }, el("b", {}, ...words), el("small", {}, sub, el("i", { class: "i", "aria-hidden": "true" }, "i")))
+    : el("span", { class: cls }, el("b", {}, ...words), el("small", {}, sub));
+  return [item(p.id, "pic"), txt, el("span", { class: "btns" }, ...btns)];
 }

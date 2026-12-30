@@ -1,6 +1,6 @@
 import { TASKS, balance as B, isChainItem, isChest, isGenerator, isKnownPiece } from "./config";
-import { SAVE_VERSION, createSave, dayKey } from "./game";
-import { CELLS, CellState, type Cell, type CharacterId, type DailyTaskState, type Difficulty, type Order, type Piece, type Purchase, type RaceRival, type SaveData, type ShopOffer } from "./types";
+import { FTUE_V, SAVE_VERSION, createSave, dayKey } from "./game";
+import { CELLS, CellState, FTUE_STEPS, LANGS, type Cell, type CharacterId, type DailyTaskState, type Difficulty, type Order, type Piece, type Purchase, type RaceRival, type SaveData, type ShopOffer } from "./types";
 
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
 const num = (x: unknown, def: number, min = 0, max = 1e9) =>
@@ -118,13 +118,15 @@ export function sanitizeSave(raw: unknown, now: number): SaveData | null {
     const src = raw[k];
     if (isObj(src)) Object.assign(s[k], pickKnown(src, d[k] as unknown as Record<string, unknown>, k === "settings"));
   }
+  const old: Record<string, unknown> = { ...(isObj(raw.stats) ? raw.stats : {}), ftueV: isObj(raw.ftue) ? raw.ftue.v : undefined };
   // Обучение кончается вторым ремонтом. С испорченной отметкой оно шло бы вечно: без лавки, гонок и срочных заказов.
   // Кто ни разу не нажал на ящик с инструментами, доучивается: подсказка про ящик ему ещё нужна.
   // Шаг дальше последнего — тоже порча: настоящий шаг правила посчитают сами после первого же действия.
-  if (s.manor.done.length >= 2 && s.stats.taps > 0) s.ftue.done = true;
-  if (!s.ftue.done && s.ftue.step > 6) s.ftue.step = 0;
+  if (s.manor.done.length >= 2 && s.stats.taps > 0 && (old.ftueV !== FTUE_V || s.ftue.step >= FTUE_STEPS)) s.ftue.done = true;
+  ftue(s, isObj(raw.ftue) ? raw.ftue : {});
+  const beam = isObj(raw.beam) ? raw.beam : {};
+  s.beam = { charge: int(beam.charge, 0, 0, B.lighthouseBeam.threshold), shots: int(beam.shots, 0) };
   // Сохранение старше счётчиков паутины и ящиков: после обучения первое открытие края уже было, акцент не повторяем.
-  const old = isObj(raw.stats) ? raw.stats : {};
   if (s.ftue.done) for (const k of ["webs", "crates"] as const) if (typeof old[k] !== "number") s.stats[k] = 1;
   s.purchases.log = (s.purchases.log as unknown[]).filter((x): x is Purchase & Record<string, unknown> =>
     isObj(x) && typeof x.token === "string" && typeof x.productId === "string" && !!B.shop.products[x.productId])
@@ -198,9 +200,34 @@ function pickKnown(src: Record<string, unknown>, def: Record<string, unknown>, e
   for (const [k, v] of Object.entries(src)) {
     if (k in def) {
       if (typeof v === typeof def[k] && Array.isArray(v) === Array.isArray(def[k]) && !(typeof v === "number" && !Number.isFinite(v))) out[k] = typeof v === "number" ? Math.max(0, Math.floor(v)) : v;
-    } else if (extra && ((k === "lang" && (v === "ru" || v === "en")) || (k === "reducedMotion" && typeof v === "boolean"))) out[k] = v;
+    } else if (extra && ((k === "lang" && (LANGS as readonly unknown[]).includes(v)) || (k === "reducedMotion" && typeof v === "boolean"))) out[k] = v;
   }
   return out;
+}
+
+/**
+ * Шаги обучения. Сохранение до версии 0.3 считало их иначе (0–2 слияния, 3 ящик, 4 заказ, 5–6 ремонты), поэтому
+ * его шаг пересчитывается по тому, что игрок уже сделал: никто не проходит заново то, что прошёл, и никто не
+ * перескакивает урок, которого не видел. Отметки шага — в пределах того, что бывает.
+ */
+function ftue(s: SaveData, raw: Record<string, unknown>) {
+  const f = s.ftue, st = s.stats, fresh = raw.v === FTUE_V;
+  f.tips = strings(raw.tips).slice(0, 16);
+  f.v = FTUE_V;
+  if (f.done) { f.step = FTUE_STEPS; f.mark = f.order = 0; return; }
+  if (!fresh) {
+    const made = B.ftue.orders[0]!.items.every((id) => s.collection.found.includes(id));
+    f.step = s.manor.done.length >= 1 ? 4 : st.orders >= 1 ? 3 : made ? 2 : st.merges >= 1 ? 1 : 0;
+    // Ящик с энергией прежняя версия уже объясняла: кто нажимал на него после первого ремонта, этот шаг прошёл.
+    if (f.step === 4 && st.taps >= B.ftue.genTaps) f.step = 5;
+    f.mark = f.step === 4 ? st.taps : f.step === 5 ? st.webs + st.crates : 0;
+    f.order = 0;
+    return;
+  }
+  // Шаг дальше последнего — порча: настоящий шаг правила посчитают сами после первого же действия.
+  if (f.step >= FTUE_STEPS) f.step = 0;
+  f.mark = f.step === 4 ? Math.min(f.mark, st.taps) : f.step === 5 ? Math.min(f.mark, st.webs + st.crates) : 0;
+  if (!s.orders.some((o) => o.id === f.order)) f.order = 0;
 }
 
 /** Оплаченное не пропадает: чего в победившей копии нет, то доначисляем. */

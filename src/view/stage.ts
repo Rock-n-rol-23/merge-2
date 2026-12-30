@@ -15,6 +15,17 @@ export class Atlas {
   static async load(name: string): Promise<Atlas> {
     // Список и картинка обязаны быть из одной сборки, а браузер держит прежние файлы ещё минут десять: в адресе версия игры.
     const at = (file: string) => ASSET(`atlas/${file}?v=${__VERSION__}`), json = (await (await fetch(at(`${name}.json`))).json()) as AtlasJson;
+    // Картинка атласа нужна и холсту, и значкам в DOM. Качаем её один раз и отдаём обоим из памяти:
+    // по адресу файла браузер сходил бы за ней дважды — для Pixi и для фона значков.
+    if ("createImageBitmap" in window) for (const file of [json.image, json.fallback]) {
+      try {
+        const r = await fetch(at(file));
+        if (!r.ok) throw new Error(`${r.status} ${file}`);
+        const blob = await r.blob(), resource = await createImageBitmap(blob);
+        const base = new Texture({ source: new ImageSource({ resource, alphaMode: "premultiply-alpha-on-upload", autoGenerateMipmaps: true, scaleMode: "linear" }), label: file });
+        return new Atlas(json, base, URL.createObjectURL(blob));
+      } catch { /* WebP не открылся — берём запасной PNG; не открылся и он — прежний способ ниже */ }
+    }
     let url = at(json.image), base: Texture;
     try { base = await loadTexture(url); } catch { url = at(json.fallback); base = await loadTexture(url); }
     return new Atlas(json, base, url);

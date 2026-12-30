@@ -10,6 +10,8 @@ import { ease, lerp, tween, type Tween } from "./tween";
 type Layout = { x: number; y: number; cell: number; pad: number; w: number; h: number };
 /** Обучение: всё закрытое на VEIL ближе к цвету поля, чтобы взгляд держался на центре; потом контраст возвращается за VEIL_OUT_MS. */
 const VEIL = 0.22, VEIL_OUT_MS = 350, VEIL_WAIT_MS = 420, SAND = 0xd3bb95;
+/** Сколько шагов обучения вуаль лежит: до урока про паутину. */
+const VEIL_STEPS = 5;
 /** Первое открытие края: один тёплый свет под предметом, столько длится и настолько ярок. */
 const REVEAL_MS = 450, REVEAL_ALPHA = 0.8;
 /** Отклик предмета: сжатие при нажатии, возврат с мягким отскоком, отметка клетки, куда нельзя, и сближение пары в подсказке. */
@@ -62,6 +64,8 @@ export interface BoardHooks {
   dropOutside(i: number): boolean;
   busy(): boolean;
   pick(): void; put(): void; back(): void;
+  /** Луч маяка: вспыхнул фонарь (shine) и луч дошёл до клетки (web, crate или up — что он там сделал). */
+  beam?(what: "shine" | "web" | "crate" | "up" | "done"): void;
 }
 
 export class BoardView {
@@ -85,6 +89,25 @@ export class BoardView {
   /** Отметка «сюда нельзя» лежит над ящиками и вуалью, иначе на закрытой клетке её не видно. */
   private deny = new Graphics();
   private denyTween?: Tween;
+  /** Шкала луча маяка на верхней кромке поля: фонарь, свет за ним и деления по числу слияний. */
+  private gauge = new Graphics();
+  private lamp: Sprite; private lampGlow: Sprite;
+  private lampTween?: Tween;
+  /** Заряд на шкале: деление загорается, когда искра долетела, поэтому он отстаёт от заряда в игре. */
+  private charge = 0;
+  /** Искры и луч идут по очереди: луч ждёт последнюю искру. */
+  private beamLine: Promise<void> = Promise.resolve();
+  /** Клетки, которые луч уже открыл в игре, а на экране ещё нет: ящик или паутина ждут, пока он дойдёт. */
+  private beamHold = new Map<number, "web" | "crate">();
+  /** Предмет, который луч улучшит: прежний вид стоит на месте, новый (по номеру фишки) спрятан до луча. */
+  private rising = new Map<number, PieceView>();
+  /** Раскладка сменилась: анимации, начатые до неё, своё уже не дорисовывают. */
+  private epoch = 0;
+  /** Сколько раз луч дошёл до клетки: для проверок. */
+  beams = 0;
+  /** Выстрел луча ждёт своей очереди или летит. */
+  private flying = 0;
+  get beaming() { return this.flying > 0; }
   /** Сколько раз поле подчеркнуло первое открытие края. */
   reveals = 0;
   private views = new Map<number, PieceView>();
@@ -103,7 +126,10 @@ export class BoardView {
     this.halo = st.sprite(st.ring, 10); this.halo.tint = 0xf2b84b; this.halo.visible = false;
     this.hand = st.sprite(st.items.tex("hand"), 10); this.hand.visible = false; this.hand.anchor.set(0.22, 0.12);
     this.light = st.sprite(st.soft, 10); this.light.tint = 0xfff3d0; this.light.visible = false;
-    this.root.addChild(this.tiles, this.light, this.locks, this.marks, this.halo, this.glows, this.pieces, this.over, this.veil, this.deny, this.held);
+    this.lampGlow = st.sprite(st.soft, 10); this.lampGlow.tint = 0xffd873; this.lampGlow.alpha = 0;
+    this.lamp = st.sprite(st.ui.tex("lights"), 10);
+    this.charge = g.s.beam.charge;
+    this.root.addChild(this.tiles, this.light, this.locks, this.marks, this.halo, this.glows, this.pieces, this.over, this.veil, this.deny, this.gauge, this.lampGlow, this.lamp, this.held);
     st.board.addChild(this.root);
     st.fx.addChild(this.hand);
     hit.addEventListener("pointerdown", this.down);
@@ -124,8 +150,14 @@ export class BoardView {
     for (const v of this.views.values()) { this.stop(v); v.destroy({ children: true }); }
     this.views.clear();
     this.covers.forEach((c) => c.destroy()); this.covers.clear();
+    // Луч в пути дорисовывать не на чем: поле сразу встаёт таким, как в игре.
+    this.epoch++; this.beamHold.clear();
+    for (const v of this.rising.values()) v.destroy({ children: true });
+    this.rising.clear();
+    this.charge = this.g.s.beam.charge; this.lampTween?.cancel(); this.lamp.scale.set(1);
     this.tileKey = "";
     this.sync();
+    this.drawBeam();
   }
   /** Центр клетки в координатах поля. */
   private at(i: number): Pt { const { cell, pad } = this.L; return { x: pad + (i % COLS + 0.5) * cell, y: pad + (Math.floor(i / COLS) + 0.5) * cell }; }
@@ -145,26 +177,27 @@ export class BoardView {
     this.drawTiles();
     this.drawVeil();
     this.g.s.board.forEach((c, i) => {
-      const cover = this.covers.get(i);
-      const want = c.s === CellState.Crate ? "crate" : c.s === CellState.Web ? "web" : "";
+      const cover = this.covers.get(i), held = this.beamHold.get(i);
+      const want = held ?? (c.s === CellState.Crate ? "crate" : c.s === CellState.Web ? "web" : "");
       if (cover && cover.label !== want) { cover.destroy(); this.covers.delete(i); }
       if (want && !this.covers.has(i)) {
         const s = this.st.sprite(this.st.items.tex(want), cell * (want === "crate" ? 0.96 : 1)); s.label = want;
         const p = this.at(i); s.position.set(p.x, p.y); this.over.addChild(s); this.covers.set(i, s);
       }
-      if (!c.p || c.s === CellState.Locked || c.s === CellState.Crate) return;
+      if (!c.p || c.s === CellState.Locked || c.s === CellState.Crate || held === "crate") return;
       seen.add(c.p.uid);
       let v = this.views.get(c.p.uid);
-      if (!v) { v = this.create(c.p, i); }
+      if (!v) { v = this.create(c.p, i); if (this.rising.has(c.p.uid)) v.visible = false; }
       if (v.index !== i) {
         const p = this.at(i);
         if (v.index >= 0 && this.drag?.v !== v) this.glide(v, p, 150); else if (this.drag?.v !== v) v.position.set(p.x, p.y);
         v.index = i;
       }
-      v.icon.tint = c.s === CellState.Web ? 0x9d958c : v.piece.readyAt || (v.piece.opensAt ?? 0) > this.g.now ? 0xa39c94 : 0xffffff;
-      v.shadow.visible = c.s !== CellState.Web;
-      if (v.glow) v.glow.visible = c.s === CellState.Open && !v.piece.bubbleUntil; // под паутиной и в пузыре предмет ещё не ваш
-      v.icon.alpha = c.s === CellState.Web ? 0.72 : 1;
+      const web = c.s === CellState.Web || held === "web";
+      v.icon.tint = web ? 0x9d958c : v.piece.readyAt || (v.piece.opensAt ?? 0) > this.g.now ? 0xa39c94 : 0xffffff;
+      v.shadow.visible = !web;
+      if (v.glow) v.glow.visible = c.s === CellState.Open && !web && !v.piece.bubbleUntil; // под паутиной и в пузыре предмет ещё не ваш
+      v.icon.alpha = web ? 0.72 : 1;
     });
     for (const [uid, v] of this.views) if (!seen.has(uid)) { this.views.delete(uid); this.stop(v); v.destroy({ children: true }); }
     this.drawMarks();
@@ -237,7 +270,8 @@ export class BoardView {
    * Обучение кончилось — контраст возвращается плавно и только когда поле на экране, иначе игрок этого не увидит.
    */
   private drawVeil() {
-    const { cell, pad } = this.L, b = this.g.s.board, on = !this.g.s.ftue.done, v = this.veil;
+    // С урока про паутину вуали нет: приглушать то, чему учим, незачем.
+    const { cell, pad } = this.L, b = this.g.s.board, f = this.g.s.ftue, on = !f.done && f.step < VEIL_STEPS, v = this.veil;
     if (on || this.calm === null) { this.calmTween?.cancel(); this.calm = on; v.alpha = on ? VEIL : 0; v.visible = on; }
     else if (this.calm && this.st.board.visible) {
       this.calm = false;
@@ -373,8 +407,89 @@ export class BoardView {
         if (v && e.state === "ready") this.fx.flash(this.global(e.index), cell, 0xc9f0cf);
         break;
       }
+      case "beam": {
+        if (e.phase === "charge") {
+          // Искра летит от слияния в фонарь; деление загорается, когда она долетела.
+          const at = this.epoch, charge = e.charge;
+          this.beamLine = Promise.all([this.beamLine, this.fx.spark(this.global(e.from), this.beamAt(), cell * 0.36, 90)]).then(() => {
+            if (at !== this.epoch) return;
+            // Луч уже выстрелил этим же слиянием — шкала покажет полный заряд до самого выстрела.
+            this.charge = charge; this.blink();
+          });
+          break;
+        }
+        // Игра клетку уже открыла, а на экране её откроет луч: ящик, паутина или прежний предмет ждут его.
+        if (e.how === "up") { const old = [...this.views.values()].find((v) => v.index === e.index); if (old && e.piece) { this.views.delete(old.piece.uid); this.stop(old); this.rising.set(e.piece.uid, old); } }
+        else this.beamHold.set(e.index, e.how);
+        const at = this.epoch, over = () => { this.flying--; this.hooks.beam?.("done"); };
+        // Выстрел в пути, пока не погас луч: в это время рука обучения ждёт. Луч погас (или дорисовывать его стало не на
+        // чем — экран повернули) — теперь о нём можно сказать, не закрывая его самого.
+        this.flying++;
+        this.beamLine = this.beamLine.then(() => (at === this.epoch ? this.shoot(e.index, e.how, e.piece?.uid ?? -1) : undefined)).then(over, over);
+        break;
+      }
       case "swap": case "move": case "reject": break;
     }
+  }
+
+  // ───────── луч маяка ─────────
+
+  /** Где лежит шкала: фонарь на границе клеток, чтобы закрывать только их углы; у края экрана (телефон на боку) опускается. */
+  private beamBox() {
+    const { cell, pad, y } = this.L, h = Math.round(Math.max(8, Math.min(14, cell * 0.2))), lamp = Math.round(Math.max(20, Math.min(32, cell * 0.44)));
+    const x = pad + cell * 2, w = cell * 3, cy = Math.max((pad - 4.5) / 2, 1 - y + h / 2);
+    return { x, w, cy, h, lamp, ly: Math.max(cy + lamp * 0.14, 1 - y + lamp / 2) };
+  }
+  /** Фонарь маяка в координатах фрейма: сюда летят искры, отсюда идёт луч. */
+  beamAt(): Pt { const b = this.beamBox(); return { x: this.L.x + b.x, y: this.L.y + b.ly }; }
+  /** Вся шкала в координатах фрейма: для подсветки и проверок. */
+  beamRect() { const b = this.beamBox(); return { x: this.L.x + b.x - b.lamp / 2, y: this.L.y + b.ly - b.lamp / 2, w: b.w + b.lamp / 2, h: b.lamp }; }
+  /** Заряд, который показывает шкала. */
+  get beamShown() { return this.charge; }
+  private drawBeam() {
+    const g = this.gauge.clear(), { x, w, cy, h, lamp, ly } = this.beamBox(), n = this.g.beamNeed, k = Math.min(1, this.charge / n);
+    const x0 = x + lamp * 0.34, seg = (w - lamp * 0.34 - 3) / n;
+    g.roundRect(x, cy - h / 2, w, h, h / 2).fill(0x4a3326).stroke({ width: 1.5, color: 0xc99a63 });
+    for (let i = 0; i < n; i++) g.roundRect(x0 + i * seg + 1, cy - h / 2 + 2.5, seg - 2, h - 5, (h - 5) / 2).fill(i < this.charge ? 0xffc94a : 0x7a5a3f);
+    this.lamp.position.set(x, ly); this.lamp.width = this.lamp.height = lamp;
+    // Чем полнее шкала, тем ярче свет за фонарём.
+    this.lampGlow.position.set(x, ly); this.lampGlow.width = this.lampGlow.height = lamp * (1.5 + k); this.lampGlow.alpha = this.charge ? 0.3 + 0.5 * k : 0;
+    this.st.touch();
+  }
+  /** Искра долетела: фонарь коротко отзывается. */
+  private blink() {
+    this.lampTween?.cancel(); this.drawBeam(); // размер фонаря снова обычный: прежний отклик мог не закончиться
+    if (this.st.reduced) return;
+    const base = this.lamp.scale.x;
+    this.lampTween = tween(200, (k) => this.lamp.scale.set(base * (1 + 0.16 * Math.sin(Math.PI * k))), ease.linear);
+  }
+  /** Выстрел: фонарь вспыхивает, луч идёт к клетке, и только когда он дошёл, паутина или ящик исчезают, а предмет становится лучше. */
+  private shoot(i: number, how: "web" | "crate" | "up", uid: number): Promise<void> {
+    const cell = this.L.cell, at = this.epoch;
+    this.charge = this.g.beamNeed; this.drawBeam();
+    this.hooks.beam?.("shine");
+    this.fx.flash(this.beamAt(), cell * 0.9, 0xffe2a0);
+    return this.fx.beam(this.beamAt(), this.global(i), cell, () => {
+      if (at !== this.epoch) return;
+      this.beams++;
+      this.charge = this.g.s.beam.charge; this.drawBeam();
+      if (this.beamHold.delete(i)) {
+        const c = this.covers.get(i); if (c) { c.destroy(); this.covers.delete(i); }
+        if (how === "crate") this.fx.chips(this.global(i), cell);
+      }
+      this.rise(uid);
+      this.hooks.beam?.(how);
+      this.sync();
+    });
+  }
+  /** Луч дошёл до предмета: прежний уходит, улучшенный появляется на его месте. */
+  private rise(uid: number) {
+    const old = this.rising.get(uid); if (!old) return;
+    this.rising.delete(uid); old.destroy({ children: true });
+    const v = this.views.get(uid); if (!v) return;
+    v.visible = true;
+    if (this.st.reduced) return;
+    v.move?.cancel(); v.move = tween(170, (k) => v.body.scale.set(k), ease.pop);
   }
   private chestAt: Pt | null = null;
   private revealed = false;
@@ -412,6 +527,7 @@ export class BoardView {
     this.stopHint(); this.stopHand();
     if (!c || c.s === CellState.Locked || c.s === CellState.Crate || !c.p) { this.select(-1); if (c && c.s !== CellState.Open) this.hooks.select(i); return; }
     if (c.s === CellState.Web) { this.select(-1); this.hooks.select(i); return; }
+    this.rise(c.p.uid); // луч до предмета ещё не дошёл, а игрок его уже берёт
     const v = this.views.get(c.p.uid);
     if (!v) return;
     this.hit.setPointerCapture(e.pointerId);
@@ -575,7 +691,9 @@ export class BoardView {
     run();
   }
   get handShown() { return this.hand.visible; }
-  stopHand() { const t = this.handTween; this.handTween = undefined; t?.cancel(); this.hand.visible = false; this.st.touch(); }
+  /** Рука ушла: вместе с ней уходит подсветка шага. */
+  handGone: () => void = () => {};
+  stopHand() { const t = this.handTween; this.handTween = undefined; t?.cancel(); if (this.hand.visible) this.handGone(); this.hand.visible = false; this.st.touch(); }
 }
 
 /** Связные части зоны (по сторонам клеток). */

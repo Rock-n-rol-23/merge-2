@@ -5,6 +5,9 @@ const read = (p) => JSON.parse(readFileSync(new URL(`../src/${p}`, import.meta.u
 const b = read("config/balance.json"), story = read("config/story.json"), regions = safe("config/zone-regions.json");
 const ru = { ...read("i18n/content.ru.json"), ...(safe("i18n/ui.ru.json") ?? {}) };
 const en = { ...read("i18n/content.en.json"), ...(safe("i18n/ui.en.json") ?? {}) };
+const pt = { ...read("i18n/content.pt.json"), ...(safe("i18n/ui.pt.json") ?? {}) };
+/** Все языки игры: ключи у них одни и те же. */
+const langs = { ru, en, pt };
 function safe(p) { try { return read(p); } catch (e) { if (e.code === "ENOENT") return null; throw e; } }
 const errors = [];
 const need = (ok, msg) => { if (!ok) errors.push(msg); };
@@ -71,6 +74,27 @@ for (const [id, g] of Object.entries(b.generators)) {
 for (const [id, c] of Object.entries(b.chests)) c.table.forEach((d) => need(known(d.item), `сундук ${id}: нет предмета ${d.item}`));
 [...b.board.webItems, ...b.board.crateItems, b.bubble.popItem, ...b.ftue.orders.flatMap((o) => o.items)].forEach((i) => need(known(i), `нет предмета ${i}`));
 need(Math.abs(Object.values(b.orders.mix).reduce((a, x) => a + x, 0) - 1) < 1e-6, "orders.mix: сумма не 1");
+// Обучение: шаги идут по очереди, поэтому поле и заказы первых минут заданы числом, а не случаем.
+{
+  const cellAt = ([x, y]) => b.board.map[y]?.[x], spot = (x) => Array.isArray(x.at) && x.at.length === 2;
+  const first = b.ftue.orders[0], nails = b.board.start.filter((x) => x.id === "tools.1").length, [, want] = /^tools\.(\d+)$/.exec(first?.items[0] ?? "") ?? [];
+  need(Number.isInteger(b.ftue.genTaps) && b.ftue.genTaps >= 1 && b.ftue.genTaps <= 5, "ftue.genTaps: от 1 до 5 нажатий на ящик");
+  b.ftue.orders.forEach((o, i) => need(o.step === undefined || (Number.isInteger(o.step) && o.step >= 2 && o.step <= 7), `ftue.orders[${i}].step: шаг от 2 до 7`));
+  need(first && first.step === undefined, "ftue.orders: первый заказ стоит на панели с самого начала (без step)");
+  need(b.ftue.orders.every((o, i, a) => !i || (o.step ?? 1) >= (a[i - 1].step ?? 1)), "ftue.orders: заказы идут в порядке шагов");
+  // Первый заказ собирается из стартовых предметов без ящика, и после него остаётся пара для урока про паутину.
+  need(want && nails >= 2 ** (want - 1) + 1, `board.start: гвоздей ${nails}, а на «${first?.items[0]}» и урок про паутину нужно ${2 ** ((want ?? 1) - 1) + 1}`);
+  need(Array.isArray(b.board.preset) && b.board.preset.length >= 1, "board.preset: нужен хотя бы один предмет под паутиной для урока");
+  for (const x of b.board.preset ?? []) { need(spot(x) && cellAt(x.at) === "w", `board.preset: клетка ${x.at} — не паутина`); need(known(x.id), `board.preset: нет предмета ${x.id}`); }
+  need((b.board.preset ?? []).some((x) => x.id === "tools.1"), "board.preset: под паутиной нужен гвоздь — пара к тому, что остался после первого заказа");
+  for (const x of b.board.start) need(spot(x) && cellAt(x.at) === ".", `board.start: клетка ${x.at} закрыта`);
+  const beam = b.lighthouseBeam;
+  need(beam && Number.isInteger(beam.chargePerMerge) && beam.chargePerMerge >= 1, "lighthouseBeam.chargePerMerge: целое от 1");
+  need(beam && Number.isInteger(beam.threshold) && beam.threshold >= beam.chargePerMerge && beam.threshold <= 20, "lighthouseBeam.threshold: от chargePerMerge до 20 (шкала рисует столько делений)");
+  need(beam && Number.isInteger(beam.firstAfterStep) && beam.firstAfterStep >= 0 && beam.firstAfterStep <= 7, "lighthouseBeam.firstAfterStep: шаг обучения от 0 до 7");
+  need(Number.isInteger(b.energy.gemGuard) && b.energy.gemGuard > 0 && b.energy.gemGuard <= b.energy.cap, "energy.gemGuard: от 1 до energy.cap");
+  need(Number.isInteger(b.tips?.storageFree) && b.tips.storageFree >= 0 && b.tips.storageFree < 10, "tips.storageFree: от 0 до 9 свободных клеток");
+}
 need(b.storage.start + b.storage.coinPrices.length + b.storage.gemPrices.length === b.storage.max, "storage: цен не столько, сколько ячеек");
 const tasks = b.chapters.flatMap((c) => c.zones.flatMap((z) => z.tasks.map(([t]) => `${z.id}.${t}`)));
 need(new Set(tasks).size === tasks.length, "повтор задачи ремонта");
@@ -136,10 +160,18 @@ b.race.rivals.forEach((r) => keys.push(`race.rival.${r}`));
 [...daily, ...Object.values(b.dailyTasks.afterFinale).map((d) => d.id)].forEach((d) => keys.push(`tasks.${d}`));
 b.chapters.forEach((c) => { keys.push(`chapter.${c.id}.title`, `chapter.${c.id}.cliff`); c.zones.forEach((z) => keys.push(`zone.${z.id}`)); });
 for (const [s, lines] of Object.entries(story.scenes)) lines.forEach((l, i) => { keys.push(`story.${s}.${i}`, `char.${l.who}`); });
-for (const k of keys) { need(ru[k], `ru: нет ключа ${k}`); need(en[k], `en: нет ключа ${k}`); }
-for (const k of Object.keys(ru)) need(k in en, `en: нет ключа ${k}`);
-for (const k of Object.keys(en)) need(k in ru, `ru: нет ключа ${k}`);
-for (const d of [ru, en]) for (const [k, v] of Object.entries(d)) if (k.startsWith("story.")) need([...v].length <= 90, `${k}: длиннее 90 знаков`);
+const slots = (v) => [...String(v).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(",");
+for (const [l, d] of Object.entries(langs)) {
+  for (const k of keys) need(d[k], `${l}: нет ключа ${k}`);
+  // Ключи у всех языков одни, пустых строк нет, и подстановки ({n}, {name}) те же, что в русской строке.
+  for (const k of Object.keys(ru)) need(k in d, `${l}: нет ключа ${k}`);
+  for (const [k, v] of Object.entries(d)) {
+    need(k in ru, `ru: нет ключа ${k} (есть в ${l})`);
+    need(typeof v === "string" && v.trim() !== "", `${l}: пустая строка ${k}`);
+    if (k in ru) need(slots(v) === slots(ru[k]), `${l}: в строке ${k} подстановки {${slots(v)}}, а в русской {${slots(ru[k])}}`);
+    if (k.startsWith("story.")) need([...v].length <= 90, `${l}: ${k} длиннее 90 знаков`);
+  }
+}
 if (regions) for (const t of tasks) { const [z, o] = t.split("."); const r = regions[z]?.[o]; need(r && [r, ...(r.also ?? [])].every((q) => [q.x, q.y, q.rx, q.ry].every((v) => v >= 0 && v <= 1)), `zone-regions: нет области ${t}`); }
 
 // Строки интерфейса и код сходятся в обе стороны: опечатка в ключе показала бы игроку сам ключ, а забытую строку
@@ -152,4 +184,4 @@ for (const k of said) need(!heads.has(k.split(".")[0]) || k in ru, `ui: код �
 
 if (errors.length) { console.error(`Конфиги: ${errors.length} ошибок\n- ` + errors.slice(0, 40).join("\n- ")); process.exit(1); }
 if (drafts.length) console.log(withDrafts ? `Заготовки глав проверены как включённые: ${drafts.join(", ")}` : `Заготовки глав (в игру не входят): ${drafts.join(", ")}`);
-console.log(`Конфиги в порядке: задач ${tasks.length}, сцен ${Object.keys(story.scenes).length}, ключей ${Object.keys(ru).length}${regions ? "" : " (zone-regions.json ещё нет)"}`);
+console.log(`Конфиги в порядке: задач ${tasks.length}, сцен ${Object.keys(story.scenes).length}, языков ${Object.keys(langs).length}, ключей ${Object.keys(ru).length}${regions ? "" : " (zone-regions.json ещё нет)"}`);

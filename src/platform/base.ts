@@ -7,6 +7,8 @@ export const INIT_TIMEOUT_MS = 5000;
 export const CALL_TIMEOUT_MS = 8000;
 /** Сколько ждать начала рекламы, прежде чем считать, что SDK не ответил. */
 export const AD_START_TIMEOUT_MS = 30_000;
+/** Дольше ролики не идут. Предел для площадок, которые могут не сказать, что реклама кончилась (AdPlan.limit). */
+export const AD_MAX_MS = 120_000;
 /** Касания в первые полторы секунды паузы не в счёт: это ещё второе касание той кнопки, что открыла рекламу. */
 const AD_SETTLE_MS = 1500;
 /** Клавиши доходят до игры и под рекламой, поэтому говорят о её конце, только когда любой ролик уже кончился бы. */
@@ -47,7 +49,7 @@ export function withTimeout<T>(promise: PromiseLike<T>, ms: number, fallback: T)
   });
 }
 
-export function loadScript(src: string, timeoutMs: number = INIT_TIMEOUT_MS): Promise<boolean> {
+export function loadScript(src: string, timeoutMs: number = INIT_TIMEOUT_MS, id = ""): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     try {
       const script = document.createElement("script");
@@ -65,6 +67,7 @@ export function loadScript(src: string, timeoutMs: number = INIT_TIMEOUT_MS): Pr
       script.onload = () => done(true);
       script.onerror = () => done(false);
       script.async = true;
+      if (id) script.id = id;
       script.src = src;
       document.head.appendChild(script);
     } catch (error) {
@@ -76,14 +79,16 @@ export function loadScript(src: string, timeoutMs: number = INIT_TIMEOUT_MS): Pr
 
 const RU_FAMILY = new Set(["ru", "be", "kk", "uk", "uz"]);
 
-/** "ru-RU", "kk", "en_US" -> "ru" | "en". */
+/** "ru-RU", "kk" -> "ru"; "pt", "pt-BR", "pt_PT" -> "pt"; остальное -> "en". */
 export function normalizeLang(code: unknown): Lang {
   if (typeof code !== "string") return "en";
-  return RU_FAMILY.has(code.toLowerCase().split(/[-_]/)[0] ?? "") ? "ru" : "en";
+  const main = code.toLowerCase().split(/[-_]/)[0] ?? "";
+  return RU_FAMILY.has(main) ? "ru" : main === "pt" ? "pt" : "en";
 }
 
 export function browserLang(): Lang {
-  return normalizeLang(typeof navigator === "undefined" ? undefined : navigator.language);
+  if (typeof navigator === "undefined") return "en";
+  return normalizeLang(navigator.languages?.[0] ?? navigator.language);
 }
 
 export function parseSave(value: unknown): SaveData | null {
@@ -142,6 +147,8 @@ export interface AdPlan<R> {
   gone: R;
   /** Показ засчитан. Зовётся один раз и сразу, как это стало известно: ролик ещё на экране, уже закрыт или открылся поздно. */
   counted: () => void;
+  /** Сколько мс после открытия ждать закрытия; потом игра продолжается сама. Нет — ждём закрытия или касания игры. */
+  limit?: number;
   /** Попросить площадку. Её обработчики говорят: открылась, просмотр засчитан, закрылась. Порядок может быть любым. */
   show(on: { open(): void; count(): void; close(result: R): void }): void;
 }
@@ -219,9 +226,10 @@ export abstract class BaseAdapter implements PlatformAdapter {
         this.hub.resume(why);
         if (result === plan.done) give();
       };
-      const timer = setTimeout(() => close(plan.failed), AD_START_TIMEOUT_MS);
+      let timer = setTimeout(() => close(plan.failed), AD_START_TIMEOUT_MS);
       const open = (): void => {
         clearTimeout(timer);
+        if (plan.limit) timer = setTimeout(() => close(plan.gone), plan.limit);
         if (!this.adNow) this.adNow = id;
         this.adsOpen.set(id, () => close(plan.gone));
         this.hub.pause(why);
