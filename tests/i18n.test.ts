@@ -81,6 +81,7 @@ describe("языки", () => {
     expect(ui.ru!["rest.title"]).toBe("Генераторы отдыхают");
     expect(ui.ru!["rest.pause"]).toBe("Можно сделать паузу — ящики наполнятся сами");
     expect(ui.ru!["card.free"]).toBe("Бесплатно");
+    expect([ui.ru!["rest.ad"], ui.en!["rest.ad"], ui.pt!["rest.ad"]]).toEqual([ui.ru!["card.free"], ui.en!["card.free"], ui.pt!["card.free"]]);
     for (const k of keys) { const bars = (l: string) => ui[l]![k]!.split("|").length; expect([bars("en"), bars("pt")], k).toEqual([bars("ru"), bars("ru")]); expect(bars("ru"), k).toBeLessThanOrEqual(2); }
     // Подсказка без ролика не обещает ролик ни на одном языке.
     for (const lang of ["ru", "en", "pt"]) expect(ui[lang]!["tip.restNoAd"]).not.toMatch(/ролик|\bad\b|vídeo/i);
