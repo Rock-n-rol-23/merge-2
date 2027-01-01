@@ -2543,6 +2543,7 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       const name = await S(p, () => { const b = document.querySelector(".card .txt b"); return { w: b.clientWidth, cut: b.scrollWidth > b.clientWidth + 1 || b.scrollHeight > b.clientHeight + 6 }; });
       ok(name.w > 60 && !name.cut, `${at}: название ящика в карточке видно целиком: ${JSON.stringify(name)}`);
       const free = c.btns.find((b) => /\bfree\b/.test(b.cls)), gem = c.btns.find((b) => /\bgem\b/.test(b.cls));
+      ok(T["rest.ad"] === T["card.free"], `${at}: подпись ролика в окне и на карточке одна: «${T["card.free"]}»`);
       ok(free && free.text.startsWith(T["card.free"]) && gem && gem.text.startsWith(T["card.speed"]) && /3$/.test(gem.text) && c.btns.length === 2, `${at}: в карточке «${T["card.free"]}» за ролик и «${T["card.speed"]}» с ценой: ${JSON.stringify(c.btns)}`);
       let bad = await audit(p, ".bottom"); ok(!bad.length, `${at}, карточка отдыхающего ящика: ${bad.slice(0, 4).join(" | ")}`);
       if (lang === "ru" || w === 375) await shot(p, `rest-hint-${w}-${lang}`);
@@ -2561,7 +2562,7 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       ok(await opened(p), `${at}: ходов нет — открылось окно «${T["rest.title"]}»: ${await S(p, () => JSON.stringify([window.__game.g.restAdvice(), window.__game.queue.length, window.__game.win.kind]))}`); await p.waitForTimeout(350);
       let v = await winOf(p); const shed = NAMES[lang]["gen.shed"];
       ok(v && plain(v.title) === plain(T["rest.title"]) && /^2:0\d$/.test(v.timer) && plain(v.first) === plain(T["rest.first"].replace("{name}", shed)) && plain(v.note) === plain(T["rest.pause"]), `${at}: в окне заголовок, ближайший ящик и время до него, подпись: ${JSON.stringify(v)}`);
-      ok(v && v.ad?.includes(T["rest.ad"]) && v.gem?.startsWith(T["card.speed"]) && /1$/.test(v.gem) && !v.gemOff && v.tiles.length === 0, `${at}: в окне ускорение за ролик и за кристаллы с ценой, подарков нет — ссылок нет: ${JSON.stringify(v)}`);
+      ok(v && v.ad?.includes(T["card.free"]) && v.gem?.startsWith(T["card.speed"]) && /1$/.test(v.gem) && !v.gemOff && v.tiles.length === 0, `${at}: в окне «${T["card.free"]}» за ролик и «${T["card.speed"]}» с ценой, подарков нет — ссылок нет: ${JSON.stringify(v)}`);
       ok(v && v.inside && v.wide <= 0 && v.fits, `${at}: окно целиком на экране, ничего не прокручивается ни по горизонтали, ни внутри окна: ${JSON.stringify(v && { inside: v.inside, wide: v.wide, fits: v.fits })}`);
       bad = await audit(p, ".win"); ok(!bad.length, `${at}, окно «Генераторы отдыхают»: ${bad.slice(0, 4).join(" | ")}`); await shot(p, `rest-window-${w}-${lang}`);
       const was = v?.timer; ok(await soon(p, (was) => document.querySelector(".w-rest .huge")?.textContent !== was, was, 2500), `${at}: время в окне идёт`);
