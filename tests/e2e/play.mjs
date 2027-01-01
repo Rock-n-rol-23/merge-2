@@ -3261,6 +3261,8 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
     const desk = async (w, h, lang) => {
       const p = await open({ w, h, lang }), at = `${w}×${h} ${lang}`;
       await p.waitForFunction(() => { const n = document.querySelector(".n-manor .place"); return !!n && n.complete && n.naturalWidth > 0; }, null, { timeout: 8000 * K }).catch(() => {});
+      // Карточка заказа и вид усадьбы появляются плавно: колонки меряем, когда они уже видны и стоят на месте.
+      await soon(p, () => [".orders .order", ".card", ".n-manor", ".n-manor .place"].every((s) => document.querySelector(s)?.checkVisibility({ visibilityProperty: true, opacityProperty: true })), null, 4000); await still(p, ".frame");
       const c = await S(p, async () => {
         const a = window.__game, L = a.L, z = L.scale, f = document.querySelector(".frame").getBoundingClientRect(), vis = (n) => n.checkVisibility({ visibilityProperty: true, opacityProperty: true }), R = (v) => +v.toFixed(1), box = (s) => { const n = document.querySelector(s); if (!n) return null; const b = n.getBoundingClientRect(); return { l: R(b.left), t: R(b.top), r: R(b.right), b: R(b.bottom), w: R(b.width), seen: vis(n) }; };
         const pic = document.querySelector(".n-manor .place"), side = async (s) => { const n = document.querySelector(".scenery " + s), b = n.getBoundingClientRect(), src = /url\("(.+?)"\)/.exec(getComputedStyle(n).backgroundImage)?.[1] ?? "", im = new Image(); im.src = src; await im.decode().catch(() => {}); return { src: src.split("/").pop(), drawn: im.naturalWidth > 0, l: R(b.left), r: R(b.right), h: R(b.height), seen: vis(n) }; };
@@ -3270,7 +3272,7 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       const within = (a, b) => !!a && !!b && a.l >= b.l - 1 && a.r <= b.r + 1 && a.t >= b.t - 1 && a.b <= b.b + 1;
       ok(c.mode === "wide" && c.roomy, `${at} [7]: раскладка компьютера: ${c.mode}, просторные колонки ${c.roomy}`);
       ok(c.orders?.seen && c.order?.seen && c.bottom?.seen && c.orders.r <= c.board.l + 1 && c.board.r <= c.bottom.l + 1 && c.orders.w >= 150 && c.bottom.w >= 150 && within(c.order, c.orders) && [c.orders, c.board, c.bottom].every((x) => x.l >= c.frame.l - 1 && x.r <= c.frame.r + 1),
-        `${at} [7]: три колонки слева направо — заказы, поле, карточка: ${JSON.stringify({ orders: [c.orders?.l, c.orders?.r], board: [c.board.l, c.board.r], bottom: [c.bottom?.l, c.bottom?.r] })}`);
+        `${at} [7]: три колонки слева направо — заказы, поле, карточка: ${JSON.stringify({ orders: c.orders, order: c.order, board: c.board, bottom: c.bottom, frame: c.frame })}`);
       ok(c.card?.seen && c.manor?.seen && within(c.card, c.bottom) && within(c.manor, c.bottom) && c.card.b <= c.manor.t + 1 && c.pic?.drawn && c.pic.seen && within(c.pic, c.manor) && c.pic.w >= 100, `${at} [7]: в правой колонке карточка, под ней вид усадьбы с картинкой: ${JSON.stringify({ card: c.card, manor: c.manor, pic: c.pic })}`);
       ok(/side_l/.test(c.left.src) && /side_r/.test(c.right.src) && c.left.drawn && c.right.drawn && c.left.seen && c.right.seen && c.frame.l >= 40 && c.view.w - c.frame.r >= 40 && c.left.l <= 0.5 && c.left.r >= c.frame.l - 0.5 && c.right.l <= c.frame.r + 0.5 && c.right.r >= c.view.w - 0.5 && Math.abs(c.left.h - c.view.h) < 1,
         `${at} [7]: по бокам от игры берег, обе картины загружены и закрывают полосы: ${JSON.stringify({ left: c.left, right: c.right, frame: c.frame })}`);
