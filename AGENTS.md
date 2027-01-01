@@ -18,8 +18,9 @@ Merge-2 с сюжетом: поле 7×9, генераторы за энерги
 | `src/config/story.json`, `src/i18n/*.json` | сцены и все тексты на трёх языках (`ru`, `en`, `pt`) |
 | `src/config/zone-regions.json` | какой кусок картинки открывает каждый ремонт |
 | `src/config/zone-ruined.json` | места, у которых «до» нарисовано разрушенным, и поправка тона; пишет нарезка арта |
+| `src/config/zone-damage.json` | места, у которых нарисованного «до» ещё нет: папка и имя файла со слоем поломки каждого ремонта и мазки, которыми поломку рисует код, пока файла нет; формат файла — `docs/ruins-assets.md` |
 | `src/core/` | правила игры без DOM и PixiJS; `game.ts` отдаёт события, экран их показывает |
-| `src/view/` | поле, усадьба, эффекты, подсветка шага обучения (`spot.ts`), раскладка экрана (`layout.ts` — чистый расчёт), картинка разрушенного места по точкам (`ruin.ts`, расчёт без экрана — `compose`) |
+| `src/view/` | поле, усадьба, эффекты, подсветка шага обучения (`spot.ts`), раскладка экрана (`layout.ts` — чистый расчёт), картинка разрушенного места по точкам (`ruin.ts`, расчёт без экрана — `compose`), слои поломок для мест без нарисованного «до» (`damage.ts`) |
 | `src/ui/`, `src/style.css` | шапка, заказы, окна |
 | `src/services/` | звук, реклама, аналитика и воронка первых минут (`lighthouse-manor.funnel` в хранилище браузера) |
 | `src/platform/` | площадки за общим интерфейсом `PlatformAdapter` |
@@ -42,7 +43,7 @@ npm run builds                    # сборки Яндекс Игр, CrazyGames
 
 Один сценарий: `node tests/e2e/play.mjs abuse` (имена: `ftue guide restart rotate abuse taps
 fingers touchwin greedy pace edges feel board tabs cloud money devices leave copies net windows energy screens desk timers room
-undo coach answers ads adfail finale after talk warm restore perf intro steps beam funnel langs chain ruin rest ready guard`). Длинный делится на независимые части: `talk:1/2`, `talk:2/2`.
+undo coach answers ads adfail finale after talk warm restore perf intro steps beam funnel langs chain ruin wreck rest ready guard`). Длинный делится на независимые части: `talk:1/2`, `talk:2/2`.
 Другой браузер: `ENGINE=webkit npm run play` (Safari) или `ENGINE=firefox`, сначала `npx playwright install webkit firefox`.
 Проверки идут без звука: под управлением теста игра молчит сама. Открываете её руками, чтобы что-то проверить, — добавьте
 `&mute`: `http://127.0.0.1:5180/?debug=1&mute`.
@@ -112,6 +113,11 @@ undo coach answers ads adfail finale after talk warm restore perf intro steps be
     Это держат `tools/art/check_ruins.py` (у владельца, при нарезке) и `tests/ruin.test.ts`. Расчёт картинки живёт
     в двух местах, `src/view/ruin.ts` и `tools/art/ruins.py`: меняете один — меняйте второй. Сценарий `warm` считает,
     сколько картинки меняет каждый ремонт, `ruin` — что кольцо зовёт к следующей поломке и после ремонта она починена.
+    У мест из `zone-damage.json` (главы 2–3) нарисованного «до» ещё нет: оно собирается в игре из прежней тусклой картинки
+    и слоя поломки на каждый ремонт (`src/view/damage.ts`). Слой — файл художника, а пока его нет, рисунок из кода; это
+    временная замена, разрешённая владельцем, правило 5 она не отменяет. Слой режется по куску своего ремонта тем же
+    правилом, что в `compose` (`owners` в `ruin.ts`): меняете одно — меняйте другое. У каждого ремонта игры есть
+    разрушенное «до», нарисованное или слоем, но не оба: это держат `npm run validate`, `tests/ruin.test.ts` и сценарий `wreck`.
 14. **Пока ящик отдыхает, игра говорит, чем заняться.** Что считать делом, решает `restAdvice` в `src/core/game.ts`,
     порядок важности — там же; числа в `balance.json` (`generatorRest`). Окно «Генераторы отдыхают» открывается,
     только когда делать нечего совсем и ускорение ящика даст ход (`stuck`): новое дело на поле добавляйте в `restMoves`,

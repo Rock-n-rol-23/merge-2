@@ -1,6 +1,7 @@
 import { Container, Graphics, Sprite, Texture } from "pixi.js";
 import { TASKS } from "../core/config";
 import { webEraser } from "./cobweb";
+import { artFile, DAMAGE, wreck } from "./damage";
 import { halo, type Fx } from "./fx";
 import type { Rect } from "./layout";
 import { HOLD_OUT, Ruin, RUINED } from "./ruin";
@@ -23,12 +24,19 @@ const WARM = [0, 0.2, 0.35, 0.5, 0.65, 0.8];
  * вся картина уже светлая. Поэтому первый шаг меньше, последние больше: шестой ремонт заметен не хуже первого.
  */
 const WARM_RUIN = [0, 0.14, 0.29, 0.44, 0.59, 0.75];
+/**
+ * И для места со слоями поломок (zone-damage.json). Его общая картинка — прежняя тусклая, но чинится теперь кусок по размеру
+ * предмета, а не мягкое пятно вдвое шире. Чтобы ремонт в тёмном месте (маяк, причал) был виден не хуже прежнего, шаги ровные.
+ */
+const WARM_WRECK = [0, 0.17, 0.34, 0.51, 0.68, 0.84];
 /** Сколько остаётся от паутины и пыли: к третьему ремонту их нет. */
 const WEB = [1, 0.55, 0.25, 0];
 const warmAt = (n: number, total: number) => (n >= total ? 1 : WARM[Math.min(n, WARM.length - 1)]!);
 const webAt = (n: number) => WEB[Math.min(n, WEB.length - 1)]!;
 /** За сколько проявляется слой без паутины, если он досчитался, когда картинка уже на экране. */
 const CLEAN_IN_MS = 300;
+/** Сколько ждём файл художника со слоем поломки, прежде чем нарисовать поломку кодом. */
+const LAYER_MS = 6000;
 const Z = 1.3; // наезд камеры на то, что чинят
 
 /**
@@ -129,16 +137,57 @@ export class ManorView {
     }
     return p;
   }
+  /**
+   * Адрес файла художника для поломки ремонта или null: тогда поломку рисует код (src/view/damage.ts). Версия в адресе —
+   * чтобы браузер не показал прежний файл после обновления.
+   */
+  art = (zone: string, task: string): string | null => { const f = artFile(zone, task); return f ? ASSET(`${f}?v=${__VERSION__}`) : null; };
+  private async layer(zone: string, task: string): Promise<CanvasImageSource | null> {
+    const url = this.art(zone, task);
+    if (!url) return null;
+    const img = new Image(); img.src = url;
+    // Файл молчит дольше LAYER_MS — место его не ждёт: поломку нарисует код, а файл встанет при следующей сборке.
+    let timer = 0;
+    try { await Promise.race([img.decode(), new Promise((_, no) => { timer = window.setTimeout(() => no(new Error("layer stalled")), LAYER_MS); })]); } finally { clearTimeout(timer); }
+    return img;
+  }
+  /** Место, где поломки лежат слоями, а не нарисованы на картинке «до» (zone-damage.json). */
+  wrecked(zone: string) { return !RUINED[zone] && !!DAMAGE.zones[zone]; }
+  private befores = new Map<string, Promise<string | null>>();
+  /**
+   * Картинка «до» со всеми поломками — для вырезки в карточке задачи и для плитки места: у места со слоями поломок её нет
+   * файлом, она собрана в игре. Ответ: адрес картинки; "" — собранной нет и не будет (у места нарисованное «до» или собрать
+   * не вышло, место идёт по-старому), годится файл «до»; null — картинки места не приехали, стоит спросить ещё раз.
+   */
+  before(zone: string): Promise<string | null> {
+    if (!this.wrecked(zone)) return Promise.resolve("");
+    let p = this.befores.get(zone);
+    if (!p) {
+      p = Promise.all([this.tex(`${zone}_old`), this.tex(`${zone}_new`)]).then(([o, n]) => this.ruinOf(zone, o, n).then((r) => {
+        if (!r) return "";
+        const { w, h, old } = r.px, full = document.createElement("canvas"), small = document.createElement("canvas"); full.width = w; full.height = h; small.width = small.height = Math.min(w, 512);
+        const img = new ImageData(w, h); img.data.set(old); full.getContext("2d")!.putImageData(img, 0, 0);
+        small.getContext("2d")!.drawImage(full, 0, 0, small.width, small.height);
+        return new Promise<string>((done) => small.toBlob((b) => done(b ? URL.createObjectURL(b) : ""), "image/jpeg", 0.86));
+      }, () => ""), () => null);
+      this.befores.set(zone, p);
+      void p.then((u) => { if (u === null && this.befores.get(zone) === p) this.befores.delete(zone); });
+    }
+    return p;
+  }
   /** Точки разрушенного места читаются один раз; в памяти — не больше двух мест. null — места нет в списке или прочитать не вышло. */
   private ruinOf(zone: string, o: Texture, n: Texture): Promise<Ruin | null> {
     const cfg = RUINED[zone];
-    if (!cfg) return Promise.resolve(null);
+    if (!cfg && !DAMAGE.zones[zone]) return Promise.resolve(null);
     let p = this.ruins.get(zone);
     if (!p) {
       for (const [z, old] of this.ruins) if (z !== this.zone && z !== this.want) { this.ruins.delete(z); void old.then((r) => r?.drop()); }
       const regions = this.tasks(zone).map((id) => this.regions[zone]?.[id.split(".")[1]!] ?? { x: 0.5, y: 0.5, rx: 0.3, ry: 0.3 });
+      // Нарисованного «до» нет — оно собирается из прежней картинки и слоёв поломок. Не вышло — место идёт по-старому.
+      if (!cfg) p = wreck(o.source.resource as CanvasImageSource, n.source.resource as CanvasImageSource, o.source.pixelWidth, o.source.pixelHeight, zone, this.tasks(zone).map((id) => id.split(".")[1]!), regions, (task) => this.layer(zone, task))
+        .then((px) => new Ruin(px)).catch((e) => { console.warn("[damage]", e); return null; });
       // Слой паутины нужен только точками: прочитан — картинка из памяти уходит. Не пришёл — место показывается без паутины.
-      p = this.tex(`${zone}_web`).catch(() => null).then((web) => {
+      else p = this.tex(`${zone}_web`).catch(() => null).then((web) => {
         const r = Ruin.read(o, n, web, regions, cfg.tone);
         if (web) { this.cache.delete(`${zone}_web`); web.destroy(true); }
         return r;
@@ -150,7 +199,7 @@ export class ManorView {
   /** Картинка разрушенного места после ремонтов done. */
   private stateOf(ruin: Ruin, zone: string, done: string[]): Promise<Texture> {
     const ids = this.tasks(zone), flags = ids.map((id) => done.includes(id)), n = flags.filter(Boolean).length;
-    return ruin.state(flags, n >= ids.length ? 1 : WARM_RUIN[Math.min(n, WARM_RUIN.length - 1)]!, webAt(n));
+    return ruin.state(flags, n >= ids.length ? 1 : (RUINED[zone] ? WARM_RUIN : WARM_WRECK)[Math.min(n, WARM.length - 1)]!, webAt(n));
   }
   /**
    * Подгрузить зону заранее, чтобы переход был без пустого кадра. Известно, что уже починено (done), — разрушенное место
@@ -158,10 +207,15 @@ export class ManorView {
    */
   preload(zone: string, done?: string[]) {
     return Promise.all([this.tex(`${zone}_old`), this.tex(`${zone}_new`)])
-      .then(([o, n]) => this.ruinOf(zone, o, n).then((r) => {
-        if (!r) return this.eraser(zone, o, n);
-        return done && this.tasks(zone).some((id) => !done.includes(id)) ? this.stateOf(r, zone, done) : null;
-      })).then(() => {}, () => {});
+      .then(([o, n]) => {
+        // Без done просят только загрузку (так делает сцена ремонта, чтобы не отнимать у себя кадры): место со слоями поломок
+        // собирается долго, поэтому здесь его не собираем — соберётся, когда скажут, что уже починено, или при показе.
+        if (!done && this.wrecked(zone)) return null;
+        return this.ruinOf(zone, o, n).then((r) => {
+          if (!r) return this.eraser(zone, o, n);
+          return done && this.tasks(zone).some((id) => !done.includes(id)) ? this.stateOf(r, zone, done) : null;
+        });
+      }).then(() => {}, () => {});
   }
 
   /** false — картинка не загрузилась, на экране осталась прежняя. */
@@ -172,9 +226,12 @@ export class ManorView {
       if (zone !== this.want) return true; // пока ехала, попросили другое место
       // Разрушенное место показывается сразу собранным: без готовой картинки на экране был бы другой рисунок.
       // Починенному целиком месту точки не нужны: на экране просто «после».
-      const ids = this.tasks(zone), left = ids.filter((id) => !done.includes(id)), ruin = left.length ? await this.ruinOf(zone, o, n) : null;
+      const ids = this.tasks(zone), left = ids.filter((id) => !done.includes(id)), made = left.length ? this.ruinOf(zone, o, n) : null, ruin = made ? await made : null;
       const state = ruin ? await this.stateOf(ruin, zone, done).catch(() => null) : null;
       if (zone !== this.want) return true;
+      // Ушли на другое место и вернулись: эту сборку уже выбросили, место собирается заново. Картинку поставит тот, второй
+      // вызов — иначе до его конца на экране стояло бы место по-старому, целое.
+      if (made && !state && this.ruins.has(zone) && this.ruins.get(zone) !== made) return true;
       if (zone !== this.zone) { this.cleanTw?.cancel(); this.cleanIn = 1; }
       // Список копируем: игра дописывает в свой сразу, а картинка узнаёт о ремонте, когда доиграет сцену.
       this.zone = zone; this.texOld = o; this.texNew = n; this.done = [...done];

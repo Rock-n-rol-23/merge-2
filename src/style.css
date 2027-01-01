@@ -139,6 +139,9 @@ button{transition:transform .1s var(--out)}
 /* что чинят: вырезка из картинки места с молотком в углу; «Цена» перед звёздами и монетами */
 .fix{position:relative;flex:none;width:52px;height:52px}.fix .hole{position:absolute;inset:0;border-radius:14px;overflow:hidden;background:#cbb48e;border:2px solid #c9a878}.fix .crop{display:block;width:100%;height:100%;object-fit:cover}.fix .ic{position:absolute;right:-7px;bottom:-6px;width:28px;height:28px}.rws .lbl{align-self:center}
 .job{container-type:inline-size}@container (max-width:200px){.rws.two .lbl{display:none}}
+/* Узкая карточка на компьютере: рядом с кнопкой «К заказам» названию остаётся около ста точек, и длинное слово («Отреставрировать»)
+   уходило под кнопку. Там слово переносится по слогам; где переносов по слогам нет — по буквам, но за край не выходит. */
+@container (max-width:150px){.task b{hyphens:auto;overflow-wrap:anywhere}}
 /* «Маяк принимает гостей»: под названием полоса огоньков, в её конце — награда за уровень */
 .guests{flex-wrap:wrap;padding-left:14px}.guests small{display:block;width:max-content;transform-origin:left}.guests b{font-size:17px;text-wrap:balance}.prog{flex:1 0 100%;display:flex;align-items:center;gap:8px}.prog .bar.big{flex:1;width:auto;min-width:40px}.prog .bar.big i{background:var(--amber)}.prog .rws{flex-wrap:nowrap}
 .zones{display:flex;gap:6px}.zone{flex:1;min-width:0;min-height:48px;border-radius:12px;padding:3px 4px;background:#ecd6b0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:14px;line-height:1.05}.zone>span{overflow:hidden;text-overflow:ellipsis}
