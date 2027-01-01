@@ -103,6 +103,36 @@ export function compose(src: RuinPixels, done: boolean[], warm: number, web: num
   }
 }
 
+/**
+ * Какая доля точки принадлежит каждому ремонту: правило то же, что в compose (held и fresh там — это оно). Нужно тем, кто
+ * кладёт поломку отдельным слоем (src/view/damage.ts): слой режется по этой доле, и чужой ремонт его не чинит. Меняете
+ * правило в compose — меняйте и здесь; что они совпадают, держит tests/ruin.test.ts.
+ */
+export function owners(regions: RuinRegion[]): (u: number, v: number, own: Float32Array) => void {
+  const n = regions.length, spots: { t: number; x: number; y: number; ix: number; iy: number; s: number }[] = [];
+  regions.forEach((reg, t) => { for (const q of [reg, ...(reg.also ?? [])]) spots.push({ t, x: q.x, y: q.y, ix: 1 / q.rx, iy: 1 / q.ry, s: (q.rx * q.ry) ** 0.25 }); });
+  const r = new Float32Array(n), e = new Float32Array(n), far = HOLD_OUT * HOLD_OUT;
+  return (u, v, own) => {
+    for (let t = 0; t < n; t++) { r[t] = Infinity; own[t] = 0; }
+    for (const q of spots) {
+      const dx = (u - q.x) * q.ix, dy = (v - q.y) * q.iy, d2 = dx * dx + dy * dy;
+      if (d2 >= far) continue;
+      const d = Math.sqrt(d2);
+      if (d < r[q.t]!) { r[q.t] = d; e[q.t] = d * q.s; }
+    }
+    for (let t = 0; t < n; t++) {
+      if (r[t]! >= HOLD_OUT) continue;
+      let o = ramp(r[t]!, HOLD_IN, HOLD_OUT);
+      for (let k = 0; k < n && o > 0; k++) {
+        if (k === t || r[k]! >= HOLD_OUT) continue;
+        const d = Math.min(1, Math.max(0, (e[k]! - e[t]! + OWN) / (2 * OWN)));
+        o *= 1 - ramp(r[k]!, HOLD_IN, HOLD_OUT) * (1 - d * d * (3 - 2 * d));
+      }
+      own[t] = o;
+    }
+  };
+}
+
 /** Разрушенное место в памяти: точки обеих картинок и собранные состояния. */
 export class Ruin {
   private made = new Map<string, Promise<Texture>>();

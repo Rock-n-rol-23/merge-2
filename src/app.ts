@@ -962,11 +962,14 @@ export class App {
    * новая картинка проступает поверх старой. Нетронутому и готовому хватает одной.
    */
   private paint() {
-    const done = this.g.s.manor.done, put = (b: HTMLElement, zone: string, url: (name: string) => string) => {
+    const done = this.g.s.manor.done, next = this.g.nextTask()?.zone ?? "", put = (b: HTMLElement, zone: string, url: (name: string) => string) => {
       const zt = TASKS.filter((x) => x.zone === zone), k = zt.filter((x) => done.includes(x.id)).length;
       const pics = (k === zt.length ? ["new"] : k ? ["old", "new"] : ["old"]).map((v) => {
         const src = url(`${zone}_${v}`), key = `${b.classList[0]} ${src}`, n = this.shots.get(key) ?? place(src);
         this.shots.set(key, n);
+        // Место, которое чинят сейчас, на плитке такое же сломанное, как на картине: его картинка уже собрана для неё.
+        // Закрытые места дальше по главе ради плитки не собираем: это по трети секунды работы на каждое.
+        if (v === "old" && zone === next) this.wreckedPic(zone, n, false);
         return n;
       });
       b.style.setProperty("--warm", String(k / (zt.length || 1)));
@@ -1048,11 +1051,32 @@ export class App {
     const q = this.regions[zone]?.[obj];
     if (!q) return icon("hammer", "mid");
     const s = Math.min(1, Math.max(q.rx, q.ry) * 2.1), at = (c: number) => (s >= 1 ? 50 : (Math.min(1 - s, Math.max(0, c - s / 2)) / (1 - s)) * 100).toFixed(1);
-    const src = this.manor.url(`${zone}_old`), key = `fix ${src}`, pic = this.shots.get(key) ?? crop(src);
+    const src = this.manor.url(`${zone}_old`), key = `fix ${src}`, had = this.shots.get(key), pic = had ?? crop(src);
     this.shots.set(key, pic);
+    // У места со слоями поломок файл «до» — ещё целая картинка: вырезка ждёт собранную, со сломанным предметом.
+    if (!had) this.wreckedPic(zone, pic, true);
     // Увеличение вокруг точки, которая при нём остаётся на месте: так кусок встаёт в окошко, а край картинки за него не заходит.
     pic.style.transformOrigin = `${at(q.x)}% ${at(q.y)}%`; pic.style.transform = `scale(${(1 / s).toFixed(3)})`;
     return el("span", { class: "fix", "aria-hidden": "true" }, el("span", { class: "hole" }, pic), icon("hammer"));
+  }
+  /**
+   * Картинке «до» места со слоями поломок (главы 2–3) отдаём собранную в игре, со всеми поломками: файл «до» у такого места —
+   * ещё целая комната. hide — пока собранной нет, узел пуст (вырезка в карточке); иначе до неё видна прежняя (плитка места).
+   * Картинки места не приехали — спрашиваем снова, всё реже. Собрать не вышло — остаётся файл: место и само идёт по-старому.
+   */
+  private wreckedPic(zone: string, pic: HTMLImageElement, hide: boolean) {
+    if (!this.manor.wrecked(zone) || pic.dataset.wreck) return;
+    pic.dataset.wreck = "wait";
+    if (hide) pic.style.opacity = "0";
+    const ask = (wait: number) => void this.manor.before(zone).then((url) => {
+      if (url === null) { window.setTimeout(() => ask(Math.min(wait * 2, 60_000)), wait); return; }
+      pic.dataset.wreck = "done";
+      if (!url) { pic.style.opacity = ""; return; }
+      // Узел открывается, когда новая картинка уже в нём: иначе на кадр мелькнула бы целая.
+      pic.addEventListener("load", () => { pic.style.opacity = ""; }, { once: true });
+      pic.src = url;
+    });
+    ask(3000);
   }
   private strip = { key: "", root: el("div") };
   /** Место на картинке. Пока не показано ни одного — то, которое откроется. */
