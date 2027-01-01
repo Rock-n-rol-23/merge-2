@@ -3556,7 +3556,7 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       // Сервер разработки, поднятый этой же проверкой, оставил NODE_ENV=development, и сборка вышла бы сборкой для разработки.
       const env = process.env.NODE_ENV; process.env.NODE_ENV = "production";
       try { await build({ mode: "production", logLevel: "error", build: { outDir: out, emptyOutDir: true } }); } finally { if (env === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = env; }
-      const site = await preview({ logLevel: "error", build: { outDir: out }, preview: { port: 6000 + Math.floor(Math.random() * 400), host: "127.0.0.1" } });
+      const site = await preview({ logLevel: "error", build: { outDir: out }, preview: { port: 6100 + Math.floor(Math.random() * 400), host: "127.0.0.1" } });
       try {
         for (const [params, want] of [["&demo=1", true], ["", false], ["&demo=0", false]]) {
           const p = await open({ w, h, lang, params, url: site.resolvedUrls.local[0] }), tag = `${at} ${params ? "с ?" + params.slice(1) : "без параметра"}`; await grow(p, 6);
