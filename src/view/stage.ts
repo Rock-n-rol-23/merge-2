@@ -116,6 +116,8 @@ export class Stage {
   items!: Atlas;
   ui!: Atlas;
   soft!: Texture;
+  /** Маска с узким мягким краем: целиком открывает кусок разрушенного места (src/view/ruin.ts). */
+  firm!: Texture;
   dot!: Texture;
   spark!: Texture;
   petal!: Texture;
@@ -140,6 +142,7 @@ export class Stage {
     this.app.stage.eventMode = "none";
     [this.items, this.ui] = await Promise.all([hd ? Atlas.load("items2x").catch(() => Atlas.load("items")) : Atlas.load("items"), Atlas.load("ui")]);
     this.soft = radial(128, [[0, 1], [0.55, 1], [1, 0]]);
+    this.firm = radial(256, [[0, 1], [0.851, 1], [1, 0]]);
     this.dot = radial(64, [[0, 1], [0.35, 0.7], [1, 0]]);
     this.shadow = radial(64, [[0, 0.34], [0.5, 0.22], [1, 0]], "107,74,51");
     this.spark = this.shape(new Graphics().moveTo(16, 0).quadraticCurveTo(17.5, 14.5, 32, 16).quadraticCurveTo(17.5, 17.5, 16, 32).quadraticCurveTo(14.5, 17.5, 0, 16).quadraticCurveTo(14.5, 14.5, 16, 0).fill(0xffffff));

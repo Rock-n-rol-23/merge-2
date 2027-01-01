@@ -46,6 +46,7 @@
   "new.badge": "Novo!",
   "manor.chapter": "Capítulo {n}",
   "manor.next": "Avançar",
+  "manor.price": "Custo",
   "manor.repair": "Reformar",
   "manor.earn": "Ver pedidos",
   "manor.continue": "Continuar",
@@ -214,5 +215,19 @@
   "chain.need": "no pedido",
   "card.info": "Série do item",
   "menu.export": "Relatório do funil (JSON)",
-  "toast.exported": "Relatório salvo em arquivo"
+  "toast.exported": "Relatório salvo em arquivo",
+  "tip.rest": "Recarregando ({t}). Enquanto isso: entregue um pedido, junte itens ou acelere com vídeo",
+  "tip.restNoAd": "Recarregando ({t}). Enquanto isso: entregue um pedido ou junte itens",
+  "time.min": "{n} min",
+  "rest.order": "Tem um pedido pronto",
+  "rest.pair": "Junte itens| no tabuleiro",
+  "rest.gen": "Disponível: {name}",
+  "rest.manor": "Tem um conserto pronto",
+  "rest.shop": "Presente na loja",
+  "rest.calendar": "Presente no calendário",
+  "card.free": "Grátis",
+  "rest.title": "Geradores recarregando",
+  "rest.first": "Primeiro a recarregar: {name}",
+  "rest.ad": "Acelerar com vídeo",
+  "rest.pause": "Pode dar uma pausa: as caixas recarregam sozinhas"
 }

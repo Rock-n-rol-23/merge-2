@@ -64,6 +64,7 @@
   "sell": [1, 2, 3, 5, 8, 11, 15, 20],
   "undoSec": 5,
   "hintSec": 4,
+  "generatorRest": { "hintSec": 1.5, "windowGapSec": 20, "followSec": 30 },
   "storage": {
     "start": 5, "max": 20,
     "coinPrices": [50, 80, 130, 210, 330, 520, 800],

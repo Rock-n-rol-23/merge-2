@@ -116,7 +116,16 @@ button{transition:transform .1s var(--out)}
 .mini{flex:none;min-width:46px;height:46px;padding:0 5px;border-radius:12px;background:#ecd6b0;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1;font-size:14px;letter-spacing:-.02em;box-shadow:0 2px 0 #c9a878}
 .cost{display:flex;align-items:center}.cost .ic{width:20px;height:20px}.mini.cta,.mini.undo{background:var(--coral-d);color:#fff;box-shadow:0 2px 0 #8d3826}
 /* Вопрос перед продажей предмета из заказа: «Оставить» — спокойная, «Продать» — коралловая, как всё, что отнимает. */
-.mini.sure{background:var(--coral-d);color:#fff;box-shadow:0 2px 0 #8d3826}.mini.keep{min-width:66px}
+.mini.sure{background:var(--coral-d);color:#fff;box-shadow:0 2px 0 #8d3826}
+/* отдыхающий ящик: бесплатное ускорение за ролик — главная кнопка; под временем строка, чем заняться */
+.mini.free{background:var(--coral-d);color:#fff;box-shadow:0 2px 0 #8d3826}.txt .adv{color:var(--ink);font-weight:700;letter-spacing:-.02em;white-space:normal;max-height:2.12em;overflow:hidden;text-overflow:clip;margin-top:1px}.adv .ic{display:none;width:20px;height:20px;margin:-4px 0 -5px 1px;vertical-align:-4px}
+/* узкая карточка телефона стоя: названию, времени и двум кнопкам места хватает в обрез, совет приходит сообщением над карточкой (rested в app.ts) */
+@container (max-width:420px){[data-mode=portrait] .adv{display:none}}
+/* узкая колонка телефона на боку: три строки совета не помещаются, остаётся начало фразы, другой ящик — картинкой */
+@container (max-width:200px){[data-mode=wide] .adv .tail{display:none}[data-mode=wide] .adv .ic{display:inline-block}}
+.w-rest .hero .big{width:84px;height:84px}.w-rest .scroll{display:grid;gap:12px}.w-rest .huge{font-variant-numeric:tabular-nums}
+/* телефон на боку: слева ящик и время, справа кнопки, ссылки и подпись — окно на виду целиком, как окно энергии */
+@container (max-height:440px) and (min-width:560px){.win.w-rest{width:min(100%,640px)}.w-rest .scroll{grid-template-columns:minmax(0,4fr) minmax(0,5fr);gap:8px 18px;align-items:center}.w-rest .hero{grid-row:1/span 3}.w-rest .scroll>:not(.hero){grid-column:2}.w-rest .opts{gap:8px}.w-rest .tile{padding:4px 2px}.w-rest .tile .mid{width:36px;height:36px}}.mini.keep{min-width:66px}
 /* Время отмены вышло: место стрелки «Вернуть» 0,7 с пустует, чтобы соседние кнопки не переехали под палец. */
 .card .gap{flex:none;width:46px;height:46px}
 .gift{width:48px;height:48px;border-radius:50%;background:var(--paper);box-shadow:0 0 0 3px var(--gold);z-index:4}.gift .pic{width:40px;height:40px;margin:4px}.gift:disabled{pointer-events:none;transform:scale(.58);transform-origin:100% 100%}
@@ -126,6 +135,9 @@ button{transition:transform .1s var(--out)}
 .purse{display:flex;align-items:center;gap:2px;padding:2px 12px 2px 4px;border-radius:18px;background:var(--paper);font-size:19px;box-shadow:inset 0 0 0 1.5px #c9a878}.purse .ic{width:32px;height:32px}
 .mpanel{display:flex;flex-direction:column;gap:8px;padding:12px 10px 8px;z-index:2}
 .task{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:18px;background:var(--paper);box-shadow:inset 0 0 0 1.5px #c9a878,0 3px 0 #c9a878}.task b{display:block;font-size:18px;line-height:1.1}
+/* что чинят: вырезка из картинки места с молотком в углу; «Цена» перед звёздами и монетами */
+.fix{position:relative;flex:none;width:52px;height:52px}.fix .hole{position:absolute;inset:0;border-radius:14px;overflow:hidden;background:#cbb48e;border:2px solid #c9a878}.fix .crop{display:block;width:100%;height:100%;object-fit:cover}.fix .ic{position:absolute;right:-7px;bottom:-6px;width:28px;height:28px}.rws .lbl{align-self:center}
+.job{container-type:inline-size}@container (max-width:200px){.rws.two .lbl{display:none}}
 /* «Маяк принимает гостей»: под названием полоса огоньков, в её конце — награда за уровень */
 .guests{flex-wrap:wrap;padding-left:14px}.guests small{display:block;width:max-content;transform-origin:left}.guests b{font-size:17px;text-wrap:balance}.prog{flex:1 0 100%;display:flex;align-items:center;gap:8px}.prog .bar.big{flex:1;width:auto;min-width:40px}.prog .bar.big i{background:var(--amber)}.prog .rws{flex-wrap:nowrap}
 .zones{display:flex;gap:6px}.zone{flex:1;min-width:0;min-height:48px;border-radius:12px;padding:3px 4px;background:#ecd6b0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:14px;line-height:1.05}.zone>span{overflow:hidden;text-overflow:ellipsis}
@@ -205,6 +217,8 @@ button{transition:transform .1s var(--out)}
 .sidepanel .dialog:not(.tbc){padding-top:calc(var(--scene-y,0px) + var(--scene-h,0px)*.2)}
 .sidepanel .dialog:not(.tbc,.night){padding-left:calc(var(--scene-x,0px) + 8px);padding-right:calc(100% - var(--scene-x,0px) - var(--scene-w,0px) + 8px)}
 .toasts{left:0;right:0;top:calc(var(--sat) + 54px);z-index:8;display:grid;justify-items:center;gap:6px;pointer-events:none}.toast{padding:10px 18px;border-radius:20px;background:#3b2a1ef2;color:var(--paper);font-weight:800;max-width:86%;text-align:center;animation:rise .2s var(--out)}.toast.out{opacity:0;transition:opacity .2s}.toasts.low{top:auto!important;bottom:calc(var(--sab) + 16px)}
+/* телефон стоя, поле: сообщение лежит над нижней панелью с карточкой, в 8 px от неё, и не закрывает заказы */
+[data-mode=portrait][data-screen=board] .toasts{top:auto;bottom:var(--toast-b);align-items:end}
 
 /* телефон на боку */
 /* уровень, энергия и меню — в первом ряду, монеты и кристаллы — во втором */

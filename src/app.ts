@@ -8,7 +8,7 @@ import type { CloudLoad, PlatformAdapter } from "./platform/adapter";
 import { Ads } from "./services/ads";
 import { funnelReport, track } from "./services/analytics";
 import { DING_MS, GameAudio } from "./services/audio";
-import { bump, center, dropGhosts, el, holding, icon, item, place, portrait, pulse, reask, setAtlases, tappedAt, retime } from "./ui/dom";
+import { bump, center, crop, dropGhosts, el, holding, icon, item, place, portrait, pulse, reask, setAtlases, tappedAt, retime } from "./ui/dom";
 import { Hud, OrdersBar } from "./ui/hud";
 import { Windows, itemCard, rewards, type LevelUp } from "./ui/windows";
 import { BoardView } from "./view/board";
@@ -189,9 +189,14 @@ export class App {
       buy: (id) => void this.buy(id), catalog: () => this.catalog, settings: () => this.applySettings(),
       setLang: (l) => { g.s.settings.lang = l; setLang(l); this.relabel(); g.touched(); },
       toast: (k) => this.toast(t(k)), sound: () => this.audio.ui(),
+      rest: (action) => { this.restActed = true; this.restSeenAt = performance.now(); track("gen_recharge_action", { action, from: "window" }); },
       storable: () => { const i = this.board.selected; return this.g.canStore(i) ? this.g.cell(i)!.p!.id : null; }, putAway: () => { this.storeAt(this.board.selected); }, cloud: () => this.pf.id !== "standalone",
       report: this.reportOn ? () => this.report() : undefined,
-      cover: (shown) => { this.guard(); if (shown) this.ghosts.fresh(); }, closed: (k) => { this.refresh(); this.playState(); if (k === "shop") void this.adBreak("shop_exit"); },
+      cover: (shown) => { this.guard(); if (shown) this.ghosts.fresh(); }, closed: (k) => {
+        this.refresh(); this.playState(); if (k === "shop") void this.adBreak("shop_exit");
+        // Окно «Генераторы отдыхают» закрыли, ничего не выбрав: игрок решил подождать.
+        if (k === "rest") { this.restSeenAt = performance.now(); if (!this.restActed) track("gen_recharge_action", { action: "wait", from: "window" }); }
+      },
     });
     this.frame.append(this.win.root);
     this.host.append(this.frame);
@@ -240,6 +245,8 @@ export class App {
     this.frame.style.cssText = `left:${L.frame.x}px;top:${L.frame.y}px;width:${L.frame.w}px;height:${L.frame.h}px` + (L.scale === 1 ? "" : `;transform:scale(${L.scale})`);
     this.frame.dataset.mode = L.mode;
     this.frame.style.setProperty("--fh", `${L.frame.h}px`);
+    // Сообщения на телефоне стоя лежат над нижней панелью, в 8 px от неё: заказы и кнопки «Сдать» они не закрывают.
+    this.frame.style.setProperty("--toast-b", `${L.frame.h - L.bottom.y + 8}px`);
     // Низкий экран (телефон на боку): вступление раскладывается в ряд, картинка слева.
     this.frame.classList.toggle("low", L.frame.h < 520);
     document.body.classList.toggle("sides", L.frame.x > 0 || L.frame.y > 0);
@@ -501,6 +508,8 @@ export class App {
     this.board.tickTimers();
     this.hud.update(this.reduced); this.orders.update(this.reduced);
     if (this.board.selected >= 0 || this.g.undoLeft || this.card.querySelector(".undo")) this.drawCard();
+    // Ящик наполнился, пока окно о нём открыто: ждать больше нечего. Окно закрывает игра, а не игрок — «подождать» не пишется.
+    if (this.win.kind === "rest" && !this.g.restIn()) { this.restActed = true; this.win.close(); }
     const mute = this.pf.isMuted();
     if (mute !== this.muted) { this.muted = mute; this.audio.apply(); }
   }
@@ -525,11 +534,16 @@ export class App {
     if (!free || this.screen !== "board") return;
     // Одно за раз: пока летит луч маяка или на экране сообщение (о первом луче, о задании дня), рука и затемнение ждут —
     // иначе сообщение лежало бы на том, на что показывает рука.
-    if (!f.done && idle > (f.step === 0 ? 500 : 1300)) { if (!this.board.handShown && !this.board.beaming && !this.toasts.firstElementChild) this.guide(); return; }
-    if (f.done && idle >= B.hintSec * 1000 - 400) {
+    // Шаги про ящик с энергией (5) и паутину (6) начинаются с возвращения из усадьбы. Рука и подсветка встают через 0,3 с после
+    // него, и сообщение «Задание выполнено» их не задерживает и не гасит: стоя оно лежит над нижней панелью, а не на поле.
+    const step = this.g.ftueNow(), lesson = step === 5 || step === 6, back = lesson && this.lastInput <= this.boardAt;
+    if (!f.done && (back ? performance.now() - this.boardAt >= 300 : idle > (f.step === 0 ? 500 : 1300))) { if (!this.board.handShown && !this.board.beaming && (lesson || !this.toasts.firstElementChild)) this.guide(); return; }
+    // Ящик только что опустел: пара качается через полторы секунды, а не через четыре — игроку сразу видно, чем заняться.
+    const eager = performance.now() < this.eagerUntil;
+    if (f.done && idle >= (eager ? B.generatorRest.hintSec : B.hintSec) * 1000 - (eager ? 200 : 400)) {
       const ready = this.orders.ready;
       this.orders.root.classList.toggle("nudge", !!ready);
-      if (!ready) { const h = this.g.hint(true); if (h) this.board.showHint(h); }
+      if (!ready) { const h = this.g.hint(true); if (h) { this.board.showHint(h); this.eagerUntil = 0; } }
     }
   }
   /** Рука-указатель первых шагов показывает то же, о чём говорит текст. */
@@ -551,8 +565,8 @@ export class App {
     if (!this.g.s.ftue.done && (e.t === "merge" || e.t === "spawn" || e.t === "remove" || e.t === "order" || e.t === "task")) this.board.stopHand();
     switch (e.t) {
       case "saved": if (e.mine) this.persist(); else this.keep(); this.refresh(); break;
-      case "merge": this.audio.merge(e.combo, e.top); if (e.isNew) this.toBook(e.to, e.piece.id); navigator.vibrate?.(12); if (!this.g.s.ftue.done) track("merge", { n: this.g.s.stats.merges }); break;
-      case "spawn": this.audio.tap(); break;
+      case "merge": this.followed("pair"); this.audio.merge(e.combo, e.top); if (e.isNew) this.toBook(e.to, e.piece.id); navigator.vibrate?.(12); if (!this.g.s.ftue.done) track("merge", { n: this.g.s.stats.merges }); break;
+      case "spawn": this.followed("gen"); this.audio.tap(); break;
       case "cell": if (e.how === "crate") this.audio.crate(); else if (e.how === "web") this.audio.web(); break;
       case "remove":
         if (e.how === "sell") this.audio.sell(); else if (e.how === "pop") this.audio.pop(); else if (e.how === "open") this.audio.chest();
@@ -563,7 +577,7 @@ export class App {
       // Игра переспросила про продажу: вопрос и два ответа показывает карточка предмета.
       case "ask": this.askSell = this.g.cell(e.index)?.p?.uid ?? 0; track("sell_warn", { item: this.g.cell(e.index)?.p?.id ?? "" }); break;
       case "gen":
-        if (e.state === "empty" && !e.piece.charges) { this.audio.empty(); this.allRest(e.piece.id); }
+        if (e.state === "empty" && !e.piece.charges) { this.audio.empty(); this.rested(e.index, !!e.drained); }
         // Сначала хранилище, продажа — только когда в нём нет места.
         if (e.state === "full") { const store = this.g.fullAdvice() === "store"; this.audio.empty(); this.toast(t(store ? "toast.boardFullTip" : "toast.boardFullSell")); if (store) bump(this.storageBtn, this.reduced); }
         if (e.state === "noEnergy") { this.audio.empty(); track("energy_empty", { n: this.g.s.stats.energyEmpty, rewarded_left: this.ads.available ? this.g.rewardedEnergyLeft() : 0, near_goal: this.g.nearOrder()?.left ?? 0 }); if (!this.queue.includes(this.askEnergy)) this.queue.push(this.askEnergy); }
@@ -576,7 +590,7 @@ export class App {
       case "guests": track("guests_level", { level: e.level }); break;
       case "race": this.onRace(e.phase); break;
       case "album": track("album_reward", { chain: e.chain ?? "all" }); break;
-      case "order": this.onOrder(e.cells.map((i) => this.board.global(i)), e.order.items, e.order.id); track("order_complete", { diff: e.order.diff, coins: e.order.coins, stars: e.order.stars, lights: e.order.lights ?? 0 }); break;
+      case "order": this.followed("order"); this.onOrder(e.cells.map((i) => this.board.global(i)), e.order.items, e.order.id); track("order_complete", { diff: e.order.diff, coins: e.order.coins, stars: e.order.stars, lights: e.order.lights ?? 0 }); break;
       case "level": this.queue.push(() => { this.audio.level(); this.open("level", e); }); track("level_up", { level: e.level }); break;
       case "unlock": if (e.what === "generator") this.toast(() => t("toast.newGenerator", { name: t(`gen.${e.id}`) }), true); else if (e.what === "guests") track("guests_open"); break;
       case "toast": { const chest = e.key === "toast.chestHint"; this.toast(() => t(e.key, e.vars), chest || e.key === "toast.dailyDone", chest ? () => this.g.chestTipDue() : undefined); break; }
@@ -585,14 +599,75 @@ export class App {
         if (e.phase !== "fire") break;
         track("beam_fire", { how: e.how, n: this.g.s.beam.shots });
         break;
-      case "task": track("repair", { task: e.taskId, chapter: e.chapter, n: this.g.s.manor.done.length }); break;
+      case "task": this.followed("manor"); track("repair", { task: e.taskId, chapter: e.chapter, n: this.g.s.manor.done.length }); break;
       default: break;
     }
   }
-  /** Опустел последний генератор: сразу говорим, какой вернётся первым и когда. Таймер виден и на самом предмете. */
-  private allRest(id: string) {
+  /** Что подсказано, пока ящик отдыхает, и до какого времени ждём, что игрок это сделает: так считается, помогла ли подсказка. */
+  private restHint: { kind: string; until: number } | null = null;
+  /** До этого времени пара для слияния качается раньше обычного. */
+  private eagerUntil = 0;
+  /** Когда окно «Генераторы отдыхают» закрыли в последний раз и выбрал ли игрок в нём что-нибудь. */
+  private restSeenAt = -1e9; private restActed = false;
+  /** Одна просьба в очереди, сколько бы раз ни нажали на пустой ящик. Пока окно ждало своей очереди, дело могло появиться. */
+  private askRest = () => {
+    const g = this.g, a = g.restAdvice();
+    if (!g.s.ftue.done || !a.stuck || this.screen !== "board") return;
+    this.restActed = false;
+    track("no_moves_modal", { ads: this.ads.available, calendar: a.moves.calendar, book: a.moves.book, shop: a.moves.box });
+    this.open("rest");
+  };
+  /**
+   * Ящик опустел (drained) или игрок нажал на пустой. Первое доступное дело по порядку важности подсвечено: готовый заказ,
+   * пара для слияния, другой ящик с зарядами, ремонт или подарок; о нём строка в карточке ящика, а где строке нет места
+   * (узкая карточка телефона стоя: название ящика обрезать нельзя) или карточка сейчас о другом — та же фраза сообщением
+   * над карточкой. Делать совсем нечего — окно «Генераторы отдыхают»; но не когда кончилась энергия или поле полно: там
+   * ускорение ящика хода не даст, и игра только говорит, когда он вернётся. Первый раз в жизни игрока — подсказка, чем
+   * заняться, пока ящик наполняется.
+   */
+  private rested(i: number, drained: boolean) {
+    const g = this.g, p = g.cell(i)?.p;
+    if (!p || !isGenerator(p.id)) return;
+    const a = g.restAdvice(i), m = a.moves, now = performance.now(), R = B.generatorRest;
+    if (drained) track("gen_empty", { id: p.id.slice(4), ready_orders: m.orders, pairs: m.loose, other_gens: m.charged });
+    this.drawCard();
+    // В обучении ведёт рука и текст шага: вторая подсказка поверх них не нужна.
+    if (!g.s.ftue.done) { if (drained) this.allRest(p.id); return; }
+    const line = this.card.querySelector<HTMLElement>(".adv"), inCard = !!line && !!line.offsetParent;
+    if (a.stuck) { if ((drained || now - this.restSeenAt > R.windowGapSec * 1000) && !this.queue.includes(this.askRest)) this.queue.push(this.askRest); }
+    // Подсказка зовёт сдать заказ или соединить предметы, поэтому приходит, когда есть что делать. Время — из настроек ящика.
+    else if (drained && !a.idle && g.tipOnce("rest")) this.toast(t(this.ads.available ? "tip.rest" : "tip.restNoAd", { t: t("time.min", { n: Math.round(B.generators[p.id.slice(4)]!.rechargeSec / 60) }) }));
+    else {
+      // Одно сообщение за раз. Совет про заказ, пару и другой ящик, которого не видно в карточке, важнее того, какой ящик
+      // вернётся первым: время и так стоит на ящике. Про ремонт и подарки — наоборот: сначала когда ждать, совет — по нажатию.
+      const strong = a.kind === "order" || a.kind === "pair" || a.kind === "gen", other = a.kind === "gen" ? g.cell(a.index)?.p : null;
+      const said = drained && !(strong && !inCard) && this.allRest(p.id);
+      if (!said && a.kind !== "none" && !inCard) this.toast(t(`rest.${a.kind}`, other ? { name: pieceName(other.id) } : undefined).replace("|", ""));
+    }
+    this.restHint = a.kind === "none" ? null : { kind: a.kind, until: now + R.followSec * 1000 };
+    switch (a.kind) {
+      case "order": { this.orders.root.classList.add("nudge"); const c = this.orders.ready; if (c) pulse(c, this.reduced, 1.06, 260); break; }
+      case "pair": this.eagerUntil = now + R.followSec * 1000; break;
+      case "gen": this.board.showHint([a.index]); break;
+      case "manor": bump(this.manorBtn, this.reduced); break;
+      case "shop": bump(this.shopBtn, this.reduced); break;
+      case "calendar": bump(this.hud.menu, this.reduced); break;
+      default: break;
+    }
+  }
+  /** Игрок сделал то, что подсказала карточка отдыхающего ящика. */
+  private followed(kind: string) {
+    const h = this.restHint;
+    if (!h) return;
+    const live = performance.now() < h.until;
+    if (live && h.kind === kind) track("gen_recharge_action", { action: kind === "pair" ? "merge" : kind, from: "hint" });
+    if (!live || h.kind === kind) this.restHint = null;
+  }
+  /** Опустел последний генератор: сразу говорим, какой вернётся первым и когда. Таймер виден и на самом предмете. true — сказали. */
+  private allRest(id: string): boolean {
     const rest = isGenerator(id) ? this.g.restIn() : null, first = rest && this.g.cell(rest.index)?.p;
     if (rest && first) this.toast(t("toast.allRest", { t: fmtTime(rest.ms), name: pieceName(first.id) }));
+    return !!rest && !!first;
   }
   /** Новый предмет улетает отметкой в меню: там лежит книга коллекции. */
   private toBook(i: number, id: string) {
@@ -659,7 +734,7 @@ export class App {
   }
   private tapPiece(i: number, dbl: boolean) {
     const p = this.g.cell(i)?.p; if (!p) return;
-    if (isGenerator(p.id)) { if (p.readyAt) { this.audio.empty(); this.drawCard(); } else this.g.tapGenerator(i); return; }
+    if (isGenerator(p.id)) { if (p.readyAt) { this.audio.empty(); this.rested(i, false); } else this.g.tapGenerator(i); return; }
     if (dbl) {
       if (p.id.startsWith("chest:")) { this.openChest(i); return; }
       if (this.g.collect(i)) return;
@@ -724,9 +799,9 @@ export class App {
       case "collect": g.collect(i); break;
       case "open": this.openChest(i); break;
       case "skip": { const price = g.chestSkipPrice(i); if (!g.skipChest(i)) poor(price); break; }
-      case "speed": { const price = g.speedupPrice(i); if (!g.speedup(i, "gems")) poor(price); break; }
+      case "speed": { const price = g.speedupPrice(i); if (g.speedup(i, "gems")) track("gen_recharge_action", { action: "gems", from: "card" }); else poor(price); break; }
       case "bubble": { const price = g.bubblePrice(i); if (g.buyBubble(i, "gems", uid)) track("bubble_buy", { how: "gems", price }); else poor(price); break; }
-      case "speedAd": void this.watch("generator", () => { if (!g.speedup(where(), "ad")) this.toast(t("toast.genFull")); }); break;
+      case "speedAd": void this.watch("generator", () => { if (g.speedup(where(), "ad")) track("gen_recharge_action", { action: "ad", from: "card" }); else this.toast(t("toast.genFull")); }); break;
       case "bubbleAd": g.held = uid ?? 0; void this.watch("bubble", () => {
         // Площадка открыла ролик поздно или сначала сказала «закрыто»: пузырь уже лопнул, но досмотренный ролик оплачен.
         if (!g.buyBubble(where(), "ad", uid)) g.owed(p!.id);
@@ -752,6 +827,7 @@ export class App {
     this.board.stopHint(); this.board.stopHand();
     this.audio.ui();
     this.holdNews();
+    if (kind === "shop" || kind === "calendar") this.followed(kind);
     this.win.open(kind, data);
     // Первый раз в магазине: один раз показываем, что коробка каждый день бесплатная.
     // Коробка стоит в магазине первой, поэтому подсказка о ней ложится внизу окна, а не на неё саму.
@@ -924,8 +1000,10 @@ export class App {
     this.board.stopHand(); this.swap("board"); this.refresh();
   }
   /** Переход 320 мс: слои сменяются без чёрного экрана. */
+  private boardAt = -1e9;
   private swap(to: "board" | "manor") {
     this.screen = to; this.showScreen(); this.playState(); this.ghosts.fresh();
+    if (to === "board") this.boardAt = performance.now();
     if (to === "manor") this.holdNews();
     const layer = to === "manor" ? this.manor.root : this.st.board;
     if (this.reduced) return;
@@ -949,15 +1027,32 @@ export class App {
     })) };
     this.markZones(); this.paint();
     let main: HTMLElement;
-    if (!next) main = this.guestCard();
+    if (!next) { main = this.guestCard(); this.manor.mark(null); }
     else {
-      const ok = g.canRepair(), miss = next.stars - g.s.wallet.stars;
-      main = el("div", { class: "task" }, icon("hammer", "mid"),
-        el("div", { class: "grow" }, el("small", {}, `${t("manor.next")}: ${t(`zone.${next.zone}`)}`), el("b", {}, t(`task.${next.id}`)),
-          el("span", { class: "rws" }, el("span", { class: miss > 0 ? "rw miss" : "rw" }, icon("star"), `${g.s.wallet.stars}/${next.stars}`), next.coins ? el("span", { class: g.s.wallet.coins < next.coins ? "rw miss" : "rw" }, icon("coin"), String(next.coins)) : null)),
+      const ok = g.canRepair(), miss = next.stars - g.s.wallet.stars, obj = next.id.slice(next.zone.length + 1);
+      // То, что чинят следующим, видно дважды: кольцом света на картине места и вырезкой из неё в карточке, рядом с ценой.
+      this.manor.mark(next.zone, obj);
+      main = el("div", { class: "task" }, this.fixThumb(next.zone, obj),
+        el("div", { class: "grow job" }, el("small", {}, `${t("manor.next")}: ${t(`zone.${next.zone}`)}`), el("b", {}, t(`task.${next.id}`)),
+          // Цена из звёзд и монет в узкой карточке занимает всю строку: слово «Цена» уступает им место (.two в style.css).
+          el("span", { class: next.coins ? "rws two" : "rws" }, el("small", { class: "lbl" }, t("manor.price")), el("span", { class: miss > 0 ? "rw miss" : "rw" }, icon("star"), `${g.s.wallet.stars}/${next.stars}`), next.coins ? el("span", { class: g.s.wallet.coins < next.coins ? "rw miss" : "rw" }, icon("coin"), String(next.coins)) : null)),
         ok ? el("button", { class: "btn cta repair", onclick: () => void this.repair(next.id) }, t("manor.repair")) : el("button", { class: "btn cta", onclick: () => { this.audio.ui(); this.goBoard(); } }, t("manor.earn")));
     }
     if (this.panel.lastElementChild === this.strip.root) this.panel.firstElementChild!.replaceWith(main); else this.panel.replaceChildren(main, this.strip.root);
+  }
+  /**
+   * Что чинят: вырезка из картинки места «до» по куску этого ремонта. Куска нет — молоток, как раньше. Картинка одна на место
+   * и переходит из карточки в карточку: перерисовка её заново не просит, а без сети она добивается своего сама, как плитки мест.
+   */
+  private fixThumb(zone: string, obj: string) {
+    const q = this.regions[zone]?.[obj];
+    if (!q) return icon("hammer", "mid");
+    const s = Math.min(1, Math.max(q.rx, q.ry) * 2.1), at = (c: number) => (s >= 1 ? 50 : (Math.min(1 - s, Math.max(0, c - s / 2)) / (1 - s)) * 100).toFixed(1);
+    const src = this.manor.url(`${zone}_old`), key = `fix ${src}`, pic = this.shots.get(key) ?? crop(src);
+    this.shots.set(key, pic);
+    // Увеличение вокруг точки, которая при нём остаётся на месте: так кусок встаёт в окошко, а край картинки за него не заходит.
+    pic.style.transformOrigin = `${at(q.x)}% ${at(q.y)}%`; pic.style.transform = `scale(${(1 / s).toFixed(3)})`;
+    return el("span", { class: "fix", "aria-hidden": "true" }, el("span", { class: "hole" }, pic), icon("hammer"));
   }
   private strip = { key: "", root: el("div") };
   /** Место на картинке. Пока не показано ни одного — то, которое откроется. */

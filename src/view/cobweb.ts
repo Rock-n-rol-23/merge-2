@@ -7,7 +7,7 @@ const R = 3; // нити не толще 2·R пикселей
 const CELL = 16; // сетка, по которой берётся местный цвет старой картинки
 const SLICE_MS = 6; // дольше подряд не считаем: игра в это время рисует кадры
 
-function pixels(src: CanvasImageSource, w: number, h: number): Uint8ClampedArray {
+export function pixels(src: CanvasImageSource, w: number, h: number): Uint8ClampedArray {
   const c = document.createElement("canvas"); c.width = w; c.height = h;
   const x = c.getContext("2d", { willReadFrequently: true })!;
   x.drawImage(src, 0, 0, w, h);

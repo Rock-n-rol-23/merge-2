@@ -88,6 +88,10 @@ need(Math.abs(Object.values(b.orders.mix).reduce((a, x) => a + x, 0) - 1) < 1e-6
   for (const x of b.board.preset ?? []) { need(spot(x) && cellAt(x.at) === "w", `board.preset: клетка ${x.at} — не паутина`); need(known(x.id), `board.preset: нет предмета ${x.id}`); }
   need((b.board.preset ?? []).some((x) => x.id === "tools.1"), "board.preset: под паутиной нужен гвоздь — пара к тому, что остался после первого заказа");
   for (const x of b.board.start) need(spot(x) && cellAt(x.at) === ".", `board.start: клетка ${x.at} закрыта`);
+  const rest = b.generatorRest;
+  need(rest && rest.hintSec >= 0.5 && rest.hintSec <= b.hintSec, "generatorRest.hintSec: от 0,5 с до hintSec — пара качается раньше обычной подсказки, но не под пальцем");
+  need(rest && rest.windowGapSec >= 0 && rest.windowGapSec <= 600, "generatorRest.windowGapSec: от 0 до 600 с между показами окна «Генераторы отдыхают»");
+  need(rest && rest.followSec >= 5 && rest.followSec <= 300, "generatorRest.followSec: от 5 до 300 с — сколько ждём, что игрок сделает подсказанное");
   const beam = b.lighthouseBeam;
   need(beam && Number.isInteger(beam.chargePerMerge) && beam.chargePerMerge >= 1, "lighthouseBeam.chargePerMerge: целое от 1");
   need(beam && Number.isInteger(beam.threshold) && beam.threshold >= beam.chargePerMerge && beam.threshold <= 20, "lighthouseBeam.threshold: от chargePerMerge до 20 (шкала рисует столько делений)");

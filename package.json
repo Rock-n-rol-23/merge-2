@@ -1,6 +1,6 @@
 {
   "name": "lighthouse-manor",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "Усадьба у маяка (Lighthouse Manor) — merge-2 с сюжетом. TypeScript + PixiJS v8 + Vite.",
   "license": "UNLICENSED",

@@ -46,6 +46,7 @@
   "new.badge": "New!",
   "manor.chapter": "Chapter {n}",
   "manor.next": "Next",
+  "manor.price": "Cost",
   "manor.repair": "Repair",
   "manor.earn": "To orders",
   "manor.continue": "Continue",
@@ -214,5 +215,19 @@
   "chain.need": "ordered",
   "card.info": "Item chain",
   "menu.export": "Funnel report (JSON)",
-  "toast.exported": "Report saved to a file"
+  "toast.exported": "Report saved to a file",
+  "tip.rest": "Recharging ({t}). Meanwhile: deliver an order, merge items, or speed up with an ad",
+  "tip.restNoAd": "Recharging ({t}). Meanwhile: deliver an order or merge items",
+  "time.min": "{n}m",
+  "rest.order": "An order is ready",
+  "rest.pair": "Merge items| on the board",
+  "rest.gen": "Available: {name}",
+  "rest.manor": "A repair is ready",
+  "rest.shop": "Gift in the shop",
+  "rest.calendar": "Gift in the calendar",
+  "card.free": "Free",
+  "rest.title": "Generators are recharging",
+  "rest.first": "First to refill: {name}",
+  "rest.ad": "Speed up with an ad",
+  "rest.pause": "Take a break — the boxes refill on their own"
 }
