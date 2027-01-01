@@ -2197,7 +2197,9 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
     // Тогда он проявляется за 300 мс, а не встаёт рывком, и картинка в итоге та же, что с готовым слоем.
     // Проверяется на месте, где «до» — затемнённая картинка «после»: у мест с нарисованной разрухой (zone-ruined.json) паутина лежит
     // отдельным слоем и приходит вместе с картинкой, считать и ждать там нечего. Их проверяет сценарий ruin.
-    const p = await open(); await grow(p, 0); await S(p, () => window.__game.goManor()); await p.waitForTimeout(500); const z = ZONES.find((x) => !RUINED[x.id]), done = z.tasks.slice(0, 3);
+    const p = await open(); await grow(p, 0); await S(p, () => window.__game.goManor()); await p.waitForTimeout(500); const z = ZONES.find((x) => !RUINED[x.id]);
+    if (!z) { console.log("  все места нарисованы разрушенными: опоздавший слой паутины проверять не на чем"); ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close(); return; }
+    const done = z.tasks.slice(0, 3);
     const seen = await S(p, ([zone, list, limit]) => new Promise((res) => { const m = window.__game.manor, out = [], t0 = performance.now();
       const tick = () => { const on = m.zone === zone, a = m.clean ? m.clean.alpha : -1; if (on) out.push(+a.toFixed(3)); if ((on && a > 0.999) || performance.now() - t0 > limit) res(out); else requestAnimationFrame(tick); };
       void m.show(zone, list); requestAnimationFrame(tick); }), [z.id, done, 8000 * K]);
@@ -2342,9 +2344,9 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       ok(share.steps >= 0.5 && share.steps > 2 * Math.max(share.bench, share.door, share.lantern), tag + ": после ремонта ступеней сильно изменились ступени, а не скамья, дверь и фонарь: " + Object.entries(share).map(([k, x]) => k + " " + (x * 100).toFixed(0) + " %").join(", "));
       v = await look(); ok(v.obj === "door" && v.glints === 1 && Math.abs(v.at.x - v.q.x) < 0.01 && Math.abs(v.at.y - v.q.y) < 0.01 && /porch_old/.test(v.fix?.img ?? ""), tag + ": кольцо и вырезка перешли на дверь: " + JSON.stringify({ obj: v.obj, n: v.glints, at: v.at }));
       if (!first) { ok(p.errors.length === 0, tag + ": ошибки: " + p.errors.join("; ")); await p.context().close(); continue; }
-      // Другое место главы тоже разрушенное; готовое место и место по-старому идут без кольца и без ошибок.
+      // Другие места тоже разрушенные; без следующего ремонта на них кольца нет.
       const other = await S(p, async () => { const a = window.__game, m = a.manor, out = {}; for (const z of ["kitchen", "garden", "living"]) { await m.preload(z); await m.show(z, []); out[z] = { ruined: !!m.ruin, glints: m.glints.length }; } await m.show("porch", a.g.s.manor.done); out.back = { ruined: !!m.ruin, glints: m.glints.length }; return out; });
-      ok(other.kitchen.ruined && other.garden.ruined && !other.living.ruined && [other.kitchen, other.garden, other.living].every((x) => x.glints === 0) && other.back.ruined && other.back.glints === 1, tag + ": кухня и сад разрушенные, гостиная по-старому, кольцо только там, где следующий ремонт: " + JSON.stringify(other));
+      ok(other.kitchen.ruined && other.garden.ruined && other.living.ruined && [other.kitchen, other.garden, other.living].every((x) => x.glints === 0) && other.back.ruined && other.back.glints === 1, tag + ": кухня, сад и гостиная разрушенные, кольцо только там, где следующий ремонт: " + JSON.stringify(other));
       ok(p.errors.length === 0, tag + ": ошибки: " + p.errors.join("; ")); await p.context().close();
     }
     if (!part("ruin", combos).some(([w, , lang]) => w === 375 && lang === "ru")) return;

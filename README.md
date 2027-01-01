@@ -100,6 +100,8 @@ npm run dev
 - **Grok (Grok Build):** склонируйте репозиторий и запустите Grok в его папке, `AGENTS.md` он
   прочитает сам. В обычном чате Grok дайте ссылку на репозиторий и попросите начать с `AGENTS.md`.
 
+Витрина площадок описана в [`docs/storefront.md`](docs/storefront.md), события и воронка — в [`docs/analytics.md`](docs/analytics.md).
+
 ## Материалы для карточки
 
 Папка [`store/`](store/) — комплект для публикации. Исходники собраны из арта игры и снимков настоящего геймплея.
@@ -112,7 +114,7 @@ npm run dev
 | `store/yandex/screens/` | скриншоты геймплея: телефон 9:16 и компьютер 16:9, RU и EN |
 | `store/yandex/gameplay-horizontal.mp4` | Яндекс Игры, горизонтальное видео геймплея |
 | `store/yandex/ru.txt`, `en.txt` | название, краткое и полное описание, «Как играть» |
-| `store/crazygames/landscape-1920x1080.png`, `portrait-800x1200.png`, `square-800x800.png` | обложки CrazyGames |
+| `store/crazygames/landscape-1920x1080.png`, `portrait-800x1200.png`, `portrait-900x1200.png`, `square-800x800.png` | обложки CrazyGames |
 | `store/poki/thumbnail-1080.png`, `thumbnail-animated.mp4` | статичная и анимированная обложки Poki |
 
 Пересобрать картинки обложек: `python3 tools/store-art.py`. Скриншоты и видео геймплея: `node tools/store-shots.mjs`.

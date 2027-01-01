@@ -53,23 +53,24 @@ def save_jpg(im, path, q=90):
 
 
 coast = load("public/assets/bg/coast.webp")
-light = load("public/assets/zones/lighthouse_new.webp")
-porch = load("public/assets/zones/porch_new.webp")
-living = load("public/assets/zones/living_new.webp")
+light = load("public/assets/zones/lighthouse_old.webp")
+porch = load("public/assets/zones/porch_old.webp")
+living = load("public/assets/zones/living_old.webp")
 alice = key_black(load("public/assets/portraits/alice_resolve.webp"))
 icon_src = load("public/apple-touch-icon.png")
 
 icon = cover_fit(light, 512, 512, 0.5, 0.42)
 save_png(icon, OUT / "yandex" / "icon-512.png")
 
-ya_cover = cover_fit(coast, 800, 470, 0.55, 0.48)
+ya_cover = cover_fit(porch, 800, 470, 0.52, 0.42)
 save_png(ya_cover, OUT / "yandex" / "cover-800x470.png")
-save_jpg(cover_fit(coast, 1560, 520, 0.5, 0.5), OUT / "yandex" / "cover-sets-desktop-1560x520.jpg")
+save_jpg(cover_fit(porch, 1560, 520, 0.5, 0.4), OUT / "yandex" / "cover-sets-desktop-1560x520.jpg")
 save_png(cover_fit(porch, 1400, 1400, 0.5, 0.45), OUT / "yandex" / "cover-sets-mobile-1400x1400.png")
 
 for name, src, size, ax, ay, title_size, ty in [
-    ("landscape-1920x1080", coast, (1920, 1080), 0.52, 0.48, 92, 980),
+    ("landscape-1920x1080", porch, (1920, 1080), 0.52, 0.42, 92, 980),
     ("portrait-800x1200", light, (800, 1200), 0.5, 0.42, 54, 1100),
+    ("portrait-900x1200", light, (900, 1200), 0.5, 0.42, 54, 1100),
     ("square-800x800", light, (800, 800), 0.5, 0.4, 52, 730),
 ]:
     im = cover_fit(src, size[0], size[1], ax, ay)
