@@ -152,10 +152,16 @@ export class ManorView {
     const ids = this.tasks(zone), flags = ids.map((id) => done.includes(id)), n = flags.filter(Boolean).length;
     return ruin.state(flags, n >= ids.length ? 1 : WARM_RUIN[Math.min(n, WARM_RUIN.length - 1)]!, webAt(n));
   }
-  /** Подгрузить зону заранее, чтобы переход был без пустого кадра. */
-  preload(zone: string) {
+  /**
+   * Подгрузить зону заранее, чтобы переход был без пустого кадра. Известно, что уже починено (done), — разрушенное место
+   * собирается тут же, в фоне: иначе первое нажатие «Усадьба» ждало бы сборку треть секунды, а на слабом телефоне — больше.
+   */
+  preload(zone: string, done?: string[]) {
     return Promise.all([this.tex(`${zone}_old`), this.tex(`${zone}_new`)])
-      .then(([o, n]) => this.ruinOf(zone, o, n).then((r) => (r ? null : this.eraser(zone, o, n)))).then(() => {}, () => {});
+      .then(([o, n]) => this.ruinOf(zone, o, n).then((r) => {
+        if (!r) return this.eraser(zone, o, n);
+        return done && this.tasks(zone).some((id) => !done.includes(id)) ? this.stateOf(r, zone, done) : null;
+      })).then(() => {}, () => {});
   }
 
   /** false — картинка не загрузилась, на экране осталась прежняя. */

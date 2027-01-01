@@ -281,6 +281,16 @@ const threads = (p, zone, shots) => S(p, async ([zone, list]) => {
 }, [zone, shots]);
 /** Наступило ли событие за ms миллисекунд. Сервер без видеокарты рисует кадр до секунды: там ждём до десяти секунд, скорость не судим. */
 const soon = (p, fn, arg, ms = 400) => p.waitForFunction(fn, arg, { timeout: K > 1 ? 1e4 : ms, polling: 16 }).then(() => true, () => false);
+// Игрок жмёт «Усадьбу» с поля. Вход ждём событием, а не 700 мс: картинку разрушенного места игра собирает дольше, чем качала
+// прежнюю, и на сервере второе нажатие приходилось на кнопку, которая уже скрылась вместе с полем, — оно стояло до конца срока.
+// Ответ: true — усадьба открылась, false — нажали, а она не открылась (это сбой игры), null — нажать не вышло: переход уже
+// случился или поверх поля успело открыться окно, цикл игрока разберётся с ним следующим шагом.
+const visit = async (p) => {
+  await p.waitForFunction(() => !window.__game.going, null, { timeout: 15000 * K }).catch(() => {});
+  if ((await S(p, () => window.__game.screen)) !== "board") return null;
+  if (!(await p.locator(".n-manor").click({ timeout: 3000 * K }).then(() => true, () => false))) return null;
+  return soon(p, () => window.__game.screen === "manor" && !window.__game.going, null, 6000);
+};
 /** Дождаться того, что видно снаружи страницы: запись в облако, покупку. Не дольше ms, на медленном сервере в K раз дольше. */
 const until = async (cond, ms = 5000) => { for (const end = Date.now() + ms * K; !(await cond()) && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20)); };
 const frames2 = (p) => S(p, () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
@@ -989,7 +999,7 @@ const tests = {
         acts++;
         if (/пар|такой же/.test(s.tip) && !s.pair) ok(false, `${w}×${h}: подсказка «${s.tip}», а пары на поле нет`);
         if (s.ready) { await p.locator(".order.ready").first().click(); await p.waitForTimeout(900); continue; }
-        if (s.can) { await p.locator(".n-manor").click(); await p.waitForTimeout(700); continue; }
+        if (s.can) { if ((await visit(p)) === false) ok(false, `${w}×${h}: «Усадьба» нажата, а усадьба не открылась`); continue; }
         if (s.pair) { await drag(p, ...s.pair); await p.waitForTimeout(200); continue; }
         ok(/ящик/.test(s.tip), `${w}×${h}: пар нет, подсказка ведёт к ящику: «${s.tip}»`);
         await p.waitForFunction(() => window.__game.board.handShown, null, { timeout: 4000 * K }).catch(() => {}); await p.waitForTimeout(200);
@@ -1030,7 +1040,7 @@ const tests = {
         if (s.tip && coach === null) coach = await S(p, () => document.querySelector(".coach p")?.textContent ?? "");
         if (s.ready) { await p.locator(".order.ready").first().click(); await p.waitForTimeout(900); continue; }
         if (s.can && s.tip) { if (!(await p.locator(".order.tip").click({ timeout: 3000 * K }).then(() => true, () => false))) continue; tipGo = await p.waitForFunction(() => window.__game.screen === "manor", null, { timeout: 5000 * K }).then(() => true, () => false); await p.waitForTimeout(400); continue; }
-        if (s.can) { await p.locator(".n-manor").click(); await p.waitForTimeout(700); continue; }
+        if (s.can) { if ((await visit(p)) === false) ok(false, `${at}: «Усадьба» нажата, а усадьба не открылась`); continue; }
         if (s.pair) { await drag(p, ...s.pair); await p.waitForTimeout(200); continue; }
         await tap(p, await gen(p)); await p.waitForTimeout(250);
       }
@@ -2283,7 +2293,18 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
     const TXT = Object.fromEntries(["ru", "en", "pt"].map((l) => [l, JSON.parse(readFileSync(new URL(`../../src/i18n/content.${l}.json`, import.meta.url), "utf8"))]));
     const combos = [[375, 667], [390, 844], [844, 390], [1440, 900]].flatMap(([w, h]) => ["ru", "en", "pt"].map((lang) => [w, h, lang]));
     for (const [w, h, lang] of part("ruin", combos)) {
-      const p = await open({ w, h, lang }), tag = `${w}×${h} ${lang}`, first = w === 375 && lang === "ru"; await S(p, () => { const a = window.__game; a.g.s.wallet.stars = 1; a.g.s.stats.merges = 3; return a.goManor(); }); await p.waitForTimeout(500);
+      const p = await open({ w, h, lang }), tag = `${w}×${h} ${lang}`, first = w === 375 && lang === "ru";
+      // Картинку разрушенного крыльца игра собирает в фоне сразу после старта: первое нажатие «Усадьба» сборку не ждёт.
+      const built = await S(p, async (n) => { const m = window.__game.manor, nap = () => new Promise((f) => setTimeout(f, 50)); let k = 0;
+        for (; k < n && !m.ruins.has("porch"); k++) await nap();
+        const r = await m.ruins.get("porch"); if (!r) return -1;
+        for (; k < n && !r.ready.size; k++) await nap();
+        window.__built = [...r.ready.values()][0];
+        return r.ready.size; }, 200 * K);
+      ok(built === 1, `${tag}: картинка разрушенного крыльца собрана до первого входа в усадьбу (${built})`);
+      await S(p, () => { const a = window.__game; a.g.s.wallet.stars = 1; a.g.s.stats.merges = 3; return a.goManor(); });
+      ok(await S(p, () => !!window.__built && window.__game.manor.texState === window.__built), `${tag}: на экране усадьбы — та самая картинка, что собрана заранее`);
+      await p.waitForTimeout(500);
       const calm = async () => { await S(p, () => { const a = window.__game; a.lastInput = performance.now() + 6e4; a.board.stopHand(); a.spot.hide(true); }); await frames2(p); }; await calm();
       const look = () => S(p, () => {
         const a = window.__game, m = a.manor, g = m.glints[0], reg = a.regions.porch, fix = document.querySelector(".task .fix"), cost = document.querySelector(".task .lbl"), box = (n) => { const b = n.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; };
@@ -2637,9 +2658,11 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       ok(await soon(p, () => { const a = window.__game, b = document.querySelector(".mpanel .task .btn"); return a.screen === "manor" && !!b && !b.classList.contains("repair") && a.board.handShown && a.spot.shown; }, null, 5000), `${at}: после ремонта рука на «К заказам»`);
       // Возвращение на поле на шаге 5: подсветка встаёт через 0,3 с, и сообщение «Задание выполнено», которое ждало в усадьбе,
       // её не задерживает и не гасит. Страница сама отмечает, когда вернулись, когда зажглась подсветка и было ли при этом сообщение.
-      const backWatch = (key) => S(p, ([key, text]) => { const a = window.__game, m = (window[key] = {}); a.toast(text, true);
+      // Миг возвращения берём у самой игры (boardAt), а не по кадрам: на сервере кадр идёт четверть секунды, отсчёт начинался бы
+      // с опозданием и 300 мс выглядели бы как 60. Что это именно нынешнее возвращение, видно по тому, что оно позже начала слежки.
+      const backWatch = (key) => S(p, ([key, text]) => { const a = window.__game, m = (window[key] = { t0: performance.now() }); a.toast(text, true);
         const tick = () => { const t = performance.now(), on = a.spot.shown && a.board.handShown, toast = !!document.querySelector(".toast:not(.out)");
-          if (a.screen === "board") { m.back ??= t; if (toast) m.toasts = (m.toasts ?? 0) + 1; if (on && m.lit === undefined) { m.lit = t - m.back; m.with = toast; } if (m.lit !== undefined && toast && !on) m.lost = (m.lost ?? 0) + 1; if (m.toasts && !toast) m.gone = true; }
+          if (a.screen === "board" && a.boardAt >= m.t0) { m.back ??= a.boardAt; if (toast) m.toasts = (m.toasts ?? 0) + 1; if (on && m.lit === undefined) { m.lit = t - m.back; m.with = toast; } if (m.lit !== undefined && toast && !on) m.lost = (m.lost ?? 0) + 1; if (m.toasts && !toast) m.gone = true; }
           if (!m.gone || m.lit === undefined) requestAnimationFrame(tick); }; tick(); }, [key, say("toast.dailyDone")]);
       const backLit = async (key, step) => {
         ok(await soon(p, () => window.__game.screen === "board", null, 4000), `${at}: шаг ${step}, вернулись на поле`);
@@ -2954,7 +2977,7 @@ for (const [n, [k, of]] of PART) if (!(Number.isInteger(k) && Number.isInteger(o
 const unknown = want.filter((n) => !Object.hasOwn(tests, n)); if (unknown.length) { fails++; console.error("✗ нет сценария: " + unknown.join(", ") + ". Есть: " + Object.keys(tests).join(" ")); }
 for (const [n, f] of Object.entries(tests)) {
   if (want.length && !want.includes(n)) continue;
-  const c = checks, t = Date.now(); console.log(n); try { await f(); } catch (e) { fails++; console.error("  ✗ сценарий упал: " + String(e).split("\n").slice(0, 3).join(" ")); } console.log(`  ${checks - c} проверок, ${((Date.now() - t) / 1000).toFixed(0)} с`);
+  const c = checks, t = Date.now(); console.log(n); try { await f(); } catch (e) { fails++; console.error("  ✗ сценарий упал: " + String(e).split("\n").slice(0, 14).join(" ")); } console.log(`  ${checks - c} проверок, ${((Date.now() - t) / 1000).toFixed(0)} с`);
 }
 for (const n of PART.keys()) if (Object.hasOwn(tests, n) && !divided.has(n)) { fails++; console.error(`✗ сценарий ${n} на части не делится`); }
 await browser.close(); await server.close(); rmSync(`node_modules/.vite-e2e-${process.pid}`, { recursive: true, force: true });

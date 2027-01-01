@@ -164,7 +164,7 @@ export class App {
     if (phase === "over") this.onRace("end", race.endAt > seen);
     setInterval(() => this.second(), 1000);
     setInterval(() => this.pump(), 200);
-    void this.manor.preload(this.zoneNow());
+    void this.manor.preload(this.zoneNow(), this.g.s.manor.done);
     setTimeout(() => { this.late = true; this.vista(); }, FINE_MS);
   }
 
@@ -1115,6 +1115,7 @@ export class App {
     if (!this.g.repair(id)) return;
     // Пока идёт сцена, заранее грузим то, что понадобится сразу после неё: портреты разговора и картинку следующего места.
     for (const l of scenes[this.pendingScene() ?? ""] ?? []) new Image().src = ASSET(`portraits/${l.who}_${l.mood}.webp`);
+    // Здесь только загрузка: собирать разрушенное следующее место посреди сцены — значит отнимать у неё кадры. Сборка — после сцены, ниже.
     void this.manor.preload(this.nextZone());
     if (TASKS.filter((x) => x.chapter === next.chapter).at(-1)!.id === id) void this.loadPic(next.chapter);
     this.frame.classList.add("cinema");
@@ -1128,7 +1129,7 @@ export class App {
     await this.playScenes();
     // Реклама — сразу после сцены, пока игрок в усадьбе и ничего не начал. Картинка следующего места грузится тем временем:
     // на медленной сети это секунды, и ролик, дождавшийся её, открылся бы уже посреди игры на поле.
-    void this.manor.preload(this.nextZone());
+    void this.manor.preload(this.nextZone(), this.g.s.manor.done);
     await this.adBreak("repair");
     await this.moveOn(next.zone);
   }
