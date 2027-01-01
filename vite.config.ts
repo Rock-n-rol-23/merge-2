@@ -14,6 +14,7 @@ const damageArt = listDamageArt(new URL(`./public/assets/${damage.dir}/`, import
 export default defineConfig(({ mode }) => {
   const platform = ["yandex", "crazygames", "poki", "vk", "gamedistribution"].includes(mode) ? mode : "standalone";
   const env = loadEnv(mode, process.cwd(), "VITE_");
+  const cgBasic = platform === "crazygames" && (process.env.CG_BASIC === "1" || process.argv.includes("--basic"));
   return {
     base: "./",
     plugins: [
@@ -30,6 +31,7 @@ export default defineConfig(({ mode }) => {
     define: {
       __PLATFORM__: JSON.stringify(platform),
       __VERSION__: JSON.stringify(pkg.version),
+      __CG_BASIC__: JSON.stringify(cgBasic),
       __DAMAGE_ART__: JSON.stringify(damageArt),
     },
     build: {

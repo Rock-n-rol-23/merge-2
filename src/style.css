@@ -62,6 +62,7 @@ h1,h2,h3,p{margin:0}h1,h2,h3{font-weight:900;line-height:1.1;text-wrap:balance}s
 .level{position:relative}.level .mark{display:none;position:absolute;right:-4px;bottom:-5px;width:22px;height:22px}.racing .mark{display:block}
 button:active:not(:disabled,[aria-disabled=true]){transform:scale(.95)}.chip:active,.level:active{transform:none}
 button{transition:transform .1s var(--out)}
+@media (hover:hover) and (pointer:fine){button:hover:not(:disabled,[aria-disabled=true]){filter:brightness(1.07)}.btn:hover:not(:disabled,[aria-disabled=true]),.nav:hover,.round:hover,.order:hover,.chip:hover,.level:hover{filter:brightness(1.06)}}
 
 /* заказы: вся карточка — кнопка */
 .orders{display:flex;gap:6px;padding:3px 6px;z-index:2}
@@ -307,3 +308,4 @@ body:not(.desk) [data-mode=wide] .n-manor.ready{box-shadow:0 0 0 2px var(--coral
 .coach p.long{font-size:14px}.desk [data-mode=wide] .coach p.long{font-size:17px}
 /* состояние переключателя словом: не только цветом */
 .toggle .state{display:block;line-height:1.1}
+.calm button,.calm .btn,.calm .nav,.calm .round,.calm .order,.calm .chip,.calm .level{filter:none}
