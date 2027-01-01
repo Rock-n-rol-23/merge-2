@@ -3357,7 +3357,7 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       await still(p, ".modal");
       const win = await S(p, () => { const n = document.querySelector(".modal:not([hidden]) .win.w-rest"); if (!n) return null; const b = n.getBoundingClientRect(), ad = n.querySelector(".btn.ad"); return { title: n.querySelector("h2").textContent, ad: ad?.textContent ?? null, adOn: !!ad && !ad.disabled, timer: n.querySelector(".huge")?.textContent ?? "", inside: b.left >= -0.5 && b.top >= -0.5 && b.right <= innerWidth + 0.5 && b.bottom <= innerHeight + 0.5, wide: document.documentElement.scrollWidth - innerWidth }; });
       ok(win && plain(win.title) === plain(U["rest.title"]) && /^\d:\d\d$/.test(win.timer) && win.inside && win.wide <= 0, `${at} [4]: окно «${U["rest.title"]}» с временем до ближайшего ящика, целиком на экране: ${JSON.stringify(win)}`);
-      ok(win?.ad?.includes(U["rest.ad"]) && win.adOn, `${at} [4]: с ?demo=1 в окне есть «${U["rest.ad"]}»: ${JSON.stringify(win?.ad)}`);
+      ok(U["rest.ad"] === U["card.free"] && win?.ad?.includes(U["card.free"]) && win.adOn, `${at} [4]: с ?demo=1 в окне есть «${U["card.free"]}», та же подпись, что на карточке: ${JSON.stringify({ ad: win?.ad, rest: U["rest.ad"], card: U["card.free"] })}`);
       await shut(p);
       // Ролик из карточки досмотрен: ящик снова полон. Перед нажатием ждём защиту от двойного касания: ящик нажат только что.
       box = await lay(p, { order: true, told: true }); await tap(p, box); await p.waitForSelector(".card .mini.free", { timeout: 4000 * K }).catch(() => {}); await p.waitForTimeout(560);
