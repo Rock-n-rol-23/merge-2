@@ -1,0 +1,11 @@
+Title: Lighthouse Manor
+
+Short description: Merge items and restore the old house by the lighthouse.
+
+Description:
+A cozy merge-2 story game. Alice returns to her grandmother's abandoned house by the sea. Merge matching items, fill neighbour orders, and spend the stars you earn on the porch, kitchen, garden and other rooms. Three chapters, nine places and 54 repairs. Merges charge the lighthouse beam: when it is full, the beam clears a cobweb, opens a crate or upgrades an item. Progress saves itself, and you can change the language in the menu. Play on a phone or a computer.
+
+How to play:
+Drag an item onto a matching one: two become one new item. Tap the toolbox to get a new item. Each tap costs one energy, and energy refills by itself. When the board holds everything on an order card, tap the card to get coins and stars. When you have enough stars, open Manor and repair the house. Store spare items or sell them. If energy runs out, take a break: it refills even when the game is closed.
+
+SEO description: A cozy merge-2: merge items, fill neighbour orders and restore the manor by the lighthouse.

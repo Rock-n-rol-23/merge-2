@@ -1313,6 +1313,17 @@ export class App {
       if (this.cloudOk && !this.slept()) this.away(); this.lastInput = performance.now(); this.quiet("blur", false); this.audio.unlock(); this.board.stopHint(); this.orders.root.classList.remove("nudge");
     };
     addEventListener("pointerdown", input, true); addEventListener("keydown", input, true); addEventListener("keyup", (e) => under(e), true);
+    addEventListener("keydown", (e) => {
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || this.hush.has("platform") || this.buying) return;
+      const k = e.key;
+      if (k === "m" || k === "M" || k === "ь" || k === "Ь") {
+        const s = this.g.s.settings, on = s.music || s.sfx;
+        s.music = s.sfx = !on; this.applySettings(); this.win.refresh();
+      }
+      if ((k === "p" || k === "P" || k === "з" || k === "З") && !this.win.isOpen && !this.inDialog && !this.intro && !this.wiped) {
+        e.preventDefault(); this.open("menu");
+      }
+    });
     this.ghosts = dropGhosts();
     addEventListener("pointermove", (e) => { if (e.buttons) this.lastInput = performance.now(); }, true);
     const pause = (why: string) => { this.quiet(why, true); this.board.abortDrag(); };
