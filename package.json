@@ -23,7 +23,8 @@
     "weight": "node tools/weight.mjs",
     "layout": "node --disable-warning=ExperimentalWarning tools/layout-matrix.mjs",
     "verify": "npm run validate && npm run typecheck && npm test && npm run layout && vite build && npm run weight",
-    "play": "node tests/e2e/all.mjs"
+    "play": "node tests/e2e/all.mjs",
+    "builds": "node tools/check-builds.mjs"
   },
   "dependencies": {
     "@fontsource-variable/nunito": "^6.0.1",
