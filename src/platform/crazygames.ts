@@ -82,7 +82,10 @@ export class CrazyGamesAdapter extends BaseAdapter {
   }
 
   // https://docs.crazygames.com/sdk/game/
+  private toldReady = false;
   override ready(): void {
+    if (this.toldReady) return;
+    this.toldReady = true;
     safe("loadingStop", () => this.sdk?.game.loadingStop?.());
   }
 
@@ -106,15 +109,17 @@ export class CrazyGamesAdapter extends BaseAdapter {
 
   /** После ошибки adsDisabled (Basic Launch, детский режим) реклама не предлагается. */
   override hasRewarded(): boolean {
-    return this.sdk !== null && !this.adsDisabled;
+    return !__CG_BASIC__ && this.sdk !== null && !this.adsDisabled;
   }
 
   override showRewarded(_placement: string, give: () => void): Promise<"rewarded" | "closed" | "error"> {
+    if (__CG_BASIC__) return Promise.resolve("error");
     // Отдельного «закрыл раньше времени» в SDK v3 нет: всё, кроме adFinished, — ошибка.
     return this.requestAd<"rewarded" | "closed" | "error">("rewarded", "rewarded", () => "error", "closed", give);
   }
 
   override showInterstitial(_placement: string, seen: () => void): Promise<"shown" | "skipped" | "error"> {
+    if (__CG_BASIC__) return Promise.resolve("skipped");
     const why = (code: string) => (["adsDisabled", "adCooldown", "unfilled"].includes(code) ? "skipped" : "error");
     return this.requestAd<"shown" | "skipped" | "error">("midgame", "shown", why, "shown", seen);
   }

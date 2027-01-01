@@ -1,0 +1,7 @@
+Title: Lighthouse Manor
+
+Description:
+Merge matching items, fill neighbour orders and restore a seaside manor room by room. A cozy story merge-2 with three chapters and 54 repairs.
+
+Controls:
+Mouse or touch: drag items to merge, tap generators and orders. On desktop, P opens the menu and M toggles sound.

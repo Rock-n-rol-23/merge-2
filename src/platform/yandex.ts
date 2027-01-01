@@ -116,8 +116,11 @@ export class YandexAdapter extends BaseAdapter {
     }
   }
 
+  private toldReady = false;
   // https://yandex.ru/dev/games/doc/ru/sdk/sdk-gameready
   override ready(): void {
+    if (this.toldReady) return;
+    this.toldReady = true;
     safe("LoadingAPI.ready", () => this.sdk?.features.LoadingAPI?.ready());
   }
 

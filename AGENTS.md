@@ -42,7 +42,7 @@ npm run builds                    # сборки Яндекс Игр, CrazyGames
 
 Один сценарий: `node tests/e2e/play.mjs abuse` (имена: `ftue guide restart rotate abuse taps
 fingers touchwin greedy pace edges feel board tabs cloud money devices leave copies net windows energy screens desk timers room
-undo coach answers ads adfail finale after talk warm restore perf intro steps beam funnel langs chain ruin rest guard`). Длинный делится на независимые части: `talk:1/2`, `talk:2/2`.
+undo coach answers ads adfail finale after talk warm restore perf intro steps beam funnel langs chain ruin rest ready guard`). Длинный делится на независимые части: `talk:1/2`, `talk:2/2`.
 Другой браузер: `ENGINE=webkit npm run play` (Safari) или `ENGINE=firefox`, сначала `npx playwright install webkit firefox`.
 Проверки идут без звука: под управлением теста игра молчит сама. Открываете её руками, чтобы что-то проверить, — добавьте
 `&mute`: `http://127.0.0.1:5180/?debug=1&mute`.
