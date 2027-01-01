@@ -36,8 +36,11 @@ export class PokiAdapter extends BaseAdapter {
     this.sdkOk = true;
   }
 
+  private toldReady = false;
   // https://developers.poki.com/guide/sdk-html5
   override ready(): void {
+    if (this.toldReady) return;
+    this.toldReady = true;
     safe("gameLoadingFinished", () => this.sdk?.gameLoadingFinished());
   }
 

@@ -1,5 +1,5 @@
 // Сквозные прогоны в настоящем браузере, мышью и касаниями: npm run play [-- имя ...]
-// Имена: ftue guide restart rotate abuse taps fingers tabs touchwin greedy pace edges feel board cloud money devices leave copies net adfail windows energy screens desk timers room undo coach answers ads finale after talk warm restore ruin rest perf intro steps beam funnel langs chain. Снимки — в art/tmp/shots (в git не идут).
+// Имена: ftue guide restart rotate abuse taps fingers tabs touchwin greedy pace edges feel board cloud money devices leave copies net adfail windows energy screens desk timers room undo coach answers ads finale after talk warm restore ruin rest perf intro steps beam funnel langs chain ready. Снимки — в art/tmp/shots (в git не идут).
 import { chromium, firefox, webkit } from "playwright";
 import { createServer } from "vite";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -2969,6 +2969,104 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       const low = await audit(p, ".bottom"); ok(!low.length, `${at}: карточка предмета — ${low.join("; ")}`);
       await p.locator(".card .txt.info").click(); ok(await soon(p, () => document.querySelector(".modal:not([hidden]) .chainrow .step.cur b")?.textContent === "1", null, 2500), `${at}: «i» открыл цепочку, текущий уровень отмечен`);
       ok(p.errors.length === 0, `${at}: ошибки ${p.errors.join("; ")}`); await ctx.close();
+    }
+  },
+  async ready() {
+    const twice = (log) => log.some((x, i) => i && x === log[i - 1]);
+    const hide = (p, on) => S(p, (on) => { Object.defineProperty(document, "hidden", { value: on, configurable: true }); document.dispatchEvent(new Event("visibilitychange")); }, on);
+    const snap = (p) => S(p, () => { const a = window.__game; return { hush: [...a.hush], frozen: !!a.st.frozen, paused: !!a.audio.paused, hidden: document.hidden, win: a.win.kind ?? "", screen: a.screen, dialog: !!a.inDialog, play: [...(window.__sdk?.play ?? [])], ready: window.__sdk?.ready ?? 0, load: [...(window.__sdk?.load ?? [])], ads: a.ads.available, adBtns: document.querySelectorAll(".btn.ad, .mini.ad").length }; });
+    const boot = async (mode, mock, extra = {}) => {
+      const env = extra.basic ? { CG_BASIC: "1" } : {};
+      const prev = process.env.CG_BASIC; if (extra.basic) process.env.CG_BASIC = "1"; else delete process.env.CG_BASIC;
+      const srv = await createServer({ mode, cacheDir: `node_modules/.vite-e2e-ready-${mode}-${extra.basic ? "b" : "f"}-${process.pid}`, server: { port: 6100 + Math.floor(Math.random() * 80), host: "127.0.0.1", hmr: false, watch: null }, logLevel: "error", define: extra.basic ? { __CG_BASIC__: "true" } : undefined });
+      await srv.listen();
+      if (prev === undefined) delete process.env.CG_BASIC; else process.env.CG_BASIC = prev;
+      const p = await (await browser.newContext({ viewport: extra.w ? { width: extra.w, height: extra.h } : { width: 375, height: 667 }, locale: extra.lang === "en" ? "en-US" : "ru-RU" })).newPage();
+      p.errors = []; p.setDefaultTimeout(8000 * K); p.on("pageerror", (e) => p.errors.push(String(e)));
+      await p.addInitScript(() => { window.__sdk = { ready: 0, play: [], load: [], ads: 0 }; });
+      await p.route(mock.url, (r) => r.fulfill({ contentType: "text/javascript", body: mock.body }));
+      await p.goto(srv.resolvedUrls.local[0] + `?debug=1&lang=${extra.lang ?? "ru"}`);
+      await p.waitForFunction(() => window.__game?.hud, null, { timeout: 20000 * K });
+      return { p, srv };
+    };
+    const shut = async ({ p, srv }, mode, basic) => { ok(!p.errors.length, `${mode}${basic ? " basic" : ""}: ошибки ${p.errors.join("; ")}`); await p.context().close(); await srv.close(); rmSync(`node_modules/.vite-e2e-ready-${mode}-${basic ? "b" : "f"}-${process.pid}`, { recursive: true, force: true }); };
+
+    const yaMock = { url: "**/sdk.js", body: `window.YaGames={init:async()=>({features:{LoadingAPI:{ready(){window.__sdk.ready++}},GameplayAPI:{start(){window.__sdk.play.push("start")},stop(){window.__sdk.play.push("stop")}}},environment:{i18n:{lang:"ru"}},serverTime:()=>Date.now(),getPlayer:async()=>({getData:async()=>({}),setData:async()=>{}}),getPayments:async()=>{throw new Error("нет")},adv:{showRewardedVideo:({callbacks:c})=>{window.__sdk.ads++;c.onOpen&&c.onOpen();setTimeout(()=>{c.onRewarded&&c.onRewarded();c.onClose&&c.onClose()},400)},showFullscreenAdv:({callbacks:c})=>{window.__sdk.ads++;c.onOpen&&c.onOpen();setTimeout(()=>c.onClose&&c.onClose(true),400)}}})}` };
+    const cgMock = { url: "**/crazygames-sdk-v3.js", body: `window.CrazyGames={SDK:{environment:"local",init:async()=>{},game:{loadingStart(){window.__sdk.load.push("start")},loadingStop(){window.__sdk.ready++;window.__sdk.load.push("stop")},gameplayStart(){window.__sdk.play.push("start")},gameplayStop(){window.__sdk.play.push("stop")},settings:{muteAudio:false},addSettingsChangeListener(){}},ad:{requestAd(type,cb){window.__sdk.ads++;cb.adStarted&&cb.adStarted();setTimeout(()=>cb.adFinished&&cb.adFinished(),400)}},data:{getItem(){return null},setItem(){}},user:{systemInfo:{locale:"ru"}}}}` };
+    const pokiMock = { url: "**/poki-sdk.js", body: `window.PokiSDK={init:async()=>{},gameLoadingFinished(){window.__sdk.ready++},gameplayStart(){window.__sdk.play.push("start")},gameplayStop(){window.__sdk.play.push("stop")},commercialBreak:async(on)=>{on&&on();await new Promise(r=>setTimeout(r,400))},rewardedBreak:async(on)=>{window.__sdk.ads++;on&&on();await new Promise(r=>setTimeout(r,400));return true}}` };
+
+    {
+      const g = await boot("yandex", yaMock, { lang: "ru" }); const { p } = g;
+      let v = await snap(p); ok(v.ready === 1, `Яндекс: LoadingAPI.ready один раз при готовности, сейчас ${v.ready}`);
+      ok(v.dialog && !v.play.includes("start"), `Яндекс: на вступлении геймплей ещё не начат: ${v.play.join(",")}`);
+      await skipIntro(p); await p.waitForTimeout(200); v = await snap(p);
+      ok(v.play.at(-1) === "start" && !twice(v.play), `Яндекс: после «Начать ремонт» gameplayStart, без двойных вызовов: ${v.play.join(",")}`);
+      await p.keyboard.press("p"); await p.waitForTimeout(350); v = await snap(p);
+      ok(v.win === "menu" && v.play.at(-1) === "stop" && !twice(v.play), `Яндекс: P открывает меню и gameplayStop: ${JSON.stringify({ win: v.win, play: v.play })}`);
+      await p.keyboard.press("Escape"); await p.waitForTimeout(350); v = await snap(p);
+      ok(!v.win && v.play.at(-1) === "start" && !twice(v.play), `Яндекс: Escape закрывает меню и gameplayStart: ${v.play.join(",")}`);
+      const sound0 = await S(p, () => ({ music: window.__game.g.s.settings.music, sfx: window.__game.g.s.settings.sfx }));
+      await p.keyboard.press("m"); await p.waitForTimeout(80); const sound1 = await S(p, () => ({ music: window.__game.g.s.settings.music, sfx: window.__game.g.s.settings.sfx }));
+      ok(sound1.music === !sound0.music && sound1.sfx === !sound0.sfx, `M переключает звук: ${JSON.stringify(sound0)} → ${JSON.stringify(sound1)}`);
+      await p.keyboard.press("m");
+      await hide(p, true); await p.waitForTimeout(80); v = await snap(p);
+      ok(v.hush.includes("hidden") && v.paused && v.play.at(-1) === "stop" && !twice(v.play), `Яндекс: вкладка скрыта — звук и геймплей стоят: ${JSON.stringify(v)}`);
+      await hide(p, false); await p.waitForTimeout(80); v = await snap(p);
+      ok(!v.hush.includes("hidden") && !v.paused && v.play.at(-1) === "start" && !twice(v.play), `Яндекс: вкладка снова видна — звук и геймплей вернулись: ${JSON.stringify(v)}`);
+      await S(p, () => { const a = window.__game, g = a.g; g.s.wallet.energy = 0; g.s.energyAt = g.now; a.refresh(); a.open("energy"); });
+      await p.waitForTimeout(400); await p.locator(".w-energy .btn.ad").click(); await p.waitForTimeout(80); v = await snap(p);
+      ok(v.frozen && v.hush.includes("platform") && v.paused && v.play.at(-1) === "stop" && !twice(v.play), `Яндекс: ролик ставит игру и звук на паузу: ${JSON.stringify(v)}`);
+      await p.waitForTimeout(500); v = await snap(p);
+      ok(!v.frozen && !v.hush.includes("platform") && v.ready === 1 && !twice(v.play), `Яндекс: после ролика игра продолжается, ready по-прежнему один: ${JSON.stringify({ frozen: v.frozen, ready: v.ready, play: v.play })}`);
+      await shot(p, "ready-yandex"); await shut(g, "yandex");
+    }
+    {
+      const g = await boot("poki", pokiMock); const { p } = g;
+      let v = await snap(p); ok(v.ready === 1, `Poki: gameLoadingFinished один раз, сейчас ${v.ready}`);
+      ok(!v.play.includes("start"), `Poki: до первого действия gameplayStart нет: ${v.play.join(",")}`);
+      await skipIntro(p); await p.waitForTimeout(200); v = await snap(p);
+      ok(v.play.at(-1) === "start" && !twice(v.play), `Poki: после первого действия gameplayStart: ${v.play.join(",")}`);
+      await hide(p, true); await p.waitForTimeout(80); v = await snap(p);
+      ok(v.paused && v.play.at(-1) === "stop" && !twice(v.play), `Poki: вкладка скрыта: ${JSON.stringify({ paused: v.paused, play: v.play })}`);
+      await hide(p, false); await p.waitForTimeout(80); v = await snap(p);
+      ok(!v.paused && v.play.at(-1) === "start" && !twice(v.play), `Poki: вкладка видна: ${v.play.join(",")}`);
+      await S(p, () => { const a = window.__game, g = a.g; g.s.wallet.energy = 0; g.s.energyAt = g.now; a.refresh(); a.open("energy"); });
+      await p.waitForTimeout(400); await p.locator(".w-energy .btn.ad").click(); await p.waitForTimeout(80); v = await snap(p);
+      ok(v.frozen && v.paused && v.play.at(-1) === "stop" && !twice(v.play), `Poki: ролик — пауза: ${JSON.stringify({ frozen: v.frozen, play: v.play })}`);
+      await p.waitForTimeout(500); v = await snap(p);
+      ok(!v.frozen && v.ready === 1 && !twice(v.play), `Poki: после ролика без двойных stop/start: ${v.play.join(",")}`);
+      await shut(g, "poki");
+    }
+    {
+      const g = await boot("crazygames", cgMock); const { p } = g;
+      let v = await snap(p); ok(v.ready === 1 && v.load.includes("start") && v.load.includes("stop"), `CrazyGames: loadingStart/Stop, ready один: ${JSON.stringify(v.load)} ready=${v.ready}`);
+      await skipIntro(p); await p.waitForTimeout(200); v = await snap(p);
+      ok(v.play.at(-1) === "start" && !twice(v.play), `CrazyGames Full: gameplayStart: ${v.play.join(",")}`);
+      ok(v.ads, "CrazyGames Full: ролики доступны");
+      await hide(p, true); await p.waitForTimeout(80); v = await snap(p);
+      ok(v.paused && v.play.at(-1) === "stop" && !twice(v.play), `CrazyGames: вкладка скрыта: ${v.play.join(",")}`);
+      await hide(p, false); await p.waitForTimeout(80);
+      await S(p, () => { const a = window.__game, g = a.g; g.s.wallet.energy = 0; g.s.energyAt = g.now; a.refresh(); a.open("energy"); });
+      await p.waitForTimeout(400); ok(await p.locator(".w-energy .btn.ad").count() === 1, "CrazyGames Full: кнопка ролика на месте");
+      await p.locator(".w-energy .btn.ad").click(); await p.waitForTimeout(80); v = await snap(p);
+      ok(v.frozen && v.paused && v.play.at(-1) === "stop" && !twice(v.play), `CrazyGames: ролик — пауза: ${v.play.join(",")}`);
+      await p.waitForTimeout(500); v = await snap(p); ok(!v.frozen && !twice(v.play) && v.ready === 1, `CrazyGames: после ролика: ${v.play.join(",")}`);
+      await shut(g, "crazygames");
+    }
+    {
+      const g = await boot("crazygames", cgMock, { basic: true }); const { p } = g;
+      await skipIntro(p); await grow(p, 6);
+      await S(p, () => { const a = window.__game, g = a.g; Object.assign(g.s.ftue, { step: 7, done: true }); g.s.wallet.energy = 0; g.s.energyAt = g.now; a.refresh(); a.open("energy"); });
+      await p.waitForTimeout(450);
+      let v = await snap(p); const ads = await S(p, () => ({ available: window.__game.ads.available, rewarded: window.__game.pf.hasRewarded(), labels: [...document.querySelectorAll("button")].map((b) => b.textContent).filter((t) => /ролик|видео|реклам|бесплатн/i.test(t ?? "")) }));
+      ok(!ads.available && !ads.rewarded && ads.labels.length === 0 && (await p.locator(".btn.ad, .mini.ad").count()) === 0, `CrazyGames Basic: кнопок ролика нет: ${JSON.stringify(ads)} energy=${JSON.stringify(v)}`);
+      await shot(p, "ready-cg-basic");
+      await S(p, () => window.__game.win.close()); await p.waitForTimeout(200);
+      await S(p, () => { const a = window.__game, g = a.g; Object.assign(g.s.wallet, { gems: 50, coins: 500, energy: 20 }); g.s.ftue.done = true; a.refresh(); a.open("shop"); });
+      await p.waitForTimeout(400);
+      ok((await p.locator(".btn.ad, .mini.ad").count()) === 0, "CrazyGames Basic: в магазине нет кнопок ролика");
+      const asked = await S(p, () => window.__sdk.ads); ok(asked === 0, `CrazyGames Basic: SDK рекламы не вызывался (${asked})`);
+      await shut(g, "crazygames", true);
     }
   },
 };

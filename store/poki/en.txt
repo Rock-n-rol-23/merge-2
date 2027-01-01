@@ -1,0 +1,7 @@
+Title: Lighthouse Manor
+
+Description:
+A cozy merge-2. Merge items, help the neighbours and restore the lighthouse manor.
+
+Controls:
+Drag to merge. Tap the toolbox, orders and the Manor button. Works with mouse or touch.

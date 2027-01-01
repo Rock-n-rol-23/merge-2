@@ -1,6 +1,7 @@
 // Константы, которые подставляет Vite (define в vite.config.ts).
 declare const __PLATFORM__: "standalone" | "yandex" | "crazygames" | "poki" | "vk" | "gamedistribution";
 declare const __VERSION__: string;
+declare const __CG_BASIC__: boolean;
 
 // Номера кабинетов: приходят из окружения сборки, в репозитории их нет.
 interface ImportMetaEnv {
