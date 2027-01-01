@@ -177,6 +177,21 @@ for (const [l, d] of Object.entries(langs)) {
   }
 }
 if (regions) for (const t of tasks) { const [z, o] = t.split("."); const r = regions[z]?.[o]; need(r && [r, ...(r.also ?? [])].every((q) => [q.x, q.y, q.rx, q.ry].every((v) => v >= 0 && v <= 1)), `zone-regions: нет области ${t}`); }
+// Слои поломок (zone-damage.json): место и ремонт существуют, у ремонта есть мазки, файл художника назван по месту и ремонту.
+// У каждого ремонта игры должно быть разрушенное «до» — нарисованное (zone-ruined.json) или слоем: иначе место покажется целым.
+const damage = safe("config/zone-damage.json"), drawn = safe("config/zone-ruined.json") ?? {};
+if (damage) {
+  need(typeof damage.dir === "string" && /^[\w/-]+$/.test(damage.dir), "zone-damage: dir — папка внутри public/assets, без точек и пробелов");
+  need(typeof damage.file === "string" && damage.file.includes("{zone}") && damage.file.includes("{task}"), "zone-damage: в имени файла file нужны {zone} и {task}");
+  for (const [z, list] of Object.entries(damage.zones ?? {})) {
+    need(!(z in drawn), `zone-damage: у места ${z} уже есть нарисованное «до» (zone-ruined.json) — слои поломок ему не нужны`);
+    for (const [o, marks] of Object.entries(list)) {
+      need(tasks.includes(`${z}.${o}`), `zone-damage: нет ремонта ${z}.${o}`);
+      need(Array.isArray(marks) && marks.length > 0 && marks.every((m) => m && typeof m.k === "string"), `zone-damage: у ${z}.${o} нет мазков или у мазка нет вида k`);
+    }
+  }
+  for (const t of tasks) { const [z, o] = t.split("."); need(z in drawn || damage.zones?.[z]?.[o], `zone-damage: у ремонта ${t} нет поломки — место показалось бы целым`); }
+}
 
 // Строки интерфейса и код сходятся в обе стороны: опечатка в ключе показала бы игроку сам ключ, а забытую строку
 // переводили бы зря. Составные ключи (`gen.${id}`) подходят по началу и концу.

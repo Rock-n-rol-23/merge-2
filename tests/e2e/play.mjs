@@ -1,5 +1,5 @@
 // Сквозные прогоны в настоящем браузере, мышью и касаниями: npm run play [-- имя ...]
-// Имена: ftue guide restart rotate abuse taps fingers tabs touchwin greedy pace edges feel board cloud money devices leave copies net adfail windows energy screens desk timers room undo coach answers ads finale after talk warm restore ruin rest perf intro steps beam funnel langs chain ready. Снимки — в art/tmp/shots (в git не идут).
+// Имена: ftue guide restart rotate abuse taps fingers tabs touchwin greedy pace edges feel board cloud money devices leave copies net adfail windows energy screens desk timers room undo coach answers ads finale after talk warm restore ruin wreck rest perf intro steps beam funnel langs chain ready. Снимки — в art/tmp/shots (в git не идут).
 import { chromium, firefox, webkit } from "playwright";
 import { createServer } from "vite";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -2195,10 +2195,11 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
     }
     // Слой без паутины считается в игре и может опоздать к картинке: вход в усадьбу сразу после загрузки, вкладка другого места.
     // Тогда он проявляется за 300 мс, а не встаёт рывком, и картинка в итоге та же, что с готовым слоем.
-    // Проверяется на месте, где «до» — затемнённая картинка «после»: у мест с нарисованной разрухой (zone-ruined.json) паутина лежит
-    // отдельным слоем и приходит вместе с картинкой, считать и ждать там нечего. Их проверяет сценарий ruin.
+    // Так идёт место, у которого разрушенное «до» собрать не вышло: оно показывается по-старому, затемнённой картинкой «после».
+    // У мест с нарисованной разрухой (zone-ruined.json) и со слоями поломок (zone-damage.json) паутина приходит вместе с картинкой,
+    // считать и ждать там нечего: их проверяют сценарии ruin и wreck. Поэтому здесь сборка разрушенного места выключена.
     const p = await open(); await grow(p, 0); await S(p, () => window.__game.goManor()); await p.waitForTimeout(500); const z = ZONES.find((x) => !RUINED[x.id]), done = z.tasks.slice(0, 3);
-    const seen = await S(p, ([zone, list, limit]) => new Promise((res) => { const m = window.__game.manor, out = [], t0 = performance.now();
+    const seen = await S(p, ([zone, list, limit]) => new Promise((res) => { const m = window.__game.manor, out = [], t0 = performance.now(); m.ruins.set(zone, Promise.resolve(null));
       const tick = () => { const on = m.zone === zone, a = m.clean ? m.clean.alpha : -1; if (on) out.push(+a.toFixed(3)); if ((on && a > 0.999) || performance.now() - t0 > limit) res(out); else requestAnimationFrame(tick); };
       void m.show(zone, list); requestAnimationFrame(tick); }), [z.id, done, 8000 * K]);
     const from = seen.findIndex((a) => a >= 0), fade = from < 0 ? [] : seen.slice(from), mid = new Set(fade.filter((a) => a > 0.01 && a < 0.99)).size;
@@ -2342,9 +2343,13 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       ok(share.steps >= 0.5 && share.steps > 2 * Math.max(share.bench, share.door, share.lantern), tag + ": после ремонта ступеней сильно изменились ступени, а не скамья, дверь и фонарь: " + Object.entries(share).map(([k, x]) => k + " " + (x * 100).toFixed(0) + " %").join(", "));
       v = await look(); ok(v.obj === "door" && v.glints === 1 && Math.abs(v.at.x - v.q.x) < 0.01 && Math.abs(v.at.y - v.q.y) < 0.01 && /porch_old/.test(v.fix?.img ?? ""), tag + ": кольцо и вырезка перешли на дверь: " + JSON.stringify({ obj: v.obj, n: v.glints, at: v.at }));
       if (!first) { ok(p.errors.length === 0, tag + ": ошибки: " + p.errors.join("; ")); await p.context().close(); continue; }
-      // Другое место главы тоже разрушенное; готовое место и место по-старому идут без кольца и без ошибок.
-      const other = await S(p, async () => { const a = window.__game, m = a.manor, out = {}; for (const z of ["kitchen", "garden", "living"]) { await m.preload(z); await m.show(z, []); out[z] = { ruined: !!m.ruin, glints: m.glints.length }; } await m.show("porch", a.g.s.manor.done); out.back = { ruined: !!m.ruin, glints: m.glints.length }; return out; });
-      ok(other.kitchen.ruined && other.garden.ruined && !other.living.ruined && [other.kitchen, other.garden, other.living].every((x) => x.glints === 0) && other.back.ruined && other.back.glints === 1, tag + ": кухня и сад разрушенные, гостиная по-старому, кольцо только там, где следующий ремонт: " + JSON.stringify(other));
+      // Другое место главы тоже разрушенное, и место следующей главы тоже (его поломки лежат слоями — сценарий wreck); кольца там нет.
+      // Не собралось разрушенное (слои поломок не посчитались) — место идёт по-старому, затемнённой картинкой, без кольца и без ошибок.
+      const other = await S(p, async () => { const a = window.__game, m = a.manor, out = {}; for (const z of ["kitchen", "garden", "living"]) { await m.preload(z); await m.show(z, []); out[z] = { ruined: !!m.ruin, glints: m.glints.length }; }
+        const proto = CanvasRenderingContext2D.prototype, read = proto.getImageData; proto.getImageData = () => { throw new Error("точки картинки не прочитались"); };
+        try { await m.show("bedroom", []); } finally { proto.getImageData = read; } out.plain = { ruined: !!m.ruin, glints: m.glints.length, shown: m.shown, built: await m.ruins.get("bedroom") }; m.ruins.delete("bedroom");
+        await m.show("porch", a.g.s.manor.done); out.back = { ruined: !!m.ruin, glints: m.glints.length }; return out; });
+      ok(other.kitchen.ruined && other.garden.ruined && other.living.ruined && !other.plain.ruined && other.plain.built === null && other.plain.shown === "bedroom" && [other.kitchen, other.garden, other.living, other.plain].every((x) => x.glints === 0) && other.back.ruined && other.back.glints === 1, tag + ": кухня, сад и гостиная разрушенные, несобранное место по-старому, кольцо только там, где следующий ремонт: " + JSON.stringify(other));
       ok(p.errors.length === 0, tag + ": ошибки: " + p.errors.join("; ")); await p.context().close();
     }
     if (!part("ruin", combos).some(([w, , lang]) => w === 375 && lang === "ru")) return;
@@ -2356,6 +2361,119 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
     p = await open(); await p.route(/porch_web/, (r) => r.abort());
     const bare = await S(p, async () => { const a = window.__game, m = a.manor; m.ruins.clear(); m.cache.delete("porch_web"); a.g.s.wallet.stars = 1; a.g.s.stats.merges = 3; await a.goManor(); await new Promise((r) => setTimeout(r, 500)); return { shown: m.shown, ruined: !!m.ruin, screen: a.screen }; });
     ok(bare.shown === "porch" && bare.screen === "manor" && bare.ruined, "слой паутины не пришёл — место показано без него: " + JSON.stringify(bare)); await p.context().close();
+  },
+  async wreck() {
+    // Главы 2–3: нарисованного «до» ещё нет, поломка каждого ремонта лежит отдельным слоем (zone-damage.json, src/view/damage.ts).
+    // Место выглядит разрушенным, кольцо зовёт к следующей поломке, ремонт чинит своё, остальное остаётся сломанным.
+    // Слой поломки подменяется файлом художника. Телефон, телефон на боку и большой экран в три колонки, мышью.
+    const DMG = JSON.parse(readFileSync(new URL("../../src/config/zone-damage.json", import.meta.url), "utf8")), combos = [[390, 844, "ru"], [1920, 1080, "ru"], [844, 390, "en"], [375, 667, "pt"]];
+    // Доля заметно разных точек между двумя снимками сцены: в куске каждого ремонта (in) и вне всех кусков (out). red — доля точек второго снимка цвета подставного файла (пурпурный: такого в картинах нет).
+    const shares = (p, a, b, regs, limit = 60) => S(p, async ([a, b, regs, limit]) => {
+      const load = async (s) => createImageBitmap(await (await fetch("data:image/png;base64," + s)).blob()), A = await load(a), B = await load(b), W = A.width, H = A.height, px = (im) => { const c = new OffscreenCanvas(W, H), x = c.getContext("2d"); x.drawImage(im, 0, 0, W, H); return x.getImageData(0, 0, W, H).data; }, P = px(A), Q = px(B);
+      const inside = (q, u, v, k) => [q, ...(q.also ?? [])].some((s) => ((u - s.x) / s.rx) ** 2 + ((v - s.y) / s.ry) ** 2 < k * k), out = { in: {}, red: {}, out: 0, redOut: 0 }; let far = 0, hit = 0, red = 0;
+      const differ = (i) => Math.abs(P[i] - Q[i]) + Math.abs(P[i + 1] - Q[i + 1]) + Math.abs(P[i + 2] - Q[i + 2]) > limit, isRed = (i) => Q[i] - Q[i + 1] > 100 && Q[i + 2] - Q[i + 1] > 100;
+      for (const [name, q] of Object.entries(regs)) { let n = 0, d = 0, r = 0; for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) { if (!inside(q, x / W, y / H, 0.75)) continue; const i = (y * W + x) * 4; n++; if (differ(i)) d++; if (isRed(i)) r++; } out.in[name] = n ? d / n : 0; out.red[name] = n ? r / n : 0; }
+      for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) { if (Object.values(regs).some((q) => inside(q, x / W, y / H, 1.2))) continue; const i = (y * W + x) * 4; far++; if (differ(i)) hit++; if (isRed(i)) red++; }
+      out.out = far ? hit / far : 0; out.redOut = far ? red / far : 0; return out;
+    }, [a, b, regs, limit]);
+    const pct = (o) => Object.entries(o).map(([k, x]) => k + " " + (x * 100).toFixed(0) + " %").join(", ");
+    for (const [w, h, lang] of part("wreck", combos)) {
+      const p = await open({ w, h, lang }), tag = `${w}×${h} ${lang}`, desk = w >= 1200;
+      await grow(p, 18); await S(p, () => { const a = window.__game, t = a.g.nextTask(); a.g.s.wallet.stars = t.stars; a.g.s.wallet.coins = Math.max(a.g.s.wallet.coins, t.coins); return a.goManor(); });
+      const there = await p.waitForFunction(() => window.__game.screen === "manor" && window.__game.manor.shown === "living", null, { timeout: 20000 * K }).then(() => true, () => false);
+      ok(there, tag + ": после главы 1 усадьба открывается на гостиной"); if (!there) { await p.context().close(); continue; }
+      // Экран усадьбы проявляется: снимок раньше вышел бы полупрозрачным. Ждём конец перехода, а не миллисекунды.
+      await p.waitForFunction(() => !window.__game.going, null, { timeout: 15000 * K }).catch(() => {}); await still(p, ".frame"); await p.waitForTimeout(500);
+      const calm = async () => { await S(p, () => { const a = window.__game; a.lastInput = performance.now() + 6e4; a.board.stopHand(); a.spot.hide(true); }); await frames2(p); }; await calm();
+      const look = () => S(p, () => {
+        const a = window.__game, m = a.manor, g = m.glints[0], next = a.g.nextTask(), [zone, obj] = next.id.split("."), img = document.querySelector(".task .fix img"), L = a.L, box = (n) => { const b = n.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; };
+        return { zone, obj, shown: m.shown, ruined: !!m.ruin, wrecked: m.wrecked(zone), clean: !!m.clean, glints: m.glints.length, on: !!g && g.visible && g.alpha > 0.05, at: g ? { x: g.x / m.r.w, y: g.y / m.r.h } : null, q: a.regions[zone][obj],
+          img: (img?.src ?? "").slice(0, 5), drawn: (img?.naturalWidth ?? 0) > 0, seen: img ? getComputedStyle(img).opacity : "", mode: L.mode, wide: document.documentElement.scrollWidth - innerWidth, tall: document.documentElement.scrollHeight - innerHeight,
+          scene: box(document.querySelector(".scenehit")), panel: box(document.querySelector(".mpanel")), card: box(document.querySelector(".task")), view: { w: innerWidth, h: innerHeight }, cursor: document.querySelector(".repair") ? getComputedStyle(document.querySelector(".repair")).cursor : "" };
+      });
+      // Вырезка в карточке — из собранной картинки со сломанным предметом: её ждём событием, она приходит вслед за картиной места.
+      await p.waitForFunction(() => { const i = document.querySelector(".task .fix img"); return !!i && i.src.startsWith("blob:") && i.naturalWidth > 0 && getComputedStyle(i).opacity === "1"; }, null, { timeout: 15000 * K }).catch(() => {});
+      let v = await look();
+      ok(v.ruined && v.wrecked && !v.clean, tag + ": гостиная собрана разрушенной, как места главы 1 " + JSON.stringify({ ruined: v.ruined, wrecked: v.wrecked, clean: v.clean }));
+      ok(v.obj === "fireplace" && v.glints === 1 && v.on && Math.abs(v.at.x - v.q.x) < 0.01 && Math.abs(v.at.y - v.q.y) < 0.01, tag + ": кольцо света стоит на камине: " + JSON.stringify({ obj: v.obj, n: v.glints, on: v.on, at: v.at }));
+      ok(v.img === "blob:" && v.drawn && v.seen === "1", tag + ": в карточке задачи — вырезка сломанного камина из собранной картинки " + JSON.stringify({ img: v.img, drawn: v.drawn, seen: v.seen }));
+      ok(v.wide <= 0 && v.card.x >= 0 && v.card.x + v.card.w <= v.view.w + 0.5 && v.card.y + v.card.h <= v.view.h + 0.5 && v.scene.x >= 0 && v.scene.x + v.scene.w <= v.view.w + 0.5 && v.scene.y >= 0 && v.scene.y + v.scene.h <= v.view.h + 0.5, tag + ": картина и карточка целиком на экране " + JSON.stringify({ scene: v.scene, card: v.card, wide: v.wide }));
+      if (desk) {
+        // Большой экран. На поле три колонки — заказы, поле, карточка; в усадьбе на их месте картина и панель задачи. Никто ни на кого
+        // не наезжает и не выходит за фрейм; на экране картина и панель стоят там, где посчитала раскладка. Мышь над картиной ничего не ломает.
+        const cols = await S(p, () => { const L = window.__game.L, f = document.querySelector(".frame").getBoundingClientRect(), k = f.width / L.frame.w; return { mode: L.mode, orders: L.orders, board: L.board, bottom: L.bottom, scene: L.scene, panel: L.panel, frame: L.frame, fx: f.x, k }; }), apart = (a, b) => a.x + a.w <= b.x + 0.5 || b.x + b.w <= a.x + 0.5, fits = (c) => c.w >= 170 && c.x >= 0 && c.x + c.w <= cols.frame.w + 0.5;
+        ok(cols.mode === "wide" && apart(cols.orders, cols.board) && apart(cols.board, cols.bottom) && [cols.orders, cols.board, cols.bottom].every(fits) && apart(cols.scene, cols.panel) && [cols.scene, cols.panel].every(fits), tag + ": три колонки поля и картина с панелью не наезжают друг на друга " + JSON.stringify(cols));
+        ok(Math.abs(v.scene.x - (cols.fx + cols.scene.x * cols.k)) <= 2 && Math.abs(v.scene.w - cols.scene.w * cols.k) <= 2 && v.panel.x >= v.scene.x + v.scene.w - 1, tag + ": картина стоит в своей колонке, панель задачи — справа от неё " + JSON.stringify({ scene: v.scene, panel: v.panel }));
+        await p.mouse.move(v.scene.x + v.scene.w * v.q.x, v.scene.y + v.scene.h * v.q.y, { steps: 6 }); await p.mouse.move(v.card.x + v.card.w / 2, v.card.y + v.card.h / 2, { steps: 6 }); await frames2(p);
+        const hov = await look(); ok(hov.cursor === "pointer" && hov.glints === 1 && hov.obj === "fireplace" && hov.shown === "living", tag + ": мышь над картиной и карточкой — кольцо на месте, кнопка ремонта под курсором-рукой " + JSON.stringify({ cursor: hov.cursor, n: hov.glints }));
+      }
+      const regs = await S(p, () => window.__game.regions.living), before = await sceneShot(p); await shot(p, `wreck-before-${w}-${lang}`);
+      // Та же гостиная без поломок: вместо каждого слоя — пустой файл художника. Так проверяется и сама подмена слоя файлом.
+      const swap = (how) => S(p, async (how) => {
+        const a = window.__game, m = a.manor, dot = (c) => { const k = document.createElement("canvas"); k.width = k.height = 8; if (c) { const x = k.getContext("2d"); x.fillStyle = c; x.fillRect(0, 0, 8, 8); } return k.toDataURL("image/png"); };
+        window.__art ??= m.art; m.art = how === "own" ? window.__art : how === "blank" ? () => dot("") : (zone, task) => (task === "fireplace" ? dot("#ff00ff") : window.__art(zone, task));
+        m.ruins.delete("living"); await m.show("living", how === "red+fix" ? [...a.g.s.manor.done, "living.fireplace"] : a.g.s.manor.done); return !!m.ruin;
+      }, how).then(async (r) => { await calm(); if (soft) await p.waitForTimeout(400); return r; });
+      ok(await swap("blank"), tag + ": место с пустыми слоями собралось"); const bare = await sceneShot(p); await shot(p, `wreck-bare-${w}-${lang}`);
+      let d = await shares(p, bare, before, regs);
+      ok(Object.values(d.in).every((x) => x >= 0.05) && d.out <= 0.002, tag + ": у каждого ремонта гостиной своя заметная поломка, вне кусков картинка та же: " + pct(d.in) + "; вне кусков " + (d.out * 100).toFixed(2) + " %");
+      await swap("red"); const red = await sceneShot(p); d = await shares(p, bare, red, regs);
+      ok(d.red.fireplace >= 0.5 && d.redOut <= 0.001 && Object.entries(d.red).every(([k, x]) => k === "fireplace" || x <= 0.1), tag + ": файл художника лёг на место поломки камина и не вышел за его кусок: " + pct(d.red) + "; вне кусков " + (d.redOut * 100).toFixed(2) + " %");
+      await swap("red+fix"); await shot(p, `wreck-redfix-${w}-${lang}`); d = await shares(p, bare, await sceneShot(p), regs); ok(d.red.fireplace <= 0.02, tag + ": после ремонта камина слоя его поломки нет: красного " + (d.red.fireplace * 100).toFixed(1) + " %");
+      await swap("own"); d = await shares(p, before, await sceneShot(p), regs, 36); ok(Object.values(d.in).every((x) => x <= 0.003) && d.out <= 0.003, tag + ": собранная заново картинка та же самая: " + pct(d.in));
+      // Ремонт мышью или касанием: пыль и щепки, чинится камин, остальное остаётся сломанным, кольцо переходит на диван.
+      await S(p, () => { const a = window.__game, m = (window.__marks = { chips: 0, dust: 0, sparks: 0 }); for (const k of ["chips", "dust", "sparks"]) { const f = a.fx[k].bind(a.fx); a.fx[k] = (...x) => { m[k]++; return f(...x); }; } });
+      await p.locator(".repair").click(); await p.waitForFunction(() => window.__game.manor.playing, null, { timeout: 4000 * K }).catch(() => {});
+      await p.waitForFunction(() => !window.__game.manor.playing && window.__game.g.s.manor.done.length === 19, null, { timeout: 12000 * K });
+      const m = await S(p, () => window.__marks); ok(m.chips === 1 && m.dust === 1 && m.sparks === 1, tag + ": ремонт — пыль и щепки, потом золотые искры " + JSON.stringify(m));
+      await endTalk(p); await calm(); await p.waitForTimeout(600); const after = await sceneShot(p); await shot(p, `wreck-after-${w}-${lang}`);
+      d = await shares(p, before, after, regs, 90);
+      ok(d.in.fireplace >= 0.5 && d.in.fireplace > 2 * Math.max(d.in.sofa, d.in.bookcase, d.in.carpet), tag + ": после ремонта сильно изменился камин, а не диван, шкаф и ковёр: " + pct(d.in));
+      v = await look(); ok(v.obj === "sofa" && v.glints === 1 && Math.abs(v.at.x - v.q.x) < 0.01 && Math.abs(v.at.y - v.q.y) < 0.01 && v.ruined, tag + ": кольцо перешло на диван: " + JSON.stringify({ obj: v.obj, n: v.glints, at: v.at }));
+      ok(await swap("blank"), tag + ": место после ремонта с пустыми слоями собралось"); d = await shares(p, await sceneShot(p), after, regs); await swap("own");
+      ok(d.in.fireplace <= 0.01 && ["sofa", "carpet", "bookcase", "drapes", "chandelier"].every((k) => d.in[k] >= 0.05), tag + ": камин починен, остальные пять поломок на месте: " + pct(d.in));
+      const fit = await audit(p, ".mpanel"); ok(!fit.length, `${tag}, панель задачи: ${fit.slice(0, 4).join(" | ")}`);
+      ok(p.errors.length === 0, tag + ": ошибки: " + p.errors.join("; ")); await p.context().close();
+    }
+    if (!part("wreck", combos).some(([w]) => w === 390)) return;
+    // Все шесть мест глав 2–3 по точкам собранной картинки «до»: у каждого из 36 ремонтов своя поломка, вне кусков поломок нет.
+    const p = await open({ w: 390, h: 844 });
+    const all = await S(p, async (zones) => {
+      const a = window.__game, m = a.manor, own = m.art, blank = document.createElement("canvas").toDataURL("image/png"), out = {};
+      const bake = async (z) => { m.ruins.delete(z); m.want = z; await m.preload(z, []); return (await m.ruins.get(z))?.px ?? null; };
+      const inside = (q, u, v, k) => [q, ...(q.also ?? [])].some((s) => ((u - s.x) / s.rx) ** 2 + ((v - s.y) / s.ry) ** 2 < k * k);
+      for (const z of zones) {
+        m.art = own; const A = await bake(z); m.art = () => blank; const B = await bake(z); m.art = own; m.ruins.delete(z);
+        if (!A || !B) { out[z] = null; continue; }
+        const W = A.w, H = A.h, P = A.old, Q = B.old, regs = a.regions[z], res = { in: {}, out: 0, web: !!A.web, tone: A.tone.every((x) => Number.isFinite(x)) }; let far = 0, hit = 0;
+        const differ = (i) => Math.abs(P[i] - Q[i]) + Math.abs(P[i + 1] - Q[i + 1]) + Math.abs(P[i + 2] - Q[i + 2]) > 60;
+        for (const [name, q] of Object.entries(regs)) { let n = 0, d = 0; for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) { if (!inside(q, x / W, y / H, 0.75)) continue; n++; if (differ((y * W + x) * 4)) d++; } res.in[name] = n ? d / n : 0; }
+        for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) { if (Object.values(regs).some((q) => inside(q, x / W, y / H, 1.2))) continue; far++; if (differ((y * W + x) * 4)) hit++; }
+        res.out = far ? hit / far : 0; out[z] = res;
+      }
+      return out;
+    }, Object.keys(DMG.zones));
+    for (const [z, r] of Object.entries(all)) {
+      ok(!!r && r.web && r.tone, z + ": место собрано, паутина снята в отдельный слой, подгонка цвета посчитана " + JSON.stringify(r && { web: r.web, tone: r.tone }));
+      if (r) ok(Object.keys(r.in).length === 6 && Object.values(r.in).every((x) => x >= 0.04) && r.out <= 0.002, z + ": у каждого ремонта своя заметная поломка, вне кусков её нет: " + pct(r.in) + "; вне кусков " + (r.out * 100).toFixed(2) + " %");
+    }
+    console.log("  доля точек куска, которую меняет поломка: " + Object.entries(all).map(([z, r]) => z + " — " + (r ? pct(r.in) : "нет")).join("; "));
+    ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
+    // Сцена ремонта просит следующее место только загрузить (preload без списка починенного): место со слоями поломок при этом
+    // не собирается — сборка отняла бы у сцены кадры. Со списком — собирается заранее, как места главы 1.
+    let q = await open({ w: 390, h: 844 });
+    const lazy = await S(q, async () => { const m = window.__game.manor; m.ruins.delete("library"); await m.preload("library"); const idle = m.ruins.has("library"); await m.preload("library", []); const r = await m.ruins.get("library"); return { idle, built: !!r, ready: r?.ready.size ?? 0 }; });
+    ok(!lazy.idle && lazy.built && lazy.ready === 1, "загрузка места посреди сцены его не собирает, а заранее по списку починенного — собирает: " + JSON.stringify(lazy));
+    // Картинки места не приехали к первой отрисовке карточки: вырезка пуста (целый предмет не показан), спрашивает снова и встаёт сама.
+    // Плитка места, которое чинят, берёт ту же собранную картинку; закрытое место дальше по главе ради плитки не собирается.
+    await grow(q, 18); await S(q, () => { const a = window.__game, m = a.manor, real = m.before.bind(m); let n = 0; window.__asks = () => n; m.before = (z) => { n++; return window.__came ? real(z) : Promise.resolve(null); }; return a.goManor(); });
+    await q.waitForFunction(() => window.__game.screen === "manor" && !!document.querySelector(".task .fix img"), null, { timeout: 20000 * K });
+    const early = await S(q, () => { const i = document.querySelector(".task .fix img"), v = { src: i.src.slice(0, 5), seen: getComputedStyle(i).opacity, asks: window.__asks() }; window.__came = true; return v; });
+    const got = await q.waitForFunction(() => { const i = document.querySelector(".task .fix img"); return i.src.startsWith("blob:") && i.naturalWidth > 0 && getComputedStyle(i).opacity === "1"; }, null, { timeout: 12000 * K }).then(() => true, () => false);
+    ok(early.seen === "0" && early.src !== "blob:" && early.asks >= 1 && got, "вырезка в карточке: пока собранной картинки нет — пусто, потом она встаёт сама " + JSON.stringify({ early, got, asks: await S(q, () => window.__asks()) }));
+    const tiles = await q.waitForFunction(() => document.querySelector('.zone[data-zone="living"] .place')?.src.startsWith("blob:"), null, { timeout: 12000 * K }).then(() => S(q, () => Object.fromEntries([...document.querySelectorAll(".zone")].map((b) => [b.dataset.zone, [...b.querySelectorAll(".place")].map((n) => n.src.slice(0, 5)).join("+")]))), () => null);
+    ok(!!tiles && tiles.living === "blob:" && tiles.bedroom !== "blob:" && !(await S(q, () => window.__game.manor.ruins.has("bedroom"))), "плитка гостиной — собранная сломанная картинка, спальня ради плитки не собирается: " + JSON.stringify(tiles));
+    ok(q.errors.length === 0, "ошибки: " + q.errors.join("; ")); await q.context().close();
   },
   async rest() {
     // Ящик опустел. Игра сразу показывает, чем заняться: готовый заказ, пара, другой ящик, ремонт — подсветкой и строкой в
