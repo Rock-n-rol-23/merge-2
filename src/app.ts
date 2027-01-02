@@ -1054,7 +1054,8 @@ export class App {
     const src = this.manor.url(`${zone}_old`), key = `fix ${src}`, had = this.shots.get(key), pic = had ?? crop(src);
     this.shots.set(key, pic);
     // У места со слоями поломок файл «до» — ещё целая картинка: вырезка ждёт собранную, со сломанным предметом.
-    if (!had) this.wreckedPic(zone, pic, true);
+    // Посреди сцены ремонта место не собираем, чтобы не отнимать у неё кадры: окошко пусто до перерисовки после сцены.
+    if (this.manor.wrecked(zone) && !pic.dataset.wreck) { if (this.manor.playing) pic.style.opacity = "0"; else this.wreckedPic(zone, pic, true); }
     // Увеличение вокруг точки, которая при нём остаётся на месте: так кусок встаёт в окошко, а край картинки за него не заходит.
     pic.style.transformOrigin = `${at(q.x)}% ${at(q.y)}%`; pic.style.transform = `scale(${(1 / s).toFixed(3)})`;
     return el("span", { class: "fix", "aria-hidden": "true" }, el("span", { class: "hole" }, pic), icon("hammer"));
@@ -1143,11 +1144,19 @@ export class App {
     void this.manor.preload(this.nextZone());
     if (TASKS.filter((x) => x.chapter === next.chapter).at(-1)!.id === id) void this.loadPic(next.chapter);
     this.frame.classList.add("cinema");
-    await this.manor.restore(id, { dust: () => this.audio.dust(), restore: () => this.audio.restore() });
+    const scene = this.manor.restore(id, { dust: () => this.audio.dust(), restore: () => this.audio.restore() });
+    // Ремонт уже сделан и сохранён: карточка сразу показывает следующую задачу и новый счёт звёзд, а не ждёт конца сцены
+    // с прежней задачей. Нажатия до конца сцены она не принимает (.cinema в style.css). После последнего ремонта игры
+    // показывать нечего: карточка про гостей раньше финального разговора выдала бы его, поэтому панель на сцену уходит (.last).
+    const more = !!this.g.nextTask();
+    this.frame.classList.toggle("last", !more);
+    if (more) this.drawManor();
+    // Класс снимается и тогда, когда сцена сорвалась: притушенной шапка не остаётся.
+    await scene.finally(() => this.frame.classList.remove("cinema"));
     // Дальше разговор: панель задачи уходит сразу, чтобы не мелькать секунду перед ним.
     const talk = !!this.pendingScene();
     if (talk) this.tuckPanel(true);
-    this.frame.classList.remove("cinema");
+    this.frame.classList.remove("last");
     this.drawManor();
     if (talk || this.ads.canInterstitial()) await this.admire();
     await this.playScenes();
