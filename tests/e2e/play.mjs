@@ -1663,6 +1663,13 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
     }
   },
   async screens() {
+    // Стоя панель усадьбы занята до низа: под плитками мест нет пустой полосы — ни с картинками на плитках, ни без них.
+    for (const [w, h] of (PART.get("screens")?.[0] ?? 1) === 1 ? [[360, 640], [390, 844], [412, 915]] : []) {
+      const p = await open({ w, h }); await grow(p, 6); await S(p, () => window.__game.goManor()); await p.waitForSelector(".mpanel .zone"); await still(p, ".mpanel");
+      const v = await S(p, () => { const a = window.__game, pn = document.querySelector(".mpanel"), R = (n) => n.getBoundingClientRect(), z = [...pn.querySelectorAll(".zone")].map(R), t = R(pn.querySelector(".task")), f = R(document.querySelector(".frame"));
+        return { mode: a.L.mode, under: Math.round(f.bottom - Math.max(...z.map((q) => q.bottom))), between: Math.round(Math.min(...z.map((q) => q.top)) - t.bottom), low: Math.round(Math.min(...z.map((q) => q.height))) }; });
+      ok(v.mode === "portrait" && v.under >= 0 && v.under <= 10 && v.between <= 10 && v.low >= 48, `усадьба стоя ${w}×${h}: плитки мест доходят до низа экрана ${JSON.stringify(v)}`); await shot(p, `manor-fill-${w}x${h}`); await p.context().close();
+    }
     for (const [w, h, lang] of part("screens", [[360, 640, "ru"], [375, 667, "ru"], [360, 800, "ru"], [375, 812, "en"], [768, 1024, "ru"], [1024, 768, "en"], [1280, 800, "ru"], [1440, 900, "ru"], [1920, 1080, "en"], [2000, 1250, "ru"], [844, 390, "ru"], [740, 360, "ru"], [667, 375, "en"], [640, 360, "ru"], [560, 560, "ru"], [600, 580, "en"], [760, 560, "ru"], [800, 600, "en"], [1440, 900, "en"], [740, 360, "en"]])) {
       const p = await open({ w, h, lang }); await grow(p, 20);
       // Пятый гвоздь обучения к двадцатому ремонту давно потрачен: без него на открытом поле есть свободная клетка под предмет заказа.
@@ -2326,12 +2333,13 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       ok(v.wide <= 0 && v.card.x >= 0 && v.card.x + v.card.w <= v.view.w + 0.5 && v.card.y + v.card.h <= v.view.h + 0.5, tag + ": карточка задачи целиком на экране " + JSON.stringify(v.card));
       // Сколько точек внутри куска и вне всех кусков изменилось после ремонта: чинится своё, чужое остаётся сломанным.
       const before = await sceneShot(p); await shot(p, `ruin-before-${w}-${lang}`);
-      await S(p, () => { const a = window.__game, m = (window.__marks = { chips: 0, dust: 0, sparks: 0, hidden: 0, frames: 0 }); for (const k of ["chips", "dust", "sparks"]) { const f = a.fx[k].bind(a.fx); a.fx[k] = (...x) => { m[k]++; return f(...x); }; }
-        const tick = () => { if (a.manor.playing) { m.frames++; if (!a.manor.glints.length) m.hidden++; } if (!m.end) requestAnimationFrame(tick); }; tick(); });
+      await S(p, () => { const a = window.__game, m = (window.__marks = { chips: 0, dust: 0, sparks: 0, hidden: 0, frames: 0, scene: 0, stale: 0, was: document.querySelector(".mpanel .task b").textContent }); for (const k of ["chips", "dust", "sparks"]) { const f = a.fx[k].bind(a.fx); a.fx[k] = (...x) => { m[k]++; return f(...x); }; }
+        const tick = () => { if (a.manor.playing) { m.frames++; if (!a.manor.glints.length) m.hidden++; const pn = document.querySelector(".mpanel"); if (document.querySelector(".frame").classList.contains("cinema")) m.scene++; else return requestAnimationFrame(tick); if (pn.querySelector(".task b")?.textContent === m.was || getComputedStyle(pn).opacity < 0.99) m.stale++; } if (!m.end) requestAnimationFrame(tick); }; tick(); });
       await p.locator(".repair").click(); await p.waitForFunction(() => window.__game.manor.playing, null, { timeout: 4000 * K }).catch(() => {});
       await p.waitForFunction(() => !window.__game.manor.playing && window.__game.g.s.manor.done.length === 1, null, { timeout: 12000 * K }); await S(p, () => { window.__marks.end = 1; });
       const m = await S(p, () => window.__marks); ok(m.chips === 1 && m.dust === 1 && m.sparks === 1, tag + ": ремонт — пыль и щепки, потом золотые искры " + JSON.stringify(m));
       ok(m.frames > 0 && m.hidden === m.frames, tag + ": пока идёт ремонт, кольца света нет: " + m.hidden + " кадров из " + m.frames);
+      ok(m.scene > 0 && !m.stale, tag + ": пока идёт сцена ремонта, карточка уже показывает следующую задачу и не бледнеет: прежняя или бледная " + m.stale + " кадров из " + m.scene);
       await endTalk(p); await calm(); await p.waitForTimeout(600); const after = await sceneShot(p); await shot(p, `ruin-after-${w}-${lang}`);
       const fit = await audit(p, ".mpanel"); ok(!fit.length, `${tag}, панель задачи: ${fit.slice(0, 4).join(" | ")}`);
       const share = await S(p, async ([a, b, regs]) => {
@@ -3515,6 +3523,8 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       const s = await state(p); ok(!s.board[nails[0]].p && s.board[nails[1]].p?.id === "tools.2", `${at} [7]: на месте второго гвоздя молоток, первая клетка пуста: ${JSON.stringify([s.board[nails[0]].p, s.board[nails[1]].p])}`);
       // Кнопки усадьбы и окна — тоже с указателем; прокрутки нет и там.
       await S(p, () => { const a = window.__game; a.g.s.wallet.stars = 1; return a.goManor(); }); await p.waitForSelector(".repair", { timeout: 8000 * K });
+      // Панель усадьбы проявляется четверть секунды: в первый кадр она ещё прозрачна, и кнопок в ней проверка бы не увидела.
+      await soon(p, () => document.querySelector(".repair").checkVisibility({ visibilityProperty: true, opacityProperty: true }), null, 3000);
       bs = await buttons(); ok(bs.some((b) => /repair/.test(b.cls)) && bs.every((b) => b.cursor === "pointer"), `${at} [7]: на кнопках усадьбы курсор pointer (${bs.length} кнопок): ${wrong(bs)}`);
       const s2 = await scroll(); ok(s2.wide <= 0 && s2.tall <= 0 && s2.x === 0 && s2.y === 0, `${at} [7]: на экране усадьбы прокрутки тоже нет: ${JSON.stringify(s2)}`);
       await openWin(p, "menu"); bs = await buttons(".modal:not([hidden]) .win");
