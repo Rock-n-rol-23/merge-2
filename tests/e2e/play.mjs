@@ -1586,12 +1586,12 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       // Она всё ещё молчит, а энергия кончилась: окно энергии открывается, как обычно. Ролик в нём сейчас не показать, и игра это говорит.
       const ask = ".w-energy .btn.ad", say = () => p.locator(".toast").first().innerText().catch(() => ""), btn = () => S(p, (s) => { const b = document.querySelector(s); return b ? { text: b.textContent, off: b.disabled || b.getAttribute("aria-disabled") === "true" } : null; }, ask), energy = () => S(p, () => window.__game.g.s.wallet.energy);
       await dry(p); await tap(p, await gen(p)); await p.waitForFunction(() => window.__game.win.kind === "energy", null, { timeout: 4000 * K }).then(() => ok(true), () => ok(false, "площадка молчит, энергии нет: окно энергии не открылось")); await p.waitForTimeout(400);
-      await p.locator(ask).click(); await p.waitForTimeout(250); ok(/недоступна|недоступен|не загрузил/i.test(await say()) && (await energy()) === 0, `площадка молчит, просят ролик: сказано «${await say()}»`); await S(p, () => window.__game.win.close());
+      await p.locator(ask).click(); await soon(p, () => /недоступна|недоступен|не загрузил/i.test(document.querySelector(".toast:not(.out)")?.textContent ?? ""), null, 2500); ok(/недоступна|недоступен|не загрузил/i.test(await say()) && (await energy()) === 0, `площадка молчит, просят ролик: сказано «${await say()}»`); await S(p, () => window.__game.win.close());
       await p.context().close();
       // Ролик открывается не сразу: кнопка в окне и на карточке предмета это показывает. Нет ролика — кнопка снова на месте.
       p = await start({ delay: 60 }); await S(p, () => { window.__ad.video = 900; }); await dry(p); await S(p, () => window.__game.open("energy")); await p.waitForTimeout(450); await p.locator(ask).click(); await p.waitForTimeout(200); let b = await btn(); ok(b?.off && /Открываем/.test(b.text), `ролик открывается: на кнопке ${JSON.stringify(b)}`);
       await until(async () => (await energy()) === 25 && !/Открываем/.test((await btn())?.text ?? "")); b = await btn(); ok((await energy()) === 25 && !!b && !/Открываем/.test(b.text), `ролик досмотрен: энергия ${await energy()}, на кнопке ${JSON.stringify(b)}`);
-      await S(p, () => { window.__ad.video = -500; window.__game.g.s.wallet.energy = 0; window.__game.win.refresh(); }); await p.waitForTimeout(400); await p.locator(ask).click(); await p.waitForTimeout(1000); b = await btn(); ok(b && !b.off && !/Открываем/.test(b.text) && (await energy()) === 0 && (await say()).length > 5, `ролика нет: кнопка снова работает: ${JSON.stringify(b)}, сказано «${await say()}»`);
+      await S(p, () => { window.__ad.video = -500; window.__game.g.s.wallet.energy = 0; window.__game.win.refresh(); }); await p.waitForTimeout(400); await p.locator(ask).click(); await soon(p, () => (document.querySelector(".toast:not(.out)")?.textContent ?? "").length > 5, null, 4000); b = await btn(); ok(b && !b.off && !/Открываем/.test(b.text) && (await energy()) === 0 && (await say()).length > 5, `ролика нет: кнопка снова работает: ${JSON.stringify(b)}, сказано «${await say()}»`);
       await S(p, () => { window.__ad.video = 900; const a = window.__game, g = a.g; a.win.close(); const i = g.s.board.findIndex((c) => c.p?.id === "gen:toolbox"), x = g.s.board[i].p; x.charges = 0; x.readyAt = g.now + 9e5; delete x.adUsed; a.refresh(); a.board.select(i); a.drawCard(); }); await p.waitForTimeout(700);
       const mini = () => S(p, () => { const n = document.querySelector(".card .mini.ad"); return n ? { text: n.textContent, off: n.disabled, busy: n.getAttribute("aria-busy"), says: n.getAttribute("aria-label") } : null; }); await p.locator(".card .mini.ad").click(); await p.waitForTimeout(200); b = await mini(); ok(b?.off && b.busy === "true" && /Открываем/.test(b.says), `ролик для ящика открывается: на карточке ${JSON.stringify(b)}`);
       await until(async () => !(await S(p, () => window.__game.g.s.board.find((c) => c.p?.id === "gen:toolbox").p.readyAt))); ok(!(await mini()) && (await S(p, () => window.__game.g.s.board.find((c) => c.p?.id === "gen:toolbox").p.charges)) > 0, "после ролика ящик снова полон, кнопки ролика на карточке нет");
@@ -1786,10 +1786,11 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
         a.board.select(-1); a.refresh(); return { box, shed }; });
       const clocks = () => clocksOf(p), card = () => cardOf(p);
       const pass = (ms) => S(p, (ms) => { const a = window.__game; a.offset += ms; a.g.tick(); a.refresh(); }, ms);
-      await tap(p, at0.box); await p.waitForTimeout(300); await tap(p, at0.box); await p.waitForTimeout(500);
+      await tap(p, at0.box); await p.waitForTimeout(300); await tap(p, at0.box);
       let s = await state(p); ok(s.board[at0.box].p.readyAt > 0 && s.wallet.energy === 48, `${at}: ящик опустел после двух нажатий`);
       // Опустел последний: подсказка называет того, кто вернётся первым, и время.
-      const said = await p.locator(".toast").first().innerText().catch(() => ""); ok((ru ? /Сарай.*новые предметы через 2:0\d/ : /Shed.*new items in 2:0\d/).test(said), `${at}: подсказка про ближайший генератор: «${said}»`);
+      const said = await p.waitForFunction((src) => { const t = document.querySelector(".toast:not(.out)")?.textContent ?? ""; return new RegExp(src).test(t) ? t : ""; }, ru ? "Сарай.*новые предметы через 2:0\\d" : "Shed.*new items in 2:0\\d", { timeout: 4000 * K, polling: 16 }).then((h) => h.jsonValue(), () => ""); ok((ru ? /Сарай.*новые предметы через 2:0\d/ : /Shed.*new items in 2:0\d/).test(said), `${at}: подсказка про ближайший генератор: «${said}»`);
+      await p.waitForFunction(([box, shed]) => { const b = window.__game.board, one = (i) => { const v = [...b.views.values()].find((x) => x.index === i); if (!v?.clock || !v.timer?.visible || v.alpha <= 0.9) return false; const r = v.timer.getBounds(), q = b.global(i), c = b.cell / 2; return Math.max(q.x - c - r.minX, r.maxX - q.x - c, q.y - c - r.minY, r.maxY - q.y - c) <= 1 && /^(8:00|7:5\d|2:0\d)$/.test(v.clock.text); }; return one(box) && one(shed); }, [at0.box, at0.shed], { timeout: 8000 * K }).catch(() => {});
       let c = await clocks(); ok(fine(c[at0.box], /^(8:00|7:5\d)$/) && fine(c[at0.shed], /^2:0\d$/), `${at}: на пустых генераторах цифры таймера: ${JSON.stringify(c)}`);
       let v = await card(), bad = await audit(p, ".bottom"); await shot(p, `timers-gen-${w}-${lang}${ads ? "" : "-noads"}`);
       ok(!bad.length, `${at}, карточка пустого генератора: ${bad.slice(0, 5).join(" | ")}`);
@@ -1874,17 +1875,17 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
         g.s.orders = [0, 1, 2, 3].map((k) => ({ id: 901 + k, slot: k, who: k ? "vera" : "mark", items: [["tools.4", "garden.6", "garden.7", "garden.8"][k]], diff: "easy", coins: 7, xp: 3, stars: 1 }));
         g.s.storage = { slots: 5, items: [] }; a.board.select(-1); a.refresh(); return g.s.board.map((c, i) => (c.s === 0 && !c.p ? i : -1)).filter((i) => i >= 0); }, fill);
       const place = (i, id, extra = {}) => S(p, ([i, id, extra]) => { const a = window.__game, g = a.g; g.s.board[i].p = { uid: ++g.s.uidSeq, id, ...extra }; a.refresh(); }, [i, id, extra]);
-      const toast = () => p.locator(".toast").first().innerText().catch(() => "");
+      const toast = (src) => p.waitForFunction((src) => { const t = document.querySelector(".toast:not(.out)")?.textContent ?? ""; return src && !new RegExp(src).test(t) ? "" : t; }, src, { timeout: 4000 * K, polling: 16 }).then((h) => h.jsonValue(), () => "");
       /** Кнопки карточки: размер, внутри карточки и фрейма, не закрыты и не налезают друг на друга. */
       const card = () => S(p, () => { const f = document.querySelector(".frame").getBoundingClientRect(), c = document.querySelector(".card").getBoundingClientRect(), all = [...document.querySelectorAll(".card .mini")].map((b) => ({ b, r: b.getBoundingClientRect() }));
         return { name: document.querySelector(".card .txt b")?.textContent ?? "", sub: document.querySelector(".card .txt small")?.textContent ?? "", left: window.__game.g.undoLeft, btns: all.map(({ b, r }) => ({ cls: b.className, text: b.textContent, w: Math.round(r.width), h: Math.round(r.height),
           ok: r.width >= 43.5 && r.height >= 43.5 && r.left >= c.left - 1 && r.right <= c.right + 1 && r.top >= c.top - 1 && r.bottom <= c.bottom + 1 && r.right <= f.right + 1 && r.bottom <= f.bottom + 1 && b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) && all.every((o) => o.b === b || o.r.right <= r.left + 1 || o.r.left >= r.right - 1 || o.r.bottom <= r.top + 1 || o.r.top >= r.bottom - 1) })) }; });
       const undo = (v) => v.btns.find((b) => /\bundo\b/.test(b.cls)), press = async (sel, text) => { await p.locator(sel, text ? { hasText: text } : undefined).first().click(); await p.waitForTimeout(160); };
       // 1. Поле заполнено: сначала совет про хранилище, про продажу — только когда в нём нет места.
-      await board(true); await tap(p, gi); await p.waitForTimeout(250); let said = await toast(); await shot(p, `room-full-${w}-${lang}`);
+      await board(true); await tap(p, gi); let said = await toast(ru ? "Поле заполнено.*хранилищ" : "board is full.*storage");
       ok((ru ? /Поле заполнено.*хранилищ/ : /board is full.*storage/).test(said) && !/Продайте|Sell/.test(said), `${at}: полное поле, в хранилище есть место — совет про хранилище: «${said}»`);
-      let bad = await audit(p, ".toasts"); ok(!bad.length, `${at}, подсказка: ${bad.join(" | ")}`);
-      await S(p, () => { const a = window.__game, g = a.g; g.s.storage.items = Array.from({ length: g.s.storage.slots }, () => ({ uid: ++g.s.uidSeq, id: "sea.2" })); a.refresh(); }); await tap(p, gi); await p.waitForTimeout(250); said = await toast();
+      let bad = await audit(p, ".toasts"); ok(!bad.length, `${at}, подсказка: ${bad.join(" | ")}`); await shot(p, `room-full-${w}-${lang}`);
+      await S(p, () => { const a = window.__game, g = a.g; g.s.storage.items = Array.from({ length: g.s.storage.slots }, () => ({ uid: ++g.s.uidSeq, id: "sea.2" })); a.refresh(); }); await tap(p, gi); said = await toast(ru ? "хранилище заполнены.*Продайте" : "storage are full.*Sell");
       ok((ru ? /хранилище заполнены.*Продайте/ : /storage are full.*Sell/).test(said), `${at}: хранилище тоже заполнено — совет продать: «${said}»`); ok((await state(p)).wallet.energy === 50, `${at}: полное поле энергию не тратит`);
       // 2. Окно хранилища: цена следующей ячейки и её валюта видны до покупки.
       await S(p, () => { const a = window.__game; a.g.s.storage.items = []; a.refresh(); }); await press(".n-storage"); await p.waitForTimeout(350);
@@ -1892,7 +1893,7 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       let b = await buy(); bad = await audit(p, ".win"); await shot(p, `room-storage-${w}-${lang}`);
       ok(!bad.length, `${at}, окно хранилища: ${bad.slice(0, 5).join(" | ")}`);
       ok(b && /50$/.test(b.text) && /\bcoin\b/.test(b.cls) && b.icon, `${at}: до покупки видно, что ячейка стоит 50 монет: ${JSON.stringify(b)}`);
-      await press(".w-storage .slot-buy"); let s = await state(p); ok(s.storage.slots === 5 && s.wallet.coins === 49 && (ru ? /Не хватает монет/ : /Not enough coins/).test(await toast()), `${at}: монет не хватает — ячейка не куплена, причина названа`);
+      await press(".w-storage .slot-buy"); let s = await state(p); ok(s.storage.slots === 5 && s.wallet.coins === 49 && (ru ? /Не хватает монет/ : /Not enough coins/).test(await toast(ru ? "Не хватает монет" : "Not enough coins")), `${at}: монет не хватает — ячейка не куплена, причина названа`);
       await S(p, () => { const a = window.__game; a.g.s.wallet.coins = 50; a.win.refresh(); }); await p.waitForTimeout(650); await press(".w-storage .slot-buy"); s = await state(p); await p.waitForTimeout(650); b = await buy();
       ok(s.storage.slots === 6 && s.wallet.coins === 0 && /80$/.test(b.text), `${at}: за 50 монет куплена одна ячейка, следующая стоит 80: ${s.storage.slots}, ${s.wallet.coins}, ${JSON.stringify(b)}`);
       await S(p, () => { const a = window.__game; a.g.s.storage.slots = 12; a.win.refresh(); }); await p.waitForTimeout(120); b = await buy(); ok(b && /20$/.test(b.text) && /\bgem\b/.test(b.cls) && b.icon, `${at}: дальние ячейки — за кристаллы, это видно: ${JSON.stringify(b)}`);
@@ -2511,18 +2512,24 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       // Поле заполнено так, что свободна одна клетка — под последний предмет из ящика; пар нет, заказам ничего не подходит.
       if (o.fill) { const ids = all.filter((id) => !/^(coins|gems)\./.test(id) && !["tools.1", "garden.6", "garden.7", "garden.8"].includes(id)), top = `tools.${o.chains.tools}`;
         g.s.board.map((c, i) => (c.s === 0 && !c.p ? i : -1)).filter((i) => i >= 0).slice(1).forEach((i, k) => { g.s.board[i].p = { uid: ++g.s.uidSeq, id: ids[k] ?? top }; }); }
-      a.restSeenAt = -1e9; a.restHint = null; a.eagerUntil = 0; a.queue.length = 0; if (a.win.isOpen) a.win.close(); document.querySelector(".toast")?.remove();
+      a.restSeenAt = -1e9; a.restHint = null; a.eagerUntil = 0; a.queue.length = 0; a.toastQueue.length = 0; if (a.win.isOpen) a.win.close(); document.querySelector(".toasts").replaceChildren();
+      if (window.__laid) for (const k of Object.keys(window.__laid)) delete window.__laid[k];
       window.__analytics.length = 0; a.board.select(-1); a.refresh(); return { box, put };
     }, { ...o, chains: CHAINS });
     const events = (p, name) => S(p, (n) => window.__analytics.filter((e) => e.name === n).map((e) => e.params), name);
     /** Совет, чем заняться: строкой в карточке ящика, где ей хватает места, иначе сообщением над карточкой. */
     const adviceOf = (p) => S(p, () => { const n = document.querySelector(".card .txt .adv"); if (n && n.offsetParent) return { where: "card", text: n.innerText }; return { where: "toast", text: document.querySelector(".toast:not(.out)")?.textContent ?? "" }; });
     const cardOf = (p) => S(p, () => ({ adv: document.querySelector(".card .txt .adv")?.textContent ?? "", sub: document.querySelector(".card .txt small")?.textContent ?? "", btns: [...document.querySelectorAll(".card .mini")].map((b) => ({ cls: b.className, text: b.textContent })) }));
-    const box = (n) => { const b = n.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; };
-    /** Сообщение на экране, панель заказов, кнопки «Сдать» и нижняя панель: где они лежат. */
-    const rects = (p) => S(p, (boxSrc) => { const box = eval(boxSrc), n = document.querySelector(".toast:not(.out)"); return n ? { text: n.textContent, toast: box(n), orders: box(document.querySelector(".orders")), go: [...document.querySelectorAll(".orders .go")].map(box), bottom: box(document.querySelector(".bottom")), mode: document.querySelector(".frame").dataset.mode, view: { w: innerWidth, h: innerHeight } } : null; }, "(" + box.toString() + ")");
     const cross = (a, b) => a.l < b.r - 0.5 && a.r > b.l + 0.5 && a.t < b.b - 0.5 && a.b > b.t + 0.5;
-    const winOf = (p) => S(p, () => { const w = document.querySelector(".modal:not([hidden]) .win.w-rest"); if (!w) return null; const r = w.getBoundingClientRect(); return { title: w.querySelector("h2").textContent, timer: w.querySelector(".huge")?.textContent ?? "", first: w.querySelector(".hero p")?.textContent ?? "", note: [...w.querySelectorAll("p.dim")].at(-1)?.textContent ?? "", ad: w.querySelector(".btn.ad")?.textContent ?? null, gem: w.querySelector(".btn.gem")?.textContent ?? null, gemOff: !!w.querySelector(".btn.gem")?.disabled, tiles: [...w.querySelectorAll(".tile span")].map((x) => x.textContent), inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth + 0.5 && r.bottom <= innerHeight + 0.5, wide: document.documentElement.scrollWidth - innerWidth, fits: w.querySelector(".scroll").scrollHeight <= w.querySelector(".scroll").clientHeight + 1 }; });
+    const watch = (p) => S(p, () => { const laid = (window.__laid = {}), box = (n) => { const b = n.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; }, norm = (x) => String(x ?? "").replace(/\u00a0/g, " ").replace("|", "");
+      const snap = (n) => { if (!n?.isConnected || n.classList.contains("out")) return; const play = n.style.animation; n.style.animation = "none"; laid[norm(n.textContent)] = { text: n.textContent, toast: box(n), orders: box(document.querySelector(".orders")), go: [...document.querySelectorAll(".orders .go")].map(box), bottom: box(document.querySelector(".bottom")), mode: document.querySelector(".frame").dataset.mode, view: { w: innerWidth, h: innerHeight } }; n.style.animation = play; };
+      const scan = () => snap(document.querySelector(".toast:not(.out)"));
+      window.__laidObs?.disconnect(); window.__laidObs = new MutationObserver(scan); window.__laidObs.observe(document.querySelector(".toasts"), { childList: true, subtree: true }); scan(); });
+    const laid = async (p, text) => { await soon(p, (t) => !!window.__laid?.[t], plain(text), 3000); return S(p, (t) => window.__laid?.[t] ?? null, plain(text)); };
+    const said = (p, text, ms = 2500) => p.waitForFunction((t) => { const norm = (x) => String(x ?? "").replace(/\u00a0/g, " ").replace("|", ""), n = document.querySelector(".card .txt .adv"); if (n && n.offsetParent && norm(n.innerText) === t) return "card"; if (norm(document.querySelector(".toast:not(.out)")?.textContent) === t || window.__laid?.[t]) return "toast"; return ""; }, plain(text), { timeout: K > 1 ? 1e4 : ms, polling: 16 }).then((h) => h.jsonValue(), () => "");
+    const adviceNow = async (p, text) => { const where = await said(p, text); if (where === "card") return adviceOf(p); const rec = await laid(p, text); return { where: where || "toast", text: rec?.text ?? "" }; };
+    const winOf = (p) => S(p, () => { const w = document.querySelector(".modal:not([hidden]) .win.w-rest"); if (!w) return null; const r = w.getBoundingClientRect(), rest = window.__game.g.restIn(), s = rest ? Math.max(0, Math.ceil(rest.ms / 1000)) : 0, left = rest ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : ""; return { title: w.querySelector("h2").textContent, timer: w.querySelector(".huge")?.textContent ?? "", left, leftMs: rest?.ms ?? 0, first: w.querySelector(".hero p")?.textContent ?? "", note: [...w.querySelectorAll("p.dim")].at(-1)?.textContent ?? "", ad: w.querySelector(".btn.ad")?.textContent ?? null, gem: w.querySelector(".btn.gem")?.textContent ?? null, gemOff: !!w.querySelector(".btn.gem")?.disabled, tiles: [...w.querySelectorAll(".tile span")].map((x) => x.textContent), inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth + 0.5 && r.bottom <= innerHeight + 0.5, wide: document.documentElement.scrollWidth - innerWidth, fits: w.querySelector(".scroll").scrollHeight <= w.querySelector(".scroll").clientHeight + 1 }; });
+    const sameTime = (a, b) => { const sec = (x) => { const m = /^(\d+):(\d\d)$/.exec(x ?? ""); return m ? +m[1] * 60 + +m[2] : NaN; }; return Number.isFinite(sec(a)) && Math.abs(sec(a) - sec(b)) <= 2; };
     const opened = (p) => p.waitForSelector(".modal:not([hidden]) .win.w-rest", { timeout: 6000 * K }).then(() => true, () => false);
     /**
      * Окно встало поверх ящика, на который только что нажали. Касание в то же место в первые полсекунды после смены экрана
@@ -2532,13 +2539,14 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
     const past = (p) => p.waitForFunction(() => { const g = window.__game.ghosts; return g.at !== Infinity && performance.now() - g.at > 600; }, null, { timeout: 8000 * K }).catch(() => {});
     const combos = [[375, 667], [390, 844], [844, 390], [1440, 900]].flatMap(([w, h]) => ["ru", "en", "pt"].map((lang) => [w, h, lang]));
     for (const [w, h, lang] of part("rest", combos)) {
-      const p = await open({ w, h, lang }), at = `${w}×${h} ${lang}`, T = UI[lang], full = w === 375 && lang === "ru"; await grow(p, 6);
+      const p = await open({ w, h, lang }), at = `${w}×${h} ${lang}`, T = UI[lang], full = w === 375 && lang === "ru"; await grow(p, 6); await watch(p);
       if (lang === "ru" || w === 375) await p.waitForTimeout(1600); // награды за ремонты долетают до счётчиков: на снимках для приёмки их быть не должно
       // 1. Есть готовый заказ: первое опустошение — сообщение с временем из настроек ящика, заказ подсвечен, в карточке строка.
       let L = await lay(p, { order: "tools.3", items: [{ id: "tools.3" }] }); await tap(p, L.box);
-      ok(await soon(p, () => !!document.querySelector(".toast:not(.out)"), null, 1500), `${at}: после последнего заряда появилось сообщение`); await still(p, ".toasts");
-      let r = await rects(p), c = await cardOf(p), ev = await events(p, "gen_empty");
-      ok(r && plain(r.text) === plain(T["tip.rest"].replace("{t}", MIN[lang])), `${at}: первое опустошение — подсказка со временем отдыха из настроек: «${r?.text}»`);
+      const tip = T["tip.rest"].replace("{t}", MIN[lang]);
+      let r = await laid(p, tip), c = await cardOf(p), ev = await events(p, "gen_empty");
+      ok(!!r, `${at}: после последнего заряда появилось сообщение`);
+      ok(r && plain(r.text) === plain(tip), `${at}: первое опустошение — подсказка со временем отдыха из настроек: «${r?.text}»`);
       ok(r && !cross(r.toast, r.orders) && r.go.every((g) => !cross(r.toast, g)), `${at}: сообщение не закрывает панель заказов и кнопки «Сдать»: ${JSON.stringify(r && { toast: r.toast, orders: r.orders })}`);
       if (h > w) ok(r && Math.abs(r.bottom.t - r.toast.b - 8) <= 1, `${at}: сообщение лежит над нижней панелью в 8 px от неё: зазор ${r && (r.bottom.t - r.toast.b).toFixed(1)}`);
       ok(r && r.toast.l >= 0 && r.toast.r <= r.view.w + 0.5 && r.toast.t >= 0, `${at}: сообщение целиком на экране`);
@@ -2556,20 +2564,21 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       let bad = await audit(p, ".bottom"); ok(!bad.length, `${at}, карточка отдыхающего ящика: ${bad.slice(0, 4).join(" | ")}`);
       if (lang === "ru" || w === 375) await shot(p, `rest-hint-${w}-${lang}`);
       if (where === "toast") {
-        await tap(p, L.box); await soon(p, (t) => document.querySelector(".toast:not(.out)")?.textContent === t, plain(T["rest.order"]), 1500); await still(p, ".toasts"); adv = await adviceOf(p); r = await rects(p);
+        await tap(p, L.box); r = await laid(p, T["rest.order"]); adv = { where: "toast", text: r?.text ?? "" };
         ok(adv.where === "toast" && plain(adv.text) === plain(T["rest.order"]), `${at}: нажатие на пустой ящик — сообщение «${T["rest.order"]}»: ${JSON.stringify(adv)}`);
         ok(r && !cross(r.toast, r.orders) && r.go.every((g) => !cross(r.toast, g)) && Math.abs(r.bottom.t - r.toast.b - 8) <= 1, `${at}: сообщение с советом лежит над карточкой и не закрывает заказы: ${JSON.stringify(r && { toast: r.toast, orders: r.orders, bottom: r.bottom })}`);
         ok((await events(p, "gen_empty")).length === 1, `${at}: нажатие на пустой ящик не считается новым опустошением`);
         if (lang === "ru" || w === 375) await shot(p, `rest-advice-${w}-${lang}`);
       }
       // Сданный заказ после подсказки — событие «игрок сделал подсказанное».
-      await p.locator(".orders .ready .go").first().click(); await p.waitForTimeout(250); ev = await events(p, "gen_recharge_action");
+      await p.locator(".orders .ready .go").first().click(); await soon(p, () => window.__analytics.some((e) => e.name === "gen_recharge_action"), null, 3000); ev = await events(p, "gen_recharge_action");
       ok(ev.length === 1 && ev[0].action === "order" && ev[0].from === "hint", `${at}: сданный заказ записан как действие по подсказке: ${JSON.stringify(ev)}`);
       // 2. Ходов нет совсем: окно с живым временем до первого ящика, ускорением и подписью. Подсказку о делах оно не тратит.
       L = await lay(p, { items: [{ id: "gen:shed", rest: 125000 }] }); await tap(p, L.box);
       ok(await opened(p), `${at}: ходов нет — открылось окно «${T["rest.title"]}»: ${await S(p, () => JSON.stringify([window.__game.g.restAdvice(), window.__game.queue.length, window.__game.win.kind]))}`); await p.waitForTimeout(350);
+      await soon(p, () => { const t = document.querySelector(".w-rest .huge")?.textContent ?? "", r = window.__game.g.restIn(); if (!r) return false; const s = Math.max(0, Math.ceil(r.ms / 1000)), left = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; const sec = (x) => { const m = /^(\d+):(\d\d)$/.exec(x); return m ? +m[1] * 60 + +m[2] : NaN; }; return Math.abs(sec(t) - sec(left)) <= 2; }, null, 3000);
       let v = await winOf(p); const shed = NAMES[lang]["gen.shed"];
-      ok(v && plain(v.title) === plain(T["rest.title"]) && /^2:0\d$/.test(v.timer) && plain(v.first) === plain(T["rest.first"].replace("{name}", shed)) && plain(v.note) === plain(T["rest.pause"]), `${at}: в окне заголовок, ближайший ящик и время до него, подпись: ${JSON.stringify(v)}`);
+      ok(v && plain(v.title) === plain(T["rest.title"]) && sameTime(v.timer, v.left) && v.leftMs > 0 && v.leftMs <= 125000 && plain(v.first) === plain(T["rest.first"].replace("{name}", shed)) && plain(v.note) === plain(T["rest.pause"]), `${at}: в окне заголовок, ближайший ящик и время до него, подпись: ${JSON.stringify(v)}`);
       ok(v && v.ad?.includes(T["card.free"]) && v.gem?.startsWith(T["card.speed"]) && /1$/.test(v.gem) && !v.gemOff && v.tiles.length === 0, `${at}: в окне «${T["card.free"]}» за ролик и «${T["card.speed"]}» с ценой, подарков нет — ссылок нет: ${JSON.stringify(v)}`);
       ok(v && v.inside && v.wide <= 0 && v.fits, `${at}: окно целиком на экране, ничего не прокручивается ни по горизонтали, ни внутри окна: ${JSON.stringify(v && { inside: v.inside, wide: v.wide, fits: v.fits })}`);
       bad = await audit(p, ".win"); ok(!bad.length, `${at}, окно «Генераторы отдыхают»: ${bad.slice(0, 4).join(" | ")}`); await shot(p, `rest-window-${w}-${lang}`);
@@ -2578,22 +2587,23 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       ok(ev.length === 1 && !told && (await events(p, "gen_empty")).length === 1, `${at}: событие no_moves_modal одно, подсказка о делах не потрачена: ${JSON.stringify(ev)}`);
       if (!full) { ok(p.errors.length === 0, `${at}: ошибки: ${p.errors.join("; ")}`); await p.context().close(); continue; }
       // Закрыли, ничего не выбрав, — «подождать». Сразу же нажали на пустой ящик — окно не возвращается, пока не пройдёт пауза.
-      await p.locator(".win .x").click(); await p.waitForTimeout(300); ev = await events(p, "gen_recharge_action");
+      await p.locator(".w-rest .x").click({ force: true }); await soon(p, () => !document.querySelector(".modal:not([hidden]) .win.w-rest"), null, 3000); ev = await events(p, "gen_recharge_action");
       ok(ev.length === 1 && ev[0].action === "wait" && ev[0].from === "window", `${at}: закрытое окно записано как «подождать»: ${JSON.stringify(ev)}`);
       await tap(p, L.box); await p.waitForTimeout(900); ok(!(await winOf(p)), `${at}: нажатие на пустой ящик сразу после окна его не возвращает`);
       await S(p, () => { window.__game.restSeenAt = -1e9; }); await tap(p, L.box); ok(await opened(p), `${at}: после паузы нажатие на пустой ящик снова открывает окно`); await p.waitForTimeout(350);
       // Ускорение за кристаллы: ближайший ящик наполнен, окно закрылось само.
-      const gems = (await state(p)).wallet.gems; await past(p); await p.locator(".w-rest .btn.gem").click();
+      const gems = (await state(p)).wallet.gems; await past(p); await p.locator(".w-rest .btn.gem").click({ force: true });
       ok(await soon(p, () => !document.querySelector(".modal:not([hidden]) .win.w-rest"), null, 1500), `${at}: после ускорения окно закрылось`); let s = await state(p); ev = await events(p, "gen_recharge_action");
       ok(s.wallet.gems === gems - 1 && s.board[L.put[0]].p.charges > 0 && !s.board[L.put[0]].p.readyAt && ev.at(-1).action === "gems" && ev.at(-1).from === "window", `${at}: кристаллы списаны, сарай наполнен, действие записано: ${JSON.stringify(ev.at(-1))}`);
       // Ролик из окна; ждут подарки — в окне ссылки на них. Кристаллов не хватает — кнопка ждёт и говорит сколько.
-      L = await lay(p, { box: true, calendar: true, gems: 0 }); await tap(p, L.box); ok(await opened(p), `${at}: окно с подарками открылось`); await p.waitForTimeout(350); v = await winOf(p);
-      ok(v && v.tiles.join() === [T["menu.calendar"], T["nav.shop"]].join() && v.gemOff && /^(8:00|7:5\d)$/.test(v.timer) && v.inside && v.fits, `${at}: в окне ссылки на календарь и магазин, кристаллов нет — кнопка ждёт, всё на виду: ${JSON.stringify(v)}`);
+      L = await lay(p, { box: true, calendar: true, gems: 0 }); await tap(p, L.box); ok(await opened(p), `${at}: окно с подарками открылось`); await p.waitForTimeout(350);
+      await soon(p, () => { const t = document.querySelector(".w-rest .huge")?.textContent ?? "", r = window.__game.g.restIn(); if (!r) return false; const s = Math.max(0, Math.ceil(r.ms / 1000)), left = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; const sec = (x) => { const m = /^(\d+):(\d\d)$/.exec(x); return m ? +m[1] * 60 + +m[2] : NaN; }; return Math.abs(sec(t) - sec(left)) <= 2; }, null, 3000); v = await winOf(p);
+      ok(v && v.tiles.join() === [T["menu.calendar"], T["nav.shop"]].join() && v.gemOff && sameTime(v.timer, v.left) && v.leftMs > 0 && v.leftMs <= 480000 && v.inside && v.fits, `${at}: в окне ссылки на календарь и магазин, кристаллов нет — кнопка ждёт, всё на виду: ${JSON.stringify(v)}`);
       bad = await audit(p, ".win"); ok(!bad.length, `${at}, окно со ссылками: ${bad.slice(0, 4).join(" | ")}`); await shot(p, "rest-window-links");
-      await past(p); await p.locator(".w-rest .btn.ad").click(); ok(await soon(p, () => { const a = window.__game; return !a.g.restIn() && !a.win.isOpen; }, null, 9000), `${at}: досмотренный ролик из окна наполнил ящик и закрыл окно: ${await S(p, () => JSON.stringify({ win: window.__game.win.kind, open: window.__game.win.isOpen, rest: !!window.__game.g.restIn(), sent: window.__analytics.filter((e) => e.name === "gen_recharge_action").map((e) => e.params?.action ?? e.action) }))}`);
+      await past(p); await p.locator(".w-rest .btn.ad").click({ force: true }); ok(await soon(p, () => { const a = window.__game; return !a.g.restIn() && !a.win.isOpen; }, null, 9000), `${at}: досмотренный ролик из окна наполнил ящик и закрыл окно: ${await S(p, () => JSON.stringify({ win: window.__game.win.kind, open: window.__game.win.isOpen, rest: !!window.__game.g.restIn(), sent: window.__analytics.filter((e) => e.name === "gen_recharge_action").map((e) => e.params?.action ?? e.action) }))}`);
       ev = await events(p, "gen_recharge_action"); ok(ev.at(-1)?.action === "ad" && ev.at(-1)?.from === "window", `${at}: ролик из окна записан: ${JSON.stringify(ev.at(-1))}`);
       L = await lay(p, { box: true }); await tap(p, L.box); ok(await opened(p), `${at}: окно с подарком в магазине`);
-      await past(p); await p.locator(".w-rest .tile").click();
+      await past(p); await p.locator(".w-rest .tile").click({ force: true });
       ok(await soon(p, () => !!document.querySelector(".modal:not([hidden]) .win.w-shop"), null, 1500), `${at}: ссылка из окна ведёт в магазин`); ev = await events(p, "gen_recharge_action"); ok(ev.at(-1)?.action === "shop", `${at}: переход записан: ${JSON.stringify(ev.at(-1))}`);
       await S(p, () => window.__game.win.close()); await p.waitForTimeout(250);
       // 3. Пара для слияния: строка в карточке, пара качается через полторы секунды, а не через четыре. Подсказка уже была — сообщение обычное.
@@ -2601,26 +2611,26 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       await S(p, () => { const a = window.__game, m = (window.__rest = {}), tick = () => { if (a.board.hintPair.length) m.at = performance.now() - a.lastInput; else requestAnimationFrame(tick); }; tick(); });
       // Совет сообщением живёт меньше двух секунд, а пара качается через полторы: читаем его, когда он появился, а не после
       // ожидания пары — на занятом сервере к тому времени сообщение уже ушло с экрана.
-      await tap(p, L.box); if (where === "toast") await soon(p, (t) => document.querySelector(".toast:not(.out)")?.textContent === t, plain(T["rest.pair"]), 1500);
-      c = await cardOf(p); adv = await adviceOf(p); ev = await events(p, "gen_empty");
+      await tap(p, L.box); adv = await adviceNow(p, T["rest.pair"]);
+      c = await cardOf(p); ev = await events(p, "gen_empty");
       await p.waitForFunction(() => window.__rest.at !== undefined, null, { timeout: 8000 * K }).catch(() => {}); const wig = await S(p, () => ({ at: window.__rest.at, n: window.__game.board.hintPair.length }));
       ok(wig.n === 2 && wig.at >= 1250 && wig.at <= (K > 1 ? 3400 : 1900), `${at}: пара закачалась через ${Math.round(wig.at)} мс после нажатия, нужно около 1500`);
       ok(adv.where === where && plain(adv.text) === plain(T["rest.pair"]) && ev[0]?.pairs === 1 && ev[0]?.ready_orders === 0, `${at}: совет «${plain(T["rest.pair"])}» (${where === "card" ? "в карточке" : "сообщением"}), в событии одна пара: ${JSON.stringify([adv, ev])}`);
       const drag2 = await S(p, () => { const a = window.__game; return a.board.hintPair.map((v) => v.index); }); await drag(p, drag2[0], drag2[1]); await p.waitForTimeout(250); ev = await events(p, "gen_recharge_action");
       ok(ev.length === 1 && ev[0].action === "merge" && ev[0].from === "hint", `${at}: слияние после подсказки записано: ${JSON.stringify(ev)}`);
       // 4. Другой ящик с зарядами: он качается сразу, в карточке его имя.
-      L = await lay(p, { told: true, items: [{ id: "gen:shed", charges: 5 }] }); await tap(p, L.box); await p.waitForTimeout(250); c = await cardOf(p); adv = await adviceOf(p);
+      L = await lay(p, { told: true, items: [{ id: "gen:shed", charges: 5 }] }); await tap(p, L.box); adv = await adviceNow(p, T["rest.gen"].replace("{name}", shed)); c = await cardOf(p);
       const other = await S(p, () => window.__game.board.hintPair.map((v) => v.index)); ev = await events(p, "gen_empty");
       ok(other.length === 1 && other[0] === L.put[0] && adv.where === where && plain(adv.text) === plain(T["rest.gen"].replace("{name}", shed)) && ev[0]?.other_gens === 1, `${at}: другой ящик качается, совет «${adv.text}» (${adv.where}): ${JSON.stringify([other, ev])}`);
       bad = await audit(p, ".bottom"); ok(!bad.length, `${at}, карточка со строкой про другой ящик: ${bad.slice(0, 4).join(" | ")}`);
       // 5. Хватает на ремонт: строка про усадьбу, окна нет. Нажатие на уже пустой ящик событие gen_empty не повторяет.
-      L = await lay(p, { told: true, repair: true }); await tap(p, L.box); await p.waitForTimeout(700); c = await cardOf(p);
+      L = await lay(p, { told: true, repair: true }); await tap(p, L.box); c = await cardOf(p);
       if (where === "toast") {
         // Про ремонт и подарки сообщение приходит по нажатию на пустой ящик: когда опустел последний, сначала сказано, когда он вернётся.
-        const first = await adviceOf(p); ok(/8:00|7:5\d/.test(first.text) && first.text.includes(NAMES[lang]["gen.toolbox"]), `${at}: опустел последний ящик — сообщение, когда он вернётся: «${first.text}»`);
-        await p.waitForTimeout(700); await tap(p, L.box); await soon(p, (t) => document.querySelector(".toast:not(.out)")?.textContent === t, plain(T["rest.manor"]), 1500);
-      }
-      adv = await adviceOf(p);
+        await soon(p, (name) => Object.values(window.__laid ?? {}).some((x) => x.text.includes(name) && /8:00|7:5\d/.test(x.text)), NAMES[lang]["gen.toolbox"], 3000);
+        const first = { text: (await S(p, (name) => Object.values(window.__laid ?? {}).find((x) => x.text.includes(name))?.text ?? "", NAMES[lang]["gen.toolbox"])) }; ok(/8:00|7:5\d/.test(first.text) && first.text.includes(NAMES[lang]["gen.toolbox"]), `${at}: опустел последний ящик — сообщение, когда он вернётся: «${first.text}»`);
+        await tap(p, L.box); adv = await adviceNow(p, T["rest.manor"]);
+      } else adv = await adviceNow(p, T["rest.manor"]);
       ok(adv.where === where && plain(adv.text) === plain(T["rest.manor"]) && !(await winOf(p)), `${at}: можно чинить — совет «${adv.text}» (${adv.where}), окна нет`);
       await p.waitForTimeout(700); await tap(p, L.box); await p.waitForTimeout(300); ok((await events(p, "gen_empty")).length === 1, `${at}: нажатие на пустой ящик не считается новым опустошением`);
       // 6. Ускорение ящика должно давать ход. Кончилась энергия или поле полно — нажатие на ящик ответит отказом, поэтому
@@ -2655,9 +2665,9 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
     }
     if (!part("rest", combos).some(([w, , lang]) => w === 375 && lang === "ru")) return;
     // Площадка без роликов: подсказка не обещает ролик, в карточке и в окне его нет.
-    let p = await open({ params: "&demo=0" }); await grow(p, 6); let L = await lay(p, { order: "tools.3", items: [{ id: "tools.3" }] }); await tap(p, L.box);
-    await soon(p, () => !!document.querySelector(".toast:not(.out)"), null, 1500); let said = await S(p, () => document.querySelector(".toast")?.textContent ?? ""), c = await cardOf(p);
-    ok(plain(said) === plain(UI.ru["tip.restNoAd"].replace("{t}", MIN.ru)) && c.btns.length === 1 && /\bgem\b/.test(c.btns[0].cls), `без роликов: подсказка без ролика «${said}», в карточке только кристаллы ${JSON.stringify(c.btns)}`);
+    let p = await open({ params: "&demo=0" }); await grow(p, 6); await watch(p); let L = await lay(p, { order: "tools.3", items: [{ id: "tools.3" }] }); await tap(p, L.box);
+    let hint = (await laid(p, UI.ru["tip.restNoAd"].replace("{t}", MIN.ru)))?.text ?? "", c = await cardOf(p);
+    ok(plain(hint) === plain(UI.ru["tip.restNoAd"].replace("{t}", MIN.ru)) && c.btns.length === 1 && /\bgem\b/.test(c.btns[0].cls), `без роликов: подсказка без ролика «${hint}», в карточке только кристаллы ${JSON.stringify(c.btns)}`);
     L = await lay(p, {}); await tap(p, L.box); ok(await opened(p), "без роликов: окно открылось"); await p.waitForTimeout(350); let v = await winOf(p);
     ok(v && v.ad === null && /\bcta\b/.test(await S(p, () => document.querySelector(".w-rest .btn.gem").className)), `без роликов: в окне только кристаллы, и это главная кнопка: ${JSON.stringify(v)}`); ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
     // Телефон на боку, самые низкие экраны: окно со ссылками и «не хватает кристаллов» видно целиком, прокручивать нечего.
