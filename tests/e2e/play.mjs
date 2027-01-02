@@ -2599,8 +2599,11 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       // 3. Пара для слияния: строка в карточке, пара качается через полторы секунды, а не через четыре. Подсказка уже была — сообщение обычное.
       L = await lay(p, { told: true, items: [{ id: "garden.3" }, { id: "garden.3" }] });
       await S(p, () => { const a = window.__game, m = (window.__rest = {}), tick = () => { if (a.board.hintPair.length) m.at = performance.now() - a.lastInput; else requestAnimationFrame(tick); }; tick(); });
-      await tap(p, L.box); await p.waitForFunction(() => window.__rest.at !== undefined, null, { timeout: 8000 * K }).catch(() => {}); const wig = await S(p, () => ({ at: window.__rest.at, n: window.__game.board.hintPair.length }));
+      // Совет сообщением живёт меньше двух секунд, а пара качается через полторы: читаем его, когда он появился, а не после
+      // ожидания пары — на занятом сервере к тому времени сообщение уже ушло с экрана.
+      await tap(p, L.box); if (where === "toast") await soon(p, (t) => document.querySelector(".toast:not(.out)")?.textContent === t, plain(T["rest.pair"]), 1500);
       c = await cardOf(p); adv = await adviceOf(p); ev = await events(p, "gen_empty");
+      await p.waitForFunction(() => window.__rest.at !== undefined, null, { timeout: 8000 * K }).catch(() => {}); const wig = await S(p, () => ({ at: window.__rest.at, n: window.__game.board.hintPair.length }));
       ok(wig.n === 2 && wig.at >= 1250 && wig.at <= (K > 1 ? 3400 : 1900), `${at}: пара закачалась через ${Math.round(wig.at)} мс после нажатия, нужно около 1500`);
       ok(adv.where === where && plain(adv.text) === plain(T["rest.pair"]) && ev[0]?.pairs === 1 && ev[0]?.ready_orders === 0, `${at}: совет «${plain(T["rest.pair"])}» (${where === "card" ? "в карточке" : "сообщением"}), в событии одна пара: ${JSON.stringify([adv, ev])}`);
       const drag2 = await S(p, () => { const a = window.__game; return a.board.hintPair.map((v) => v.index); }); await drag(p, drag2[0], drag2[1]); await p.waitForTimeout(250); ev = await events(p, "gen_recharge_action");
