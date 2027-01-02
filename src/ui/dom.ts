@@ -53,6 +53,8 @@ const picture = (src: string, cls: string, kept = false) => {
 export const portrait = (who: string, mood: string, cls = "", kept = false) => picture(ASSET(`portraits/${who}_${mood}.webp`), cls, kept);
 /** Картинка места на кнопке. */
 export const place = (src: string) => picture(src, "place", true);
+/** Вырезка из картинки места: та же картинка, показанная увеличенной в окошке. */
+export const crop = (src: string) => picture(src, "crop", true);
 /** Центр элемента в координатах фрейма до увеличения: там же рисует холст. */
 export const center = (n: Element, host: HTMLElement) => {
   const a = n.getBoundingClientRect(), b = host.getBoundingClientRect(), k = b.width / host.offsetWidth || 1;

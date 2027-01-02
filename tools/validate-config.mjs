@@ -88,6 +88,10 @@ need(Math.abs(Object.values(b.orders.mix).reduce((a, x) => a + x, 0) - 1) < 1e-6
   for (const x of b.board.preset ?? []) { need(spot(x) && cellAt(x.at) === "w", `board.preset: клетка ${x.at} — не паутина`); need(known(x.id), `board.preset: нет предмета ${x.id}`); }
   need((b.board.preset ?? []).some((x) => x.id === "tools.1"), "board.preset: под паутиной нужен гвоздь — пара к тому, что остался после первого заказа");
   for (const x of b.board.start) need(spot(x) && cellAt(x.at) === ".", `board.start: клетка ${x.at} закрыта`);
+  const rest = b.generatorRest;
+  need(rest && rest.hintSec >= 0.5 && rest.hintSec <= b.hintSec, "generatorRest.hintSec: от 0,5 с до hintSec — пара качается раньше обычной подсказки, но не под пальцем");
+  need(rest && rest.windowGapSec >= 0 && rest.windowGapSec <= 600, "generatorRest.windowGapSec: от 0 до 600 с между показами окна «Генераторы отдыхают»");
+  need(rest && rest.followSec >= 5 && rest.followSec <= 300, "generatorRest.followSec: от 5 до 300 с — сколько ждём, что игрок сделает подсказанное");
   const beam = b.lighthouseBeam;
   need(beam && Number.isInteger(beam.chargePerMerge) && beam.chargePerMerge >= 1, "lighthouseBeam.chargePerMerge: целое от 1");
   need(beam && Number.isInteger(beam.threshold) && beam.threshold >= beam.chargePerMerge && beam.threshold <= 20, "lighthouseBeam.threshold: от chargePerMerge до 20 (шкала рисует столько делений)");
@@ -173,6 +177,21 @@ for (const [l, d] of Object.entries(langs)) {
   }
 }
 if (regions) for (const t of tasks) { const [z, o] = t.split("."); const r = regions[z]?.[o]; need(r && [r, ...(r.also ?? [])].every((q) => [q.x, q.y, q.rx, q.ry].every((v) => v >= 0 && v <= 1)), `zone-regions: нет области ${t}`); }
+// Слои поломок (zone-damage.json): место и ремонт существуют, у ремонта есть мазки, файл художника назван по месту и ремонту.
+// У каждого ремонта игры должно быть разрушенное «до» — нарисованное (zone-ruined.json) или слоем: иначе место покажется целым.
+const damage = safe("config/zone-damage.json"), drawn = safe("config/zone-ruined.json") ?? {};
+if (damage) {
+  need(typeof damage.dir === "string" && /^[\w/-]+$/.test(damage.dir), "zone-damage: dir — папка внутри public/assets, без точек и пробелов");
+  need(typeof damage.file === "string" && damage.file.includes("{zone}") && damage.file.includes("{task}"), "zone-damage: в имени файла file нужны {zone} и {task}");
+  for (const [z, list] of Object.entries(damage.zones ?? {})) {
+    need(!(z in drawn), `zone-damage: у места ${z} уже есть нарисованное «до» (zone-ruined.json) — слои поломок ему не нужны`);
+    for (const [o, marks] of Object.entries(list)) {
+      need(tasks.includes(`${z}.${o}`), `zone-damage: нет ремонта ${z}.${o}`);
+      need(Array.isArray(marks) && marks.length > 0 && marks.every((m) => m && typeof m.k === "string"), `zone-damage: у ${z}.${o} нет мазков или у мазка нет вида k`);
+    }
+  }
+  for (const t of tasks) { const [z, o] = t.split("."); need(z in drawn || damage.zones?.[z]?.[o], `zone-damage: у ремонта ${t} нет поломки — место показалось бы целым`); }
+}
 
 // Строки интерфейса и код сходятся в обе стороны: опечатка в ключе показала бы игроку сам ключ, а забытую строку
 // переводили бы зря. Составные ключи (`gen.${id}`) подходят по началу и концу.

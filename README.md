@@ -82,6 +82,7 @@ npm run dev
 | `npm test` | правила игры и бот: таблица метрик баланса по пяти сидам рядом с базой до правок; падает, если метрика с инвариантом стала хуже базы (доля времени без генератора — больше чем на 0,2 процентного пункта) |
 | `npm run build` | обычная сборка в `dist/` |
 | `npm run build:yandex`, `build:crazygames`, `build:poki`, `build:vk`, `build:gd` | сборки под площадки (Яндекс Игры, CrazyGames, Poki, VK Игры, GameDistribution) |
+| `npm run build:crazygames -- --basic` или `npm run build:crazygames:basic` | CrazyGames Basic Launch: без кнопок за ролик и без рекламы между делами |
 
 Что задаётся при сборке (в окружении или в файле `.env.local`, который в репозиторий не идёт):
 
@@ -100,6 +101,23 @@ npm run dev
   установки среды — `npm ci && npx playwright install --with-deps chromium`.
 - **Grok (Grok Build):** склонируйте репозиторий и запустите Grok в его папке, `AGENTS.md` он
   прочитает сам. В обычном чате Grok дайте ссылку на репозиторий и попросите начать с `AGENTS.md`.
+
+## Материалы для карточки
+
+Папка [`store/`](store/) — комплект для публикации. Исходники собраны из арта игры и снимков настоящего геймплея.
+
+| Файл | Куда |
+|---|---|
+| `store/yandex/icon-512.png` | Яндекс Игры, иконка 512×512 |
+| `store/yandex/cover-800x470.png` | Яндекс Игры, обложка 800×470 |
+| `store/yandex/cover-sets-desktop-1560x520.jpg`, `cover-sets-mobile-1400x1400.png` | Яндекс Игры, обложки подборок |
+| `store/yandex/screens/` | скриншоты геймплея: телефон 9:16 и компьютер 16:9, RU и EN |
+| `store/yandex/gameplay-horizontal.mp4` | Яндекс Игры, горизонтальное видео геймплея |
+| `store/yandex/ru.txt`, `en.txt` | название, краткое и полное описание, «Как играть» |
+| `store/crazygames/landscape-1920x1080.png`, `portrait-800x1200.png`, `square-800x800.png` | обложки CrazyGames |
+| `store/poki/thumbnail-1080.png`, `thumbnail-animated.mp4` | статичная и анимированная обложки Poki |
+
+Пересобрать картинки обложек: `python3 tools/store-art.py`. Скриншоты и видео геймплея: `node tools/store-shots.mjs`.
 
 ## Из чего сделано
 

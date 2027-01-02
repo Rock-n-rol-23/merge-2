@@ -5,7 +5,7 @@ import {
 import { Rng } from "./rng";
 import {
   CELLS, COLS, CellState, FTUE_STEPS, ROWS,
-  type Cell, type Currency, type Difficulty, type GameEvent, type Order, type Piece,
+  type Cell, type Currency, type Difficulty, type GameEvent, type Order, type Piece, type RestAdvice, type RestMoves,
   type Purchase, type SaveData, type CharacterId, type RacePhase, type RaceRival, type RaceRow, type RaceState,
 } from "./types";
 
@@ -552,6 +552,64 @@ export class Game {
     return best;
   }
 
+  /**
+   * Чем заняться, пока ящик отдыхает. skip — клетка ящика, о котором спрашивают: он сам в «другие ящики» не идёт.
+   * pairs — пары, которые игра советует (заказам хватит своего), loose — все пары, какие вообще можно соединить.
+   */
+  restMoves(skip = -1): RestMoves {
+    const board = this.s.board, open = CellState.Open, gens: number[] = [];
+    // То же, что спрашивает tapGenerator: без энергии или без свободной клетки ящик ответит отказом, звать к нему нельзя.
+    const tap = this.s.wallet.energy >= 1 && this.freeCells() > 0;
+    let other = this.s.pending.length > 0 && this.freeCells() > 0, charged = 0;
+    for (const [i, c] of board.entries()) {
+      const p = c.p;
+      if (c.s !== open || !p || p.bubbleUntil) continue;
+      if (isGenerator(p.id)) { if (i !== skip && !p.readyAt && (p.charges ?? 0) > 0) { charged++; if (tap) gens.push(i); } }
+      // Сундук, который можно открыть или начать открывать, и то, что собирают нажатием, — тоже дело.
+      else if (isChest(p.id)) other ||= !(p.opensAt && p.opensAt > this.now);
+      else if (isChainItem(p.id) && B.chains[parseItem(p.id).chain]?.collect) other = true;
+    }
+    // Пара к лежащему в хранилище: достать и соединить.
+    const kept = this.s.storage.items, top = (id: string) => { const { chain, level } = parseItem(id); return level >= B.chains[chain]!.levels; };
+    if (!other && this.freeCells() > 0) other = kept.some((p, k) => isChainItem(p.id) && !top(p.id) &&
+      (kept.some((q, j) => j !== k && q.id === p.id) || board.some((c) => c.p?.id === p.id && !c.p.bubbleUntil && (c.s === open || c.s === CellState.Web))));
+    return {
+      orders: this.s.orders.filter((o) => !!this.orderCells(o)).length, pairs: this.pairs(true), loose: this.pairs(false), gens, charged, tap,
+      repair: this.canRepair() || this.canWelcomeGuests(), box: this.s.ftue.done && !this.s.daily.boxClaimed, calendar: this.s.ftue.done && this.calendarReady(),
+      book: this.s.ftue.done && (this.s.collection.found.length > this.s.collection.claimed.length || this.albumChains().length > 0 || this.albumReady()), other,
+    };
+  }
+  /**
+   * Первое доступное дело по порядку важности: готовый заказ, пара, другой ящик с зарядами, ремонт, подарок в магазине,
+   * подарок календаря. idle — на поле и в усадьбе делать нечего. stuck — и дело только в том, что все ящики отдыхают:
+   * наполнится ближайший — можно играть. Без энергии или при полном поле ускорение ящика хода не даст, это не stuck.
+   */
+  restAdvice(skip = -1): RestAdvice {
+    const m = this.restMoves(skip);
+    const kind = m.orders ? "order" : m.pairs ? "pair" : m.gens.length ? "gen" : m.repair ? "manor" : m.box ? "shop" : m.calendar ? "calendar" : "none";
+    const idle = !m.orders && !m.loose && !m.gens.length && !m.repair && !m.other;
+    return { kind, index: kind === "gen" ? m.gens[0]! : -1, idle, stuck: idle && m.tap && !!this.restIn(), moves: m };
+  }
+  /** Сколько разных пар можно соединить прямо сейчас. safe — только те, после которых заказам хватит своего: те же, что зовёт hint. */
+  pairs(safe = false): number {
+    const board = this.s.board, open = CellState.Open, web = CellState.Web, lists = new Map<string, number[]>();
+    for (let i = 0; i < board.length; i++) {
+      const c = board[i]!, p = c.p;
+      if (!p || p.bubbleUntil || (c.s !== open && c.s !== web)) continue;
+      const key = (p.lvl ?? 1) > 1 ? p.id + ":" + p.lvl : p.id, list = lists.get(key);
+      if (list) list.push(i); else lists.set(key, [i]);
+    }
+    let n = 0;
+    for (const list of lists.values()) {
+      const from = list.find((i) => board[i]!.s === open);
+      if (list.length < 2 || from === undefined || !this.canMerge(from, list[0] === from ? list[1]! : list[0]!)) continue;
+      // Две открытые тратят две свободные фишки, открытая с паутиной — одну: паутина заказам и так не достаётся.
+      const opens = list.filter((i) => board[i]!.s === open).length, spare = safe ? opens - this.asked(board[from]!.p!.id) : 2;
+      if ((opens >= 2 && spare >= 2) || (opens < list.length && spare >= 1)) n++;
+    }
+    return n;
+  }
+
   tapGenerator(i: number): boolean {
     this.tick();
     const p = this.s.board[i]?.p;
@@ -580,7 +638,7 @@ export class Game {
     this.emit({ t: "spawn", from: i, to, piece: item });
     if (p.charges <= 0) {
       p.readyAt = this.now + cfg.rechargeSec * SEC;
-      this.emit({ t: "gen", index: i, piece: p, state: "empty" });
+      this.emit({ t: "gen", index: i, piece: p, state: "empty", drained: true });
     }
     this.dailyProgress("tap");
     this.advanceFtue();

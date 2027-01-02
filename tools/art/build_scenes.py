@@ -1,10 +1,17 @@
 #!/usr/bin/env motion-python
 """Zones, portraits and backgrounds: art/raw/*.png -> public/assets/{zones,portraits,bg}/*.webp
 
-Run:  motion-python tools/art/build_scenes.py
+Run:  motion-python tools/art/build_scenes.py [zones|portraits|bg]     (ART_RAW=/path/to/raw: sources from another folder)
 Needs Python 3.12 with numpy, scipy, pillow, and swiftc on macOS for the double-size backgrounds. Deterministic: every random choice is seeded by name.
 Also writes check sheets into art/checks/. A missing source is reported and skipped (exit code 1).
+
+The "before" view of a zone. If art/raw/zone_<z>_old.png exists, it is the ruined picture, drawn in the same camera as
+zone_<z>.png, and goes into <z>_old.webp as it is; the cobwebs for it are a separate layer, <z>_web.webp, and the zone is
+listed in src/config/zone-ruined.json with the colour fit the game needs. Without that file the old view is neglect(new),
+as before. tools/art/ruin_prep.py makes zone_<z>_old.png from a rough draft, tools/art/check_ruins.py checks the masks.
 """
+import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -16,7 +23,9 @@ from PIL import Image, ImageDraw, ImageFilter
 from scipy import ndimage as ndi
 
 ROOT = Path(__file__).resolve().parents[2]
-RAW, CHECKS, OUT = ROOT / "art/raw", ROOT / "art/checks", ROOT / "public/assets"
+RAW, CHECKS, OUT = Path(os.environ.get("ART_RAW", ROOT / "art/raw")), ROOT / "art/checks", ROOT / "public/assets"
+RUINED = ROOT / "src/config/zone-ruined.json"
+WEB_RGB = (.90, .93, .95)
 
 ZONES = ["porch", "kitchen", "garden", "living", "bedroom", "library", "terrace", "pier", "lighthouse"]
 MOODS = {
@@ -126,20 +135,37 @@ def neglect(img, name, sat=.45, bright=.78, lamps=.38, grimy=True, webs=True):
     a = a * (1 - .50 * np.clip((rr - .55) / .85, 0, 1) ** 1.5)[..., None]
     # 7. cobwebs: picture corners plus two on the objects
     if webs:
-        s = w * 2
-        layer = Image.new("L", (s, s), 0)
-        d = ImageDraw.Draw(layer)
-        for i in [0, 1] if name in OPEN_WATER else [0, 1, int(rng.integers(2, 4))]:
-            x, y, a0, sw, r = CORNER_WEBS[i]
-            draw_web(d, rng, x, y, a0, sw, r * rng.uniform(.9, 1.1), s)
-        for x, y, a0, sw, r in OBJECT_WEBS.get(name, []):
-            draw_web(d, rng, x, y, a0, sw, r, s)
-        web = layer.resize((w, h), Image.LANCZOS)
-        glow = np.asarray(web.filter(ImageFilter.GaussianBlur(2.5)), np.float32) / 255
-        web = np.asarray(web, np.float32) / 255
-        m = np.clip(web * .72 + glow * .30, 0, .80)[..., None]
-        a = a * (1 - m) + np.array([.90, .93, .95], np.float32) * m
+        m = web_mask(rng, name, w, h)[..., None]
+        a = a * (1 - m) + np.array(WEB_RGB, np.float32) * m
     return Image.fromarray((np.clip(a, 0, 1) * 255 + .5).astype(np.uint8))
+
+
+def web_mask(rng, name, w, h):
+    """Cobwebs as opacity 0..0.8: picture corners plus two on the objects."""
+    s = w * 2
+    layer = Image.new("L", (s, s), 0)
+    d = ImageDraw.Draw(layer)
+    for i in [0, 1] if name in OPEN_WATER else [0, 1, int(rng.integers(2, 4))]:
+        x, y, a0, sw, r = CORNER_WEBS[i]
+        draw_web(d, rng, x, y, a0, sw, r * rng.uniform(.9, 1.1), s)
+    for x, y, a0, sw, r in OBJECT_WEBS.get(name, []):
+        draw_web(d, rng, x, y, a0, sw, r, s)
+    web = layer.resize((w, h), Image.LANCZOS)
+    glow = np.asarray(web.filter(ImageFilter.GaussianBlur(2.5)), np.float32) / 255
+    web = np.asarray(web, np.float32) / 255
+    return np.clip(web * .72 + glow * .30, 0, .80)
+
+
+def web_layer(name, px):
+    """The same cobwebs as a picture of their own: brightness is opacity. For zones with a ruined source."""
+    m = web_mask(rng_for(name + "/web"), name, px, px)
+    return Image.fromarray((m * 255 + .5).astype(np.uint8))
+
+
+def with_webs(img, web):
+    m = (np.asarray(web.resize(img.size, Image.LANCZOS), np.float32) / 255)[..., None]
+    a = np.asarray(img, np.float32) / 255
+    return Image.fromarray(((a * (1 - m) + np.array(WEB_RGB, np.float32) * m) * 255 + .5).astype(np.uint8))
 
 
 def save(img, path, q, **kw):
@@ -149,7 +175,9 @@ def save(img, path, q, **kw):
 
 
 def build_zones():
+    import ruins
     rows = []
+    ruined = json.loads(RUINED.read_text()) if RUINED.exists() else {}
     for z in ZONES:
         src = load(f"zone_{z}")
         if src is None:
@@ -157,15 +185,38 @@ def build_zones():
         side = min(src.size)
         l, t = (src.width - side) // 2, (src.height - side) // 2
         new = src.crop((l, t, l + side, t + side)).resize((ZONE_PX, ZONE_PX), Image.LANCZOS)
-        old = neglect(new, z)
-        save(new, OUT / f"zones/{z}_new.webp", 82)
-        save(old, OUT / f"zones/{z}_old.webp", 82)
         big = src.crop((l, t, l + side, t + side))
         if side != ZONE_HD_PX:
             big = big.resize((ZONE_HD_PX, ZONE_HD_PX), Image.LANCZOS)
+        ready = RAW / f"zone_{z}_old.png"
+        if ready.exists():
+            # A ruined source drawn in the same camera: taken as it is, cropped and scaled exactly like the restored one.
+            o = Image.open(ready).convert("RGB")
+            if o.size != src.size:
+                raise SystemExit(f"{ready.name}: {o.size}, but zone_{z}.png is {src.size}: the two must be drawn in one frame")
+            o = o.crop((l, t, l + side, t + side))
+            old, old_big = o.resize((ZONE_PX, ZONE_PX), Image.LANCZOS), o if side == ZONE_HD_PX else o.resize((ZONE_HD_PX, ZONE_HD_PX), Image.LANCZOS)
+            web = web_layer(z, ZONE_PX)
+            save(web, OUT / f"zones/{z}_web.webp", 60)
+            save(web_layer(z, ZONE_HD_PX), OUT / f"zones/hd/{z}_web.webp", 60)
+            # How the dull colours map onto the bright ones where the drawing is the same: the game brightens a still broken thing with it.
+            a, b = np.asarray(old, np.float32), np.asarray(new, np.float32)
+            tone, _ = ruins.tone_fit(a, b)
+            tone, err = ruins.tone_fit(a, b, ruins.damage(a, b, tone) < .2)
+            ruined[z] = {"tone": [round(float(v), 4) for v in tone]}
+            print(f"{z}: ruined source {ready.name}, colour fit error {err:.1f}/255")
+            shown = with_webs(old, web)
+        else:
+            old, old_big, shown = neglect(new, z), neglect(big, z), None
+            ruined.pop(z, None)
+            for stale in (OUT / f"zones/{z}_web.webp", OUT / f"zones/hd/{z}_web.webp"):
+                stale.unlink(missing_ok=True)
+        save(new, OUT / f"zones/{z}_new.webp", 82)
+        save(old, OUT / f"zones/{z}_old.webp", 82)
         save(big, OUT / f"zones/hd/{z}_new.webp", 82)
-        save(neglect(big, z), OUT / f"zones/hd/{z}_old.webp", 82)
-        rows.append([im.resize((375, 375), Image.LANCZOS) for im in (old, new)])
+        save(old_big, OUT / f"zones/hd/{z}_old.webp", 82)
+        rows.append([im.resize((375, 375), Image.LANCZOS) for im in (shown or old, new)])
+    RUINED.write_text(json.dumps({z: ruined[z] for z in ZONES if z in ruined}, indent=2) + "\n")
     if rows:
         cols = 2 if len(rows) > 4 else 1
         n = -(-len(rows) // cols)
@@ -301,9 +352,12 @@ def build_bg():
 
 if __name__ == "__main__":
     CHECKS.mkdir(parents=True, exist_ok=True)
-    build_zones()
-    build_portraits()
-    build_bg()
+    # Without arguments everything is built; "zones", "portraits" or "bg" build only that part.
+    parts = {"zones": build_zones, "portraits": build_portraits, "bg": build_bg}
+    for name in sys.argv[1:] or list(parts):
+        if name not in parts:
+            raise SystemExit(f"unknown part {name}: expected {', '.join(parts)}")
+        parts[name]()
     if missing:
         print("MISSING sources:", ", ".join(missing))
         sys.exit(1)

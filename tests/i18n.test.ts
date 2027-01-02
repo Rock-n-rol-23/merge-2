@@ -67,6 +67,25 @@ describe("языки", () => {
     expect([(ruU as Dict)["energy.almostFull"], (enU as Dict)["energy.almostFull"], (ptU as Dict)["energy.almostFull"]]).toEqual(["Запас почти полон", "Almost full", "Quase cheia"]);
   });
 
+  it("0.4.0: строки отдыха ящиков есть на трёх языках, подсказка — слово в слово из задания", () => {
+    const keys = ["tip.rest", "tip.restNoAd", "time.min", "rest.order", "rest.pair", "rest.gen", "rest.manor", "rest.shop", "rest.calendar", "rest.title", "rest.first", "rest.ad", "rest.pause", "card.free", "manor.price"];
+    for (const lang of ["ru", "en", "pt"]) for (const k of keys) expect(ui[lang]![k], `${lang}: ${k}`).toBeTruthy();
+    const tip = (lang: string) => ui[lang]!["tip.rest"]!.replace("{t}", ui[lang]!["time.min"]!.replace("{n}", "8"));
+    expect(tip("ru")).toBe("Ящик отдыхает 8 мин. Пока можно: сдать заказ, соединить предметы или ускорить за ролик");
+    expect(tip("en")).toBe("Recharging (8m). Meanwhile: deliver an order, merge items, or speed up with an ad");
+    expect(tip("pt")).toBe("Recarregando (8 min). Enquanto isso: entregue um pedido, junte itens ou acelere com vídeo");
+    // Строка карточки делится чертой на начало и хвост, который узкая карточка прячет: вместе — фраза из задания.
+    expect(ui.ru!["rest.order"]).toBe("Есть готовый заказ");
+    expect(ui.ru!["rest.pair"]!.replace("|", "")).toBe("Соединяйте предметы на поле");
+    expect(ui.ru!["rest.gen"]).toBe("Доступен: {name}");
+    expect(ui.ru!["rest.title"]).toBe("Генераторы отдыхают");
+    expect(ui.ru!["rest.pause"]).toBe("Можно сделать паузу — ящики наполнятся сами");
+    expect(ui.ru!["card.free"]).toBe("Бесплатно");
+    expect([ui.ru!["rest.ad"], ui.en!["rest.ad"], ui.pt!["rest.ad"]]).toEqual([ui.ru!["card.free"], ui.en!["card.free"], ui.pt!["card.free"]]);
+    for (const k of keys) { const bars = (l: string) => ui[l]![k]!.split("|").length; expect([bars("en"), bars("pt")], k).toEqual([bars("ru"), bars("ru")]); expect(bars("ru"), k).toBeLessThanOrEqual(2); }
+    // Подсказка без ролика не обещает ролик ни на одном языке.
+    for (const lang of ["ru", "en", "pt"]) expect(ui[lang]!["tip.restNoAd"]).not.toMatch(/ролик|\bad\b|vídeo/i);
+  });
   it("язык площадки и браузера: pt, pt-BR и pt_PT дают португальский, остальное незнакомое — английский", () => {
     expect(["pt", "pt-BR", "pt_PT", "PT-br"].map(normalizeLang)).toEqual(["pt", "pt", "pt", "pt"]);
     expect(["ru", "ru-RU", "kk", "be", "uk"].map(normalizeLang)).toEqual(["ru", "ru", "ru", "ru", "ru"]);

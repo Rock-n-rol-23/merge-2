@@ -1,7 +1,8 @@
-# То же, что запускают на компьютере: npm run verify и npm run play.
+# То же, что запускают на компьютере: npm run verify, npm run play и npm run builds.
 # Из main после зелёных проверок сборка выкладывается на GitHub Pages.
 name: check
 on:
+  # Каждый PR, в какую бы ветку он ни шёл: и в main, и в ветку версии (v0.4).
   pull_request:
   push:
     branches: [main]
@@ -22,14 +23,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run verify
-  # Видеокарты на сервере нет, поэтому каждая группа сценариев идёт на своей машине.
-  play:
+  platforms:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        scenario: [ftue finale, guide touchwin, greedy, pace, edges feel, board, rotate, restart tabs, abuse, fingers, cloud, money, 'devices:1/3', 'devices:2/3', 'devices:3/3', 'copies:1/2', 'copies:2/2', leave, 'net:1/2', 'net:2/2', adfail, 'taps:1/3', 'taps:2/3', 'taps:3/3', 'windows:1/2', 'windows:2/2', 'energy:1/2', 'energy:2/2', coach, 'answers:1/2', 'answers:2/2', ads, 'screens:1/2', 'screens:2/2', 'desk:1/3', 'desk:2/3', 'desk:3/3', timers, 'room:1/2', 'room:2/2', 'undo:1/2', 'undo:2/2', 'talk:1/5', 'talk:2/5', 'talk:3/5', 'talk:4/5', 'talk:5/5', 'after:1/4', 'after:2/4', 'after:3/4', 'after:4/4', warm, restore, perf, intro, 'steps:1/3', 'steps:2/3', 'steps:3/3', beam, funnel chain, langs]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -37,9 +33,67 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm run build:yandex && npm run build:crazygames && npm run build:crazygames:basic && npm run build:poki && npm run build:vk && VITE_GD_GAME_ID=test npm run build:gd
+      - run: node tools/weight.mjs dist-yandex && node tools/weight.mjs dist-crazygames && node tools/weight.mjs dist-crazygames-basic && node tools/weight.mjs dist-poki
+      - run: |
+          test -f dist-yandex/index.html
+          test -f dist-crazygames/index.html
+          test -f dist-crazygames-basic/index.html
+          test -f dist-poki/index.html
+          mkdir -p archives
+          (cd dist-yandex && zip -qr ../archives/lighthouse-manor-yandex.zip .)
+          (cd dist-crazygames && zip -qr ../archives/lighthouse-manor-crazygames.zip .)
+          (cd dist-crazygames-basic && zip -qr ../archives/lighthouse-manor-crazygames-basic.zip .)
+          (cd dist-poki && zip -qr ../archives/lighthouse-manor-poki.zip .)
+          (cd dist-vk && zip -qr ../archives/lighthouse-manor-vk.zip .)
+          (cd dist-gd && zip -qr ../archives/lighthouse-manor-gd.zip .)
+          ls -l archives
+          python3 - <<'PY'
+          import pathlib, sys
+          js = "".join(p.read_text(errors="ignore") for p in pathlib.Path("dist-crazygames-basic/assets").glob("*.js"))
+          if "showRewardedVideo" in js:
+              sys.exit("basic build looks like another platform")
+          print("crazygames basic assets", len(js))
+          PY
+  # Видеокарты на сервере нет, поэтому каждая группа сценариев идёт на своей машине.
+  play:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [ftue finale, guide touchwin, greedy, pace, edges feel, board, rotate, restart tabs, abuse, fingers, cloud, money, 'devices:1/3', 'devices:2/3', 'devices:3/3', 'copies:1/2', 'copies:2/2', leave, 'net:1/2', 'net:2/2', adfail, 'taps:1/3', 'taps:2/3', 'taps:3/3', 'windows:1/2', 'windows:2/2', 'energy:1/2', 'energy:2/2', coach, 'answers:1/2', 'answers:2/2', ads, ready, 'screens:1/2', 'screens:2/2', 'desk:1/3', 'desk:2/3', 'desk:3/3', timers, 'room:1/2', 'room:2/2', 'undo:1/2', 'undo:2/2', 'talk:1/5', 'talk:2/5', 'talk:3/5', 'talk:4/5', 'talk:5/5', 'after:1/4', 'after:2/4', 'after:3/4', 'after:4/4', warm, restore, 'wreck:1/2', 'wreck:2/2', perf, intro, 'steps:1/3', 'steps:2/3', 'steps:3/3', beam, funnel chain, langs, 'ruin:1/3', 'ruin:2/3', 'ruin:3/3', 'rest:1/3', 'rest:2/3', 'rest:3/3', 'guard:1/6', 'guard:2/6', 'guard:3/6', 'guard:4/6', 'guard:5/6', 'guard:6/6']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # Chromium лежит в кеше под версией Playwright из package-lock.json: десятки машин не качают его заново при каждом запуске.
+      - id: pw
+        run: node -p '"version=" + require("./package-lock.json").packages["node_modules/playwright"].version' >> "$GITHUB_OUTPUT"
+      - id: browsers
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-chromium-${{ steps.pw.outputs.version }}
       # Всё, что нужно Chromium, на сервере уже стоит: пакеты системы не ставим, их сервер иногда еле отвечает.
-      - run: for i in 1 2 3; do timeout 240 npx playwright install chromium && exit 0; done; exit 1
+      - if: steps.browsers.outputs.cache-hit != 'true'
+        run: for i in 1 2 3; do timeout 240 npx playwright install chromium && exit 0; done; exit 1
       - run: node tests/e2e/play.mjs ${{ matrix.scenario }}
+  # Сборки площадок из списка «Нельзя сломать»: Яндекс Игры, CrazyGames и Poki собираются, SDK у каждой свой, вес в пределах.
+  builds:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run builds
   # Safari и Firefox берём готовым образом Playwright: в нём и сами браузеры, и всё, что им нужно от системы. Раньше
   # пакеты системы ставил каждый запуск, и когда их сервер отдавал 70 КБ/с, проверка падала не по вине игры.
   # Версия образа обязана совпадать с playwright из package-lock.json, поэтому берётся оттуда.
@@ -76,7 +130,7 @@ jobs:
           HOME: /root # Firefox не запускается, если домашняя папка чужая, а в образе она чужая
   pages:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [verify, play, browsers]
+    needs: [verify, play, builds, browsers]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

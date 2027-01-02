@@ -1,5 +1,5 @@
 // Сквозные прогоны в настоящем браузере, мышью и касаниями: npm run play [-- имя ...]
-// Имена: ftue guide restart rotate abuse taps fingers tabs touchwin greedy pace edges feel board cloud money devices leave copies net adfail windows energy screens desk timers room undo coach answers ads finale after talk warm restore perf intro steps beam funnel langs chain. Снимки — в art/tmp/shots (в git не идут).
+// Имена: ftue guide restart rotate abuse taps fingers tabs touchwin greedy pace edges feel board cloud money devices leave copies net adfail windows energy screens desk timers room undo coach answers ads finale after talk warm restore ruin wreck rest perf intro steps beam funnel langs chain ready guard. Снимки — в art/tmp/shots (в git не идут).
 import { chromium, firefox, webkit } from "playwright";
 import { createServer } from "vite";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -41,7 +41,7 @@ const ok = (c, msg) => { checks++; if (!c) { fails++; console.error("  ✗ " + m
  * toasts — запоминать каждое сообщение, которое появлялось на экране, хоть на миг: window.__toasts.
  * intro — оставить вступление новой игры на экране; без этого проверка закрывает его кнопкой, как игрок, и начинает с поля.
  */
-async function open({ w = 375, h = 667, touch = false, params = "", save, ctx, lang = "ru", toasts = false, dpr, intro = false } = {}) {
+async function open({ w = 375, h = 667, touch = false, params = "", save, ctx, lang = "ru", toasts = false, dpr, intro = false, url = base } = {}) {
   // Большое окно двойной плотности сервер без видеокарты рисует по секунде на кадр: там плотность обычная.
   ctx ??= await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: dpr ?? (K > 1 && w * h > 7e5 ? 1 : 2), hasTouch: touch, ...(ENGINE === "firefox" ? {} : { isMobile: touch }), locale: LOCALE[lang] ?? "en-US" });
   const page = await ctx.newPage();
@@ -53,7 +53,7 @@ async function open({ w = 375, h = 667, touch = false, params = "", save, ctx, l
   // __downs — моменты касаний; __order — последние касания и щелчки как есть: что, метка → когда дошло. Видно, если проверка упала.
   await page.addInitScript(() => { window.__downs = []; window.__order = []; for (const k of ["pointerdown", "pointerup", "click"]) addEventListener(k, (e) => { if (k === "pointerdown") window.__downs.push(e.timeStamp); window.__order = [...window.__order.slice(-7), `${k.replace("pointer", "")}#${e.pointerId} ${Math.round(e.timeStamp)}→${Math.round(performance.now())}`]; }, true); });
   if (toasts) await page.addInitScript(() => { window.__toasts = []; const met = new WeakSet(); new MutationObserver((list) => { for (const m of list) for (const n of m.addedNodes) if (n.nodeType === 1) for (const x of n.matches(".toast") ? [n] : n.querySelectorAll(".toast")) if (!met.has(x)) { met.add(x); window.__toasts.push(x.textContent); } }).observe(document, { childList: true, subtree: true }); });
-  await page.goto(`${base}?debug=1&lang=${lang}${params}`);
+  await page.goto(`${url}?debug=1&lang=${lang}${params}`);
   await page.waitForFunction(() => window.__game?.hud, null, { timeout: 20000 * K });
   await page.waitForTimeout(350);
   if (!intro) await skipIntro(page);
@@ -234,8 +234,14 @@ async function talkThrough(p, tag, name) {
   return got;
 }
 
-/** Картинка места без сжатия: ровно то, что видно в рамке сцены. */
-const sceneShot = async (p) => { const r = await S(p, () => { const b = document.querySelector(".scenehit").getBoundingClientRect(); return { x: b.x, y: b.y, width: b.width, height: b.height }; }); return (await p.screenshot({ type: "png", clip: r })).toString("base64"); };
+/**
+ * Картинка места без сжатия: ровно то, что видно в рамке сцены. Кольцо света на том, что чинят следующим, дышит, поэтому на время
+ * снимка оно спрятано: сравнивается сама картина. Что кольцо на месте, проверяет сценарий ruin.
+ */
+const sceneShot = async (p) => {
+  const r = await S(p, async () => { window.__game.manor.hush(true); await new Promise((f) => requestAnimationFrame(() => requestAnimationFrame(f))); const b = document.querySelector(".scenehit").getBoundingClientRect(); return { x: b.x, y: b.y, width: b.width, height: b.height }; });
+  const shot = (await p.screenshot({ type: "png", clip: r })).toString("base64"); await S(p, () => window.__game.manor.hush(false)); return shot;
+};
 /**
  * Серия снимков сцены. changed[i] — доля пикселей, заметно изменившихся между снимками i и i+1: больше 12/255 хотя бы в одном канале.
  * web[i] — доля пикселей в углах, где живёт паутина, которые на снимке i светлее, чем на последнем, больше чем на 22: так выглядит нить.
@@ -254,8 +260,37 @@ const compare = (p, shots) => S(p, async (list) => {
   }
   return { changed, web };
 }, shots);
+/**
+ * Паутина на месте с нарисованной разрухой. Мерка web из compare там не годится: она ищет то, что светлее готовой картинки, а
+ * сломанное отличается от починенного не только нитями (пустой горшок светлее куста, в битом окне видно небо). Поэтому нити ищем
+ * там, где они лежат: по слою паутины самой игры. Возвращает для каждого снимка, на сколько нить в среднем светлее фона рядом с ней.
+ */
+const threads = (p, zone, shots) => S(p, async ([zone, list]) => {
+  const load = async (src) => createImageBitmap(await (await fetch(src)).blob()), first = await load("data:image/png;base64," + list[0]), W = first.width, H = first.height;
+  const mc = new OffscreenCanvas(W, H), mx = mc.getContext("2d"); mx.drawImage(await load(window.__game.manor.url(zone + "_web")), 0, 0, W, H); const M = mx.getImageData(0, 0, W, H).data, step = Math.max(2, Math.round(W / 150)), out = [];
+  for (const s of list) {
+    const c = new OffscreenCanvas(W, H), cx = c.getContext("2d"); cx.drawImage(await load("data:image/png;base64," + s), 0, 0); const D = cx.getImageData(0, 0, W, H).data, lum = (i) => 0.299 * D[i] + 0.587 * D[i + 1] + 0.114 * D[i + 2]; let sum = 0, n = 0;
+    for (let y = step; y < H - step; y++) for (let x = step; x < W - step; x++) {
+      const i = (y * W + x) * 4; if (M[i] < 110) continue; let bg = 0, k = 0;
+      for (const [dx, dy] of [[step, 0], [-step, 0], [0, step], [0, -step]]) { const j = ((y + dy) * W + x + dx) * 4; if (M[j] < 24) { bg += lum(j); k++; } }
+      if (k >= 2) { sum += lum(i) - bg / k; n++; }
+    }
+    out.push(n > 200 ? sum / n : NaN);
+  }
+  return out;
+}, [zone, shots]);
 /** Наступило ли событие за ms миллисекунд. Сервер без видеокарты рисует кадр до секунды: там ждём до десяти секунд, скорость не судим. */
 const soon = (p, fn, arg, ms = 400) => p.waitForFunction(fn, arg, { timeout: K > 1 ? 1e4 : ms, polling: 16 }).then(() => true, () => false);
+// Игрок жмёт «Усадьбу» с поля. Вход ждём событием, а не 700 мс: картинку разрушенного места игра собирает дольше, чем качала
+// прежнюю, и на сервере второе нажатие приходилось на кнопку, которая уже скрылась вместе с полем, — оно стояло до конца срока.
+// Ответ: true — усадьба открылась, false — нажали, а она не открылась (это сбой игры), null — нажать не вышло: переход уже
+// случился или поверх поля успело открыться окно, цикл игрока разберётся с ним следующим шагом.
+const visit = async (p) => {
+  await p.waitForFunction(() => !window.__game.going, null, { timeout: 15000 * K }).catch(() => {});
+  if ((await S(p, () => window.__game.screen)) !== "board") return null;
+  if (!(await p.locator(".n-manor").click({ timeout: 3000 * K }).then(() => true, () => false))) return null;
+  return soon(p, () => window.__game.screen === "manor" && !window.__game.going, null, 6000);
+};
 /** Дождаться того, что видно снаружи страницы: запись в облако, покупку. Не дольше ms, на медленном сервере в K раз дольше. */
 const until = async (cond, ms = 5000) => { for (const end = Date.now() + ms * K; !(await cond()) && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20)); };
 const frames2 = (p) => S(p, () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
@@ -278,6 +313,8 @@ async function talkOut(p) {
   }
 }
 /** Места и их ремонты в порядке сюжета — из баланса, как в игре. */
+/** Места, у которых картинка «до» нарисована со сломанными предметами. */
+const RUINED = JSON.parse(readFileSync(new URL("../../src/config/zone-ruined.json", import.meta.url), "utf8"));
 const ZONES = JSON.parse(readFileSync(new URL("../../src/config/balance.json", import.meta.url), "utf8")).chapters.filter((c) => !c.draft).flatMap((c) => c.zones.map((z) => ({ id: z.id, tasks: z.tasks.map(([t]) => z.id + "." + t) })));
 /**
  * Кадр посреди анимации. Страница получает window.__grab(): холст на фоне цвета поля, как картинка. Сценарий сам двигает часы
@@ -962,7 +999,7 @@ const tests = {
         acts++;
         if (/пар|такой же/.test(s.tip) && !s.pair) ok(false, `${w}×${h}: подсказка «${s.tip}», а пары на поле нет`);
         if (s.ready) { await p.locator(".order.ready").first().click(); await p.waitForTimeout(900); continue; }
-        if (s.can) { await p.locator(".n-manor").click(); await p.waitForTimeout(700); continue; }
+        if (s.can) { if ((await visit(p)) === false) ok(false, `${w}×${h}: «Усадьба» нажата, а усадьба не открылась`); continue; }
         if (s.pair) { await drag(p, ...s.pair); await p.waitForTimeout(200); continue; }
         ok(/ящик/.test(s.tip), `${w}×${h}: пар нет, подсказка ведёт к ящику: «${s.tip}»`);
         await p.waitForFunction(() => window.__game.board.handShown, null, { timeout: 4000 * K }).catch(() => {}); await p.waitForTimeout(200);
@@ -1003,7 +1040,7 @@ const tests = {
         if (s.tip && coach === null) coach = await S(p, () => document.querySelector(".coach p")?.textContent ?? "");
         if (s.ready) { await p.locator(".order.ready").first().click(); await p.waitForTimeout(900); continue; }
         if (s.can && s.tip) { if (!(await p.locator(".order.tip").click({ timeout: 3000 * K }).then(() => true, () => false))) continue; tipGo = await p.waitForFunction(() => window.__game.screen === "manor", null, { timeout: 5000 * K }).then(() => true, () => false); await p.waitForTimeout(400); continue; }
-        if (s.can) { await p.locator(".n-manor").click(); await p.waitForTimeout(700); continue; }
+        if (s.can) { if ((await visit(p)) === false) ok(false, `${at}: «Усадьба» нажата, а усадьба не открылась`); continue; }
         if (s.pair) { await drag(p, ...s.pair); await p.waitForTimeout(200); continue; }
         await tap(p, await gen(p)); await p.waitForTimeout(250);
       }
@@ -1549,12 +1586,12 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       // Она всё ещё молчит, а энергия кончилась: окно энергии открывается, как обычно. Ролик в нём сейчас не показать, и игра это говорит.
       const ask = ".w-energy .btn.ad", say = () => p.locator(".toast").first().innerText().catch(() => ""), btn = () => S(p, (s) => { const b = document.querySelector(s); return b ? { text: b.textContent, off: b.disabled || b.getAttribute("aria-disabled") === "true" } : null; }, ask), energy = () => S(p, () => window.__game.g.s.wallet.energy);
       await dry(p); await tap(p, await gen(p)); await p.waitForFunction(() => window.__game.win.kind === "energy", null, { timeout: 4000 * K }).then(() => ok(true), () => ok(false, "площадка молчит, энергии нет: окно энергии не открылось")); await p.waitForTimeout(400);
-      await p.locator(ask).click(); await p.waitForTimeout(250); ok(/недоступна|недоступен|не загрузил/i.test(await say()) && (await energy()) === 0, `площадка молчит, просят ролик: сказано «${await say()}»`); await S(p, () => window.__game.win.close());
+      await p.locator(ask).click(); await soon(p, () => /недоступна|недоступен|не загрузил/i.test(document.querySelector(".toast:not(.out)")?.textContent ?? ""), null, 2500); ok(/недоступна|недоступен|не загрузил/i.test(await say()) && (await energy()) === 0, `площадка молчит, просят ролик: сказано «${await say()}»`); await S(p, () => window.__game.win.close());
       await p.context().close();
       // Ролик открывается не сразу: кнопка в окне и на карточке предмета это показывает. Нет ролика — кнопка снова на месте.
       p = await start({ delay: 60 }); await S(p, () => { window.__ad.video = 900; }); await dry(p); await S(p, () => window.__game.open("energy")); await p.waitForTimeout(450); await p.locator(ask).click(); await p.waitForTimeout(200); let b = await btn(); ok(b?.off && /Открываем/.test(b.text), `ролик открывается: на кнопке ${JSON.stringify(b)}`);
       await until(async () => (await energy()) === 25 && !/Открываем/.test((await btn())?.text ?? "")); b = await btn(); ok((await energy()) === 25 && !!b && !/Открываем/.test(b.text), `ролик досмотрен: энергия ${await energy()}, на кнопке ${JSON.stringify(b)}`);
-      await S(p, () => { window.__ad.video = -500; window.__game.g.s.wallet.energy = 0; window.__game.win.refresh(); }); await p.waitForTimeout(400); await p.locator(ask).click(); await p.waitForTimeout(1000); b = await btn(); ok(b && !b.off && !/Открываем/.test(b.text) && (await energy()) === 0 && (await say()).length > 5, `ролика нет: кнопка снова работает: ${JSON.stringify(b)}, сказано «${await say()}»`);
+      await S(p, () => { window.__ad.video = -500; window.__game.g.s.wallet.energy = 0; window.__game.win.refresh(); }); await p.waitForTimeout(400); await p.locator(ask).click(); await soon(p, () => (document.querySelector(".toast:not(.out)")?.textContent ?? "").length > 5, null, 4000); b = await btn(); ok(b && !b.off && !/Открываем/.test(b.text) && (await energy()) === 0 && (await say()).length > 5, `ролика нет: кнопка снова работает: ${JSON.stringify(b)}, сказано «${await say()}»`);
       await S(p, () => { window.__ad.video = 900; const a = window.__game, g = a.g; a.win.close(); const i = g.s.board.findIndex((c) => c.p?.id === "gen:toolbox"), x = g.s.board[i].p; x.charges = 0; x.readyAt = g.now + 9e5; delete x.adUsed; a.refresh(); a.board.select(i); a.drawCard(); }); await p.waitForTimeout(700);
       const mini = () => S(p, () => { const n = document.querySelector(".card .mini.ad"); return n ? { text: n.textContent, off: n.disabled, busy: n.getAttribute("aria-busy"), says: n.getAttribute("aria-label") } : null; }); await p.locator(".card .mini.ad").click(); await p.waitForTimeout(200); b = await mini(); ok(b?.off && b.busy === "true" && /Открываем/.test(b.says), `ролик для ящика открывается: на карточке ${JSON.stringify(b)}`);
       await until(async () => !(await S(p, () => window.__game.g.s.board.find((c) => c.p?.id === "gen:toolbox").p.readyAt))); ok(!(await mini()) && (await S(p, () => window.__game.g.s.board.find((c) => c.p?.id === "gen:toolbox").p.charges)) > 0, "после ролика ящик снова полон, кнопки ролика на карточке нет");
@@ -1588,13 +1625,15 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       const wide = async (when) => { const v = await S(p, () => { const f = document.querySelector(".frame").getBoundingClientRect(), n = document.querySelector(".win").getBoundingClientRect(); return { left: n.left - f.left, right: f.right - n.right, btn: document.querySelector(".win .btn.ad").textContent.trim() }; }); ok(v.left >= 8 && v.right >= 8, `${at}, ${when}: окно магазина у края: слева ${v.left.toFixed(0)}, справа ${v.right.toFixed(0)}, на кнопке «${v.btn}»`); };
       await wide("можно удвоить коробку"); await p.locator(".win .btn.ad").first().click(); ok(await soon(p, () => window.__game.ads.asked && document.querySelector(".win .btn.ad").getAttribute("aria-disabled") === "true"), `${at}: кнопка в лавке не показала, что ролик открывается`); await wide("ролик открывается"); await shot(p, `win-shop-wait-${w}-${lang}`);
       const own = async (scope) => { await S(p, () => { for (const n of document.querySelectorAll("body>[role=dialog]")) n.style.display = "none"; }); const bad = await audit(p, scope); ok(!bad.length, `${at}, ролик открывается, ${scope}: ${bad.slice(0, 5).join(" | ")}`); await S(p, () => { for (const n of document.querySelectorAll("body>[role=dialog]")) n.style.display = "flex"; }); };
-      await own(".win"); await p.locator("body>[role=dialog] button").click(); await p.keyboard.press("Escape"); await p.waitForTimeout(250);
+      // Ролик-заглушка сам кончается через три секунды. На перегруженной машине осмотр окна идёт дольше — тогда закрывать уже нечего.
+      const shut = () => p.locator("body>[role=dialog] button").click({ timeout: 2500 }).catch(() => {});
+      await own(".win"); await shut(); await p.keyboard.press("Escape"); await p.waitForTimeout(250);
       for (const id of ["gen:toolbox", "gen:beach"]) {
         // Ящик пуст, заряжаться ему ещё две минуты: на карточке название, время и две кнопки.
         await S(p, (id) => { const a = window.__game, g = a.g, b = g.s.board; let i = b.findIndex((c) => c.p?.id === id); if (i < 0) { i = b.findIndex((c) => c.s === 0 && !c.p); b[i].p = { uid: ++g.s.uidSeq, id, charges: 0 }; } Object.assign(b[i].p, { charges: 0, readyAt: g.now + 119e3 }); delete b[i].p.adUsed; a.refresh(); a.board.select(i); a.drawCard(); }, id); await p.waitForTimeout(720);
         const card = () => S(p, () => { const c = document.querySelector(".card"), m = c.querySelector(".mini.ad"), cut = (n) => n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 2; return { cut: [...c.querySelectorAll(".txt b,.txt small")].filter(cut).map((n) => n.textContent), width: Math.round(m.getBoundingClientRect().width), busy: m.getAttribute("aria-busy"), off: m.disabled, text: m.textContent }; });
         const before = await card(); await p.locator(".card .mini.ad").click(); await soon(p, () => document.querySelector(".card .mini.ad")?.disabled); const now = await card(); if (id === "gen:toolbox") await shot(p, `card-wait-${w}-${lang}`);
-        ok(now.busy === "true" && now.off && now.width === before.width && now.cut.length <= before.cut.length, `${at}, ${id}: ролик открывается, а карточка сдвинулась или потеряла слова: было ${JSON.stringify(before)}, стало ${JSON.stringify(now)}`); await p.locator("body>[role=dialog] button").click(); await p.waitForTimeout(250);
+        ok(now.busy === "true" && now.off && now.width === before.width && now.cut.length <= before.cut.length, `${at}, ${id}: ролик открывается, а карточка сдвинулась или потеряла слова: было ${JSON.stringify(before)}, стало ${JSON.stringify(now)}`); await shut(); await p.waitForTimeout(250);
       }
       ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
     }
@@ -1624,6 +1663,13 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
     }
   },
   async screens() {
+    // Стоя панель усадьбы занята до низа: под плитками мест нет пустой полосы — ни с картинками на плитках, ни без них.
+    for (const [w, h] of (PART.get("screens")?.[0] ?? 1) === 1 ? [[360, 640], [390, 844], [412, 915]] : []) {
+      const p = await open({ w, h }); await grow(p, 6); await S(p, () => window.__game.goManor()); await p.waitForSelector(".mpanel .zone"); await still(p, ".mpanel");
+      const v = await S(p, () => { const a = window.__game, pn = document.querySelector(".mpanel"), R = (n) => n.getBoundingClientRect(), z = [...pn.querySelectorAll(".zone")].map(R), t = R(pn.querySelector(".task")), f = R(document.querySelector(".frame"));
+        return { mode: a.L.mode, under: Math.round(f.bottom - Math.max(...z.map((q) => q.bottom))), between: Math.round(Math.min(...z.map((q) => q.top)) - t.bottom), low: Math.round(Math.min(...z.map((q) => q.height))) }; });
+      ok(v.mode === "portrait" && v.under >= 0 && v.under <= 10 && v.between <= 10 && v.low >= 48, `усадьба стоя ${w}×${h}: плитки мест доходят до низа экрана ${JSON.stringify(v)}`); await shot(p, `manor-fill-${w}x${h}`); await p.context().close();
+    }
     for (const [w, h, lang] of part("screens", [[360, 640, "ru"], [375, 667, "ru"], [360, 800, "ru"], [375, 812, "en"], [768, 1024, "ru"], [1024, 768, "en"], [1280, 800, "ru"], [1440, 900, "ru"], [1920, 1080, "en"], [2000, 1250, "ru"], [844, 390, "ru"], [740, 360, "ru"], [667, 375, "en"], [640, 360, "ru"], [560, 560, "ru"], [600, 580, "en"], [760, 560, "ru"], [800, 600, "en"], [1440, 900, "en"], [740, 360, "en"]])) {
       const p = await open({ w, h, lang }); await grow(p, 20);
       // Пятый гвоздь обучения к двадцатому ремонту давно потрачен: без него на открытом поле есть свободная клетка под предмет заказа.
@@ -1724,19 +1770,27 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
     for (const [w, h, lang, ads] of [[360, 640, "ru", true], [360, 640, "en", true], [640, 360, "ru", true], [640, 360, "en", true], [360, 640, "ru", false]]) {
       const p = await open({ w, h, lang, params: ads ? "" : "&demo=0" }), at = `${w}×${h} ${lang}${ads ? "" : " без рекламы"}`, ru = lang === "ru"; await grow(p, 6);
       const sent = []; p.on("console", (m) => { const x = m.text(); if (x.startsWith("[analytics]")) sent.push(x.split(" ")[1]); });
-      // На поле ящик с двумя зарядами и сарай, который уже отдыхает и вернётся раньше ящика.
-      const at0 = await S(p, () => { const a = window.__game, g = a.g; g.s.wallet = { energy: 50, coins: 0, gems: 20, stars: 0 };
+      // На поле ящик с двумя зарядами и сарай, который уже отдыхает и вернётся раньше ящика. Одноразовая подсказка о том, чем
+      // заняться, пока ящик отдыхает, уже была (её проверяет сценарий rest): здесь — обычное сообщение о ближайшем ящике.
+      const at0 = await S(p, () => { const a = window.__game, g = a.g; g.s.wallet = { energy: 50, coins: 0, gems: 20, stars: 0 }; if (!g.s.ftue.tips.includes("rest")) g.s.ftue.tips.push("rest");
         g.s.board.forEach((c) => { if (c.p && c.p.id !== "gen:toolbox") c.p = null; if (c.s === 1 || c.s === 2) c.s = 0; });
         g.s.orders = [0, 1, 2, 3].map((k) => ({ id: 901 + k, slot: k, who: k ? "vera" : "mark", items: [["tools.4", "garden.6", "garden.7", "garden.8"][k]], diff: "easy", coins: 7, xp: 3, stars: 1 }));
         const box = g.s.board.findIndex((c) => c.p?.id === "gen:toolbox"), free = g.s.board.map((c, i) => (c.s === 0 && !c.p ? i : -1)).filter((i) => i >= 0), shed = free.at(-1);
         Object.assign(g.s.board[box].p, { charges: 2, lvl: 1 }); delete g.s.board[box].p.readyAt; delete g.s.board[box].p.adUsed;
-        g.s.board[shed].p = { uid: ++g.s.uidSeq, id: "gen:shed", charges: 0, readyAt: g.now + 125000 }; a.board.select(-1); a.refresh(); return { box, shed }; });
+        g.s.board[shed].p = { uid: ++g.s.uidSeq, id: "gen:shed", charges: 0, readyAt: g.now + 125000 };
+        // С 0.4.0 игра отвечает на пустой ящик по-разному: делать нечего совсем — окно «Генераторы отдыхают», есть что соединить
+        // или сдать — совет (их проверяет rest). Здесь нужно третье, сообщение о ближайшем ящике: на поле лежит монета, которую
+        // можно собрать (дело есть, совета нет), а из ящика выходят гвоздь и молоток — не пара.
+        g.s.board[free.at(-2)].p = { uid: ++g.s.uidSeq, id: "coins.1" };
+        { const draw = g.rng.weighted.bind(g.rng); let n = 0; g.rng.weighted = (list) => (n < 2 ? list[n++] : draw(list)); }
+        a.board.select(-1); a.refresh(); return { box, shed }; });
       const clocks = () => clocksOf(p), card = () => cardOf(p);
       const pass = (ms) => S(p, (ms) => { const a = window.__game; a.offset += ms; a.g.tick(); a.refresh(); }, ms);
-      await tap(p, at0.box); await p.waitForTimeout(300); await tap(p, at0.box); await p.waitForTimeout(500);
+      await tap(p, at0.box); await p.waitForTimeout(300); await tap(p, at0.box);
       let s = await state(p); ok(s.board[at0.box].p.readyAt > 0 && s.wallet.energy === 48, `${at}: ящик опустел после двух нажатий`);
       // Опустел последний: подсказка называет того, кто вернётся первым, и время.
-      const said = await p.locator(".toast").first().innerText().catch(() => ""); ok((ru ? /Сарай.*новые предметы через 2:0\d/ : /Shed.*new items in 2:0\d/).test(said), `${at}: подсказка про ближайший генератор: «${said}»`);
+      const said = await p.waitForFunction((src) => { const t = document.querySelector(".toast:not(.out)")?.textContent ?? ""; return new RegExp(src).test(t) ? t : ""; }, ru ? "Сарай.*новые предметы через 2:0\\d" : "Shed.*new items in 2:0\\d", { timeout: 4000 * K, polling: 16 }).then((h) => h.jsonValue(), () => ""); ok((ru ? /Сарай.*новые предметы через 2:0\d/ : /Shed.*new items in 2:0\d/).test(said), `${at}: подсказка про ближайший генератор: «${said}»`);
+      await p.waitForFunction(([box, shed]) => { const b = window.__game.board, one = (i) => { const v = [...b.views.values()].find((x) => x.index === i); if (!v?.clock || !v.timer?.visible || v.alpha <= 0.9) return false; const r = v.timer.getBounds(), q = b.global(i), c = b.cell / 2; return Math.max(q.x - c - r.minX, r.maxX - q.x - c, q.y - c - r.minY, r.maxY - q.y - c) <= 1 && /^(8:00|7:5\d|2:0\d)$/.test(v.clock.text); }; return one(box) && one(shed); }, [at0.box, at0.shed], { timeout: 8000 * K }).catch(() => {});
       let c = await clocks(); ok(fine(c[at0.box], /^(8:00|7:5\d)$/) && fine(c[at0.shed], /^2:0\d$/), `${at}: на пустых генераторах цифры таймера: ${JSON.stringify(c)}`);
       let v = await card(), bad = await audit(p, ".bottom"); await shot(p, `timers-gen-${w}-${lang}${ads ? "" : "-noads"}`);
       ok(!bad.length, `${at}, карточка пустого генератора: ${bad.slice(0, 5).join(" | ")}`);
@@ -1794,6 +1848,9 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
         g.s.board.forEach((c) => { if (c.p && c.p.id !== "gen:toolbox") c.p = null; if (c.s === 1 || c.s === 2) c.s = 0; });
         const box = g.s.board.findIndex((c) => c.p?.id === "gen:toolbox"), free = g.s.board.map((c, i) => (c.s === 0 && !c.p ? i : -1)).filter((i) => i >= 0), [bub, chest, junk] = [free[0], free.at(-1), free[3]], put = (i, id, x = {}) => { g.s.board[i].p = { uid: ++g.s.uidSeq, id, ...x }; };
         Object.assign(g.s.board[box].p, { charges: 0, readyAt: g.now + 479500 }); put(bub, "tools.5", { bubbleUntil: g.now + 59500 }); put(chest, "chest:gold", { opensAt: g.now + 1799500 }); put(junk, "sea.3");
+        // На поле монета, которую можно собрать: иначе делать нечего совсем, и по нажатию на пустой ящик игра с 0.4.0 открывает
+        // окно «Генераторы отдыхают» поверх карточки (его проверяет rest), а здесь проверяется сама карточка.
+        put(free[5], "coins.1");
         a.board.select(-1); a.refresh(); g.sell(junk); return { box, bub, chest, cell: a.board.cell }; });
       await p.waitForTimeout(250); await tap(p, q.box); await p.waitForTimeout(300);
       const c = await clocksOf(p), v = await cardOf(p), bad = await audit(p, ".bottom"); await shot(p, `timers-more-${w}x${h}`);
@@ -1818,17 +1875,17 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
         g.s.orders = [0, 1, 2, 3].map((k) => ({ id: 901 + k, slot: k, who: k ? "vera" : "mark", items: [["tools.4", "garden.6", "garden.7", "garden.8"][k]], diff: "easy", coins: 7, xp: 3, stars: 1 }));
         g.s.storage = { slots: 5, items: [] }; a.board.select(-1); a.refresh(); return g.s.board.map((c, i) => (c.s === 0 && !c.p ? i : -1)).filter((i) => i >= 0); }, fill);
       const place = (i, id, extra = {}) => S(p, ([i, id, extra]) => { const a = window.__game, g = a.g; g.s.board[i].p = { uid: ++g.s.uidSeq, id, ...extra }; a.refresh(); }, [i, id, extra]);
-      const toast = () => p.locator(".toast").first().innerText().catch(() => "");
+      const toast = (src) => p.waitForFunction((src) => { const t = document.querySelector(".toast:not(.out)")?.textContent ?? ""; return src && !new RegExp(src).test(t) ? "" : t; }, src, { timeout: 4000 * K, polling: 16 }).then((h) => h.jsonValue(), () => "");
       /** Кнопки карточки: размер, внутри карточки и фрейма, не закрыты и не налезают друг на друга. */
       const card = () => S(p, () => { const f = document.querySelector(".frame").getBoundingClientRect(), c = document.querySelector(".card").getBoundingClientRect(), all = [...document.querySelectorAll(".card .mini")].map((b) => ({ b, r: b.getBoundingClientRect() }));
         return { name: document.querySelector(".card .txt b")?.textContent ?? "", sub: document.querySelector(".card .txt small")?.textContent ?? "", left: window.__game.g.undoLeft, btns: all.map(({ b, r }) => ({ cls: b.className, text: b.textContent, w: Math.round(r.width), h: Math.round(r.height),
           ok: r.width >= 43.5 && r.height >= 43.5 && r.left >= c.left - 1 && r.right <= c.right + 1 && r.top >= c.top - 1 && r.bottom <= c.bottom + 1 && r.right <= f.right + 1 && r.bottom <= f.bottom + 1 && b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) && all.every((o) => o.b === b || o.r.right <= r.left + 1 || o.r.left >= r.right - 1 || o.r.bottom <= r.top + 1 || o.r.top >= r.bottom - 1) })) }; });
       const undo = (v) => v.btns.find((b) => /\bundo\b/.test(b.cls)), press = async (sel, text) => { await p.locator(sel, text ? { hasText: text } : undefined).first().click(); await p.waitForTimeout(160); };
       // 1. Поле заполнено: сначала совет про хранилище, про продажу — только когда в нём нет места.
-      await board(true); await tap(p, gi); await p.waitForTimeout(250); let said = await toast(); await shot(p, `room-full-${w}-${lang}`);
+      await board(true); await tap(p, gi); let said = await toast(ru ? "Поле заполнено.*хранилищ" : "board is full.*storage");
       ok((ru ? /Поле заполнено.*хранилищ/ : /board is full.*storage/).test(said) && !/Продайте|Sell/.test(said), `${at}: полное поле, в хранилище есть место — совет про хранилище: «${said}»`);
-      let bad = await audit(p, ".toasts"); ok(!bad.length, `${at}, подсказка: ${bad.join(" | ")}`);
-      await S(p, () => { const a = window.__game, g = a.g; g.s.storage.items = Array.from({ length: g.s.storage.slots }, () => ({ uid: ++g.s.uidSeq, id: "sea.2" })); a.refresh(); }); await tap(p, gi); await p.waitForTimeout(250); said = await toast();
+      let bad = await audit(p, ".toasts"); ok(!bad.length, `${at}, подсказка: ${bad.join(" | ")}`); await shot(p, `room-full-${w}-${lang}`);
+      await S(p, () => { const a = window.__game, g = a.g; g.s.storage.items = Array.from({ length: g.s.storage.slots }, () => ({ uid: ++g.s.uidSeq, id: "sea.2" })); a.refresh(); }); await tap(p, gi); said = await toast(ru ? "хранилище заполнены.*Продайте" : "storage are full.*Sell");
       ok((ru ? /хранилище заполнены.*Продайте/ : /storage are full.*Sell/).test(said), `${at}: хранилище тоже заполнено — совет продать: «${said}»`); ok((await state(p)).wallet.energy === 50, `${at}: полное поле энергию не тратит`);
       // 2. Окно хранилища: цена следующей ячейки и её валюта видны до покупки.
       await S(p, () => { const a = window.__game; a.g.s.storage.items = []; a.refresh(); }); await press(".n-storage"); await p.waitForTimeout(350);
@@ -1836,7 +1893,7 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       let b = await buy(); bad = await audit(p, ".win"); await shot(p, `room-storage-${w}-${lang}`);
       ok(!bad.length, `${at}, окно хранилища: ${bad.slice(0, 5).join(" | ")}`);
       ok(b && /50$/.test(b.text) && /\bcoin\b/.test(b.cls) && b.icon, `${at}: до покупки видно, что ячейка стоит 50 монет: ${JSON.stringify(b)}`);
-      await press(".w-storage .slot-buy"); let s = await state(p); ok(s.storage.slots === 5 && s.wallet.coins === 49 && (ru ? /Не хватает монет/ : /Not enough coins/).test(await toast()), `${at}: монет не хватает — ячейка не куплена, причина названа`);
+      await press(".w-storage .slot-buy"); let s = await state(p); ok(s.storage.slots === 5 && s.wallet.coins === 49 && (ru ? /Не хватает монет/ : /Not enough coins/).test(await toast(ru ? "Не хватает монет" : "Not enough coins")), `${at}: монет не хватает — ячейка не куплена, причина названа`);
       await S(p, () => { const a = window.__game; a.g.s.wallet.coins = 50; a.win.refresh(); }); await p.waitForTimeout(650); await press(".w-storage .slot-buy"); s = await state(p); await p.waitForTimeout(650); b = await buy();
       ok(s.storage.slots === 6 && s.wallet.coins === 0 && /80$/.test(b.text), `${at}: за 50 монет куплена одна ячейка, следующая стоит 80: ${s.storage.slots}, ${s.wallet.coins}, ${JSON.stringify(b)}`);
       await S(p, () => { const a = window.__game; a.g.s.storage.slots = 12; a.win.refresh(); }); await p.waitForTimeout(120); b = await buy(); ok(b && /20$/.test(b.text) && /\bgem\b/.test(b.cls) && b.icon, `${at}: дальние ячейки — за кристаллы, это видно: ${JSON.stringify(b)}`);
@@ -2138,15 +2195,19 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
         const shots = []; for (let n = 0; n <= z.tasks.length; n++) { await S(p, ([zone, done]) => window.__game.manor.preload(zone).then(() => window.__game.manor.show(zone, done)), [z.id, z.tasks.slice(0, n)]); await frames2(p); if (soft) await p.waitForTimeout(400); shots.push(await sceneShot(p)); if (w === 375 && (z.id === "porch" || n < 2)) await shot(p, "warm-" + z.id + "-" + n); }
         const d = await compare(p, shots); out.push(z.id + " " + d.changed.map((v) => (v * 100).toFixed(0)).join(" "));
         d.changed.forEach((v, i) => { const need = i ? 0.18 : 0.25; if (!(v >= need)) low.push(z.tasks[i] + " " + (v * 100).toFixed(1) + " % из " + need * 100); });
-        ok(d.web[0] > 0.02 && d.web[3] < 0.004, w + "×" + h + " " + z.id + ": паутина до ремонтов занимает " + (d.web[0] * 100).toFixed(1) + " % углов, после третьего — " + (d.web[3] * 100).toFixed(2) + " %, должно быть меньше 0,4");
+        if (RUINED[z.id]) { const th = await threads(p, z.id, shots); ok(th[0] >= 8 && Math.abs(th[3]) <= 2.5 && Math.abs(th.at(-1)) <= 2.5, w + "×" + h + " " + z.id + ": нити паутины до ремонтов светлее фона на " + th[0].toFixed(1) + ", после третьего — на " + th[3].toFixed(1) + ", в готовом месте — на " + th.at(-1).toFixed(1) + "; нужно не меньше 8 и потом не больше 2,5"); }
+        else ok(d.web[0] > 0.02 && d.web[3] < 0.004, w + "×" + h + " " + z.id + ": паутина до ремонтов занимает " + (d.web[0] * 100).toFixed(1) + " % углов, после третьего — " + (d.web[3] * 100).toFixed(2) + " %, должно быть меньше 0,4");
       }
       console.log("  " + w + "×" + h + ", изменилось после ремонтов 1–6, %: " + out.join("; "));
       ok(!low.length, w + "×" + h + ": ремонт почти не виден — " + low.join(", ")); ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
     }
     // Слой без паутины считается в игре и может опоздать к картинке: вход в усадьбу сразу после загрузки, вкладка другого места.
     // Тогда он проявляется за 300 мс, а не встаёт рывком, и картинка в итоге та же, что с готовым слоем.
-    const p = await open(); await grow(p, 0); await S(p, () => window.__game.goManor()); await p.waitForTimeout(500); const z = ZONES[2], done = z.tasks.slice(0, 3);
-    const seen = await S(p, ([zone, list, limit]) => new Promise((res) => { const m = window.__game.manor, out = [], t0 = performance.now();
+    // Так идёт место, у которого разрушенное «до» собрать не вышло: оно показывается по-старому, затемнённой картинкой «после».
+    // У мест с нарисованной разрухой (zone-ruined.json) и со слоями поломок (zone-damage.json) паутина приходит вместе с картинкой,
+    // считать и ждать там нечего: их проверяют сценарии ruin и wreck. Поэтому здесь сборка разрушенного места выключена.
+    const p = await open(); await grow(p, 0); await S(p, () => window.__game.goManor()); await p.waitForTimeout(500); const z = ZONES.find((x) => !RUINED[x.id]), done = z.tasks.slice(0, 3);
+    const seen = await S(p, ([zone, list, limit]) => new Promise((res) => { const m = window.__game.manor, out = [], t0 = performance.now(); m.ruins.set(zone, Promise.resolve(null));
       const tick = () => { const on = m.zone === zone, a = m.clean ? m.clean.alpha : -1; if (on) out.push(+a.toFixed(3)); if ((on && a > 0.999) || performance.now() - t0 > limit) res(out); else requestAnimationFrame(tick); };
       void m.show(zone, list); requestAnimationFrame(tick); }), [z.id, done, 8000 * K]);
     const from = seen.findIndex((a) => a >= 0), fade = from < 0 ? [] : seen.slice(from), mid = new Set(fade.filter((a) => a > 0.01 && a < 0.99)).size;
@@ -2234,6 +2295,393 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
     }
   },
+  async ruin() {
+    // Глава 1 «до» нарисована сломанной. На картине места кольцо света показывает, что чинят следующим; в карточке задачи —
+    // вырезка этого предмета и цена. «Починить» — пыль и щепки, потом открывается починенное, а остальное остаётся сломанным.
+    const UI = Object.fromEntries(["ru", "en", "pt"].map((l) => [l, JSON.parse(readFileSync(new URL(`../../src/i18n/ui.${l}.json`, import.meta.url), "utf8"))]));
+    const TXT = Object.fromEntries(["ru", "en", "pt"].map((l) => [l, JSON.parse(readFileSync(new URL(`../../src/i18n/content.${l}.json`, import.meta.url), "utf8"))]));
+    const combos = [[375, 667], [390, 844], [844, 390], [1440, 900]].flatMap(([w, h]) => ["ru", "en", "pt"].map((lang) => [w, h, lang]));
+    for (const [w, h, lang] of part("ruin", combos)) {
+      const p = await open({ w, h, lang }), tag = `${w}×${h} ${lang}`, first = w === 375 && lang === "ru";
+      // Картинку разрушенного крыльца игра собирает в фоне сразу после старта: первое нажатие «Усадьба» сборку не ждёт.
+      const built = await S(p, async (n) => { const m = window.__game.manor, nap = () => new Promise((f) => setTimeout(f, 50)); let k = 0;
+        for (; k < n && !m.ruins.has("porch"); k++) await nap();
+        const r = await m.ruins.get("porch"); if (!r) return -1;
+        for (; k < n && !r.ready.size; k++) await nap();
+        window.__built = [...r.ready.values()][0];
+        return r.ready.size; }, 200 * K);
+      ok(built === 1, `${tag}: картинка разрушенного крыльца собрана до первого входа в усадьбу (${built})`);
+      await S(p, () => { const a = window.__game; a.g.s.wallet.stars = 1; a.g.s.stats.merges = 3; return a.goManor(); });
+      ok(await S(p, () => !!window.__built && window.__game.manor.texState === window.__built), `${tag}: на экране усадьбы — та самая картинка, что собрана заранее`);
+      await p.waitForTimeout(500);
+      const calm = async () => { await S(p, () => { const a = window.__game; a.lastInput = performance.now() + 6e4; a.board.stopHand(); a.spot.hide(true); }); await frames2(p); }; await calm();
+      const look = () => S(p, () => {
+        const a = window.__game, m = a.manor, g = m.glints[0], reg = a.regions.porch, fix = document.querySelector(".task .fix"), cost = document.querySelector(".task .lbl"), box = (n) => { const b = n.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; };
+        const next = a.g.nextTask(), obj = next?.id.split(".")[1], q = reg[obj];
+        return { ruined: !!m.ruin, clean: !!m.clean, glints: m.glints.length, on: !!g && g.visible && g.alpha > 0.05, at: g ? { x: g.x / m.r.w, y: g.y / m.r.h } : null, q, obj, alpha: g?.alpha ?? 0,
+          fix: fix ? { ...box(fix), img: fix.querySelector("img")?.src ?? "", drawn: (fix.querySelector("img")?.naturalWidth ?? 0) > 0 } : null, cost: cost?.textContent ?? "", costPx: cost ? parseFloat(getComputedStyle(cost).fontSize) : 0, price: document.querySelector(".task .rw")?.textContent ?? "", name: document.querySelector(".task b")?.textContent ?? "",
+          // Слова карточки не только есть в разметке, но и видны: у каждого есть размер, и оно лежит внутри карточки.
+          seen: [".task b", ".task .lbl", ".task .rw", ".task .fix .hole"].map((s) => { const n = document.querySelector(s), c = document.querySelector(".task").getBoundingClientRect(), q = n?.getBoundingClientRect(); return !!q && q.width > 8 && q.height > 8 && q.left >= c.left - 1 && q.right <= c.right + 1 && q.top >= c.top - 1 && q.bottom <= c.bottom + 1 && getComputedStyle(n).visibility !== "hidden"; }),
+          card: box(document.querySelector(".task")), view: { w: innerWidth, h: innerHeight }, wide: document.documentElement.scrollWidth - innerWidth };
+      });
+      let v = await look();
+      ok(v.ruined && !v.clean, tag + ": крыльцо собрано из нарисованной разрухи, слоя-ластика паутины нет " + JSON.stringify({ ruined: v.ruined, clean: v.clean }));
+      ok(v.obj === "steps" && v.glints === 1 && v.on && Math.abs(v.at.x - v.q.x) < 0.01 && Math.abs(v.at.y - v.q.y) < 0.01, tag + ": кольцо света стоит на ступенях: " + JSON.stringify({ obj: v.obj, n: v.glints, on: v.on, at: v.at }));
+      // Кольцо дышит: за два с небольшим вдоха его яркость проходит и низ, и верх. Ждём событие, а не миллисекунды.
+      const breath = await S(p, () => new Promise((done) => { const g = window.__game.manor.glints[0]; let lo = 1, hi = 0; const t0 = performance.now(), tick = () => { lo = Math.min(lo, g.alpha); hi = Math.max(hi, g.alpha); if (hi - lo > 0.3 || performance.now() - t0 > 9000) done({ lo, hi }); else requestAnimationFrame(tick); }; tick(); }));
+      ok(breath.hi - breath.lo > 0.3 && breath.lo >= 0.15 && breath.hi <= 0.7, tag + ": кольцо мягко дышит, яркость " + breath.lo.toFixed(2) + "…" + breath.hi.toFixed(2));
+      ok(v.fix && /porch_old/.test(v.fix.img) && v.fix.drawn && v.seen.every(Boolean) && v.fix.w >= 44 && v.fix.h >= 44 && v.cost === UI[lang]["manor.price"] && v.costPx >= 14 && /1\/1/.test(v.price) && v.name.replace(/\u00a0/g, " ") === TXT[lang]["task.porch.steps"], tag + ": карточка задачи показывает, что чинят, и цену: " + JSON.stringify({ fix: v.fix, seen: v.seen, cost: v.cost, px: v.costPx, price: v.price, name: v.name }));
+      ok(v.wide <= 0 && v.card.x >= 0 && v.card.x + v.card.w <= v.view.w + 0.5 && v.card.y + v.card.h <= v.view.h + 0.5, tag + ": карточка задачи целиком на экране " + JSON.stringify(v.card));
+      // Сколько точек внутри куска и вне всех кусков изменилось после ремонта: чинится своё, чужое остаётся сломанным.
+      const before = await sceneShot(p); await shot(p, `ruin-before-${w}-${lang}`);
+      await S(p, () => { const a = window.__game, m = (window.__marks = { chips: 0, dust: 0, sparks: 0, hidden: 0, frames: 0, scene: 0, stale: 0, was: document.querySelector(".mpanel .task b").textContent }); for (const k of ["chips", "dust", "sparks"]) { const f = a.fx[k].bind(a.fx); a.fx[k] = (...x) => { m[k]++; return f(...x); }; }
+        const tick = () => { if (a.manor.playing) { m.frames++; if (!a.manor.glints.length) m.hidden++; const pn = document.querySelector(".mpanel"); if (document.querySelector(".frame").classList.contains("cinema")) m.scene++; else return requestAnimationFrame(tick); if (pn.querySelector(".task b")?.textContent === m.was || getComputedStyle(pn).opacity < 0.99) m.stale++; } if (!m.end) requestAnimationFrame(tick); }; tick(); });
+      await p.locator(".repair").click(); await p.waitForFunction(() => window.__game.manor.playing, null, { timeout: 4000 * K }).catch(() => {});
+      await p.waitForFunction(() => !window.__game.manor.playing && window.__game.g.s.manor.done.length === 1, null, { timeout: 12000 * K }); await S(p, () => { window.__marks.end = 1; });
+      const m = await S(p, () => window.__marks); ok(m.chips === 1 && m.dust === 1 && m.sparks === 1, tag + ": ремонт — пыль и щепки, потом золотые искры " + JSON.stringify(m));
+      ok(m.frames > 0 && m.hidden === m.frames, tag + ": пока идёт ремонт, кольца света нет: " + m.hidden + " кадров из " + m.frames);
+      ok(m.scene > 0 && !m.stale, tag + ": пока идёт сцена ремонта, карточка уже показывает следующую задачу и не бледнеет: прежняя или бледная " + m.stale + " кадров из " + m.scene);
+      await endTalk(p); await calm(); await p.waitForTimeout(600); const after = await sceneShot(p); await shot(p, `ruin-after-${w}-${lang}`);
+      const fit = await audit(p, ".mpanel"); ok(!fit.length, `${tag}, панель задачи: ${fit.slice(0, 4).join(" | ")}`);
+      const share = await S(p, async ([a, b, regs]) => {
+        const load = async (s) => createImageBitmap(await (await fetch("data:image/png;base64," + s)).blob()), A = await load(a), B = await load(b), W = A.width, H = A.height, px = (im) => { const c = new OffscreenCanvas(W, H), x = c.getContext("2d"); x.drawImage(im, 0, 0); return x.getImageData(0, 0, W, H).data; }, P = px(A), Q = px(B);
+        const inside = (q, u, v, k) => [q, ...(q.also ?? [])].some((s) => ((u - s.x) / s.rx) ** 2 + ((v - s.y) / s.ry) ** 2 < k * k), out = {};
+        for (const [name, q] of Object.entries(regs)) { let n = 0, hit = 0; for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) { if (!inside(q, x / W, y / H, 0.75)) continue; const i = (y * W + x) * 4; n++; if (Math.abs(P[i] - Q[i]) + Math.abs(P[i + 1] - Q[i + 1]) + Math.abs(P[i + 2] - Q[i + 2]) > 90) hit++; } out[name] = n ? hit / n : 0; }
+        return out;
+      }, [before, after, await S(p, () => window.__game.regions.porch)]);
+      ok(share.steps >= 0.5 && share.steps > 2 * Math.max(share.bench, share.door, share.lantern), tag + ": после ремонта ступеней сильно изменились ступени, а не скамья, дверь и фонарь: " + Object.entries(share).map(([k, x]) => k + " " + (x * 100).toFixed(0) + " %").join(", "));
+      v = await look(); ok(v.obj === "door" && v.glints === 1 && Math.abs(v.at.x - v.q.x) < 0.01 && Math.abs(v.at.y - v.q.y) < 0.01 && /porch_old/.test(v.fix?.img ?? ""), tag + ": кольцо и вырезка перешли на дверь: " + JSON.stringify({ obj: v.obj, n: v.glints, at: v.at }));
+      if (!first) { ok(p.errors.length === 0, tag + ": ошибки: " + p.errors.join("; ")); await p.context().close(); continue; }
+      // Другое место главы тоже разрушенное, и место следующей главы тоже (его поломки лежат слоями — сценарий wreck); кольца там нет.
+      // Не собралось разрушенное (слои поломок не посчитались) — место идёт по-старому, затемнённой картинкой, без кольца и без ошибок.
+      const other = await S(p, async () => { const a = window.__game, m = a.manor, out = {}; for (const z of ["kitchen", "garden", "living"]) { await m.preload(z); await m.show(z, []); out[z] = { ruined: !!m.ruin, glints: m.glints.length }; }
+        const proto = CanvasRenderingContext2D.prototype, read = proto.getImageData; proto.getImageData = () => { throw new Error("точки картинки не прочитались"); };
+        try { await m.show("bedroom", []); } finally { proto.getImageData = read; } out.plain = { ruined: !!m.ruin, glints: m.glints.length, shown: m.shown, built: await m.ruins.get("bedroom") }; m.ruins.delete("bedroom");
+        await m.show("porch", a.g.s.manor.done); out.back = { ruined: !!m.ruin, glints: m.glints.length }; return out; });
+      ok(other.kitchen.ruined && other.garden.ruined && other.living.ruined && !other.plain.ruined && other.plain.built === null && other.plain.shown === "bedroom" && [other.kitchen, other.garden, other.living, other.plain].every((x) => x.glints === 0) && other.back.ruined && other.back.glints === 1, tag + ": кухня, сад и гостиная разрушенные, несобранное место по-старому, кольцо только там, где следующий ремонт: " + JSON.stringify(other));
+      ok(p.errors.length === 0, tag + ": ошибки: " + p.errors.join("; ")); await p.context().close();
+    }
+    if (!part("ruin", combos).some(([w, , lang]) => w === 375 && lang === "ru")) return;
+    // «Меньше движения»: кольцо стоит, но не дышит. Слой паутины не пришёл — место показано без него, игра не падает.
+    const ctx = await browser.newContext({ viewport: { width: 375, height: 667 }, deviceScaleFactor: 2, locale: "ru-RU", reducedMotion: "reduce" }); let p = await open({ ctx });
+    await S(p, () => { const a = window.__game; a.g.s.wallet.stars = 1; a.g.s.stats.merges = 3; return a.goManor(); }); await p.waitForTimeout(500);
+    const quiet = await S(p, () => new Promise((done) => { const g = window.__game.manor.glints[0]; if (!g) return done(null); let lo = 1, hi = 0, n = 0; const tick = () => { lo = Math.min(lo, g.alpha); hi = Math.max(hi, g.alpha); if (++n > 40) done({ lo, hi }); else requestAnimationFrame(tick); }; tick(); }));
+    ok(quiet && quiet.hi - quiet.lo < 0.01 && quiet.lo > 0.2, "«меньше движения»: кольцо света стоит на месте и не дышит: " + JSON.stringify(quiet)); ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
+    p = await open(); await p.route(/porch_web/, (r) => r.abort());
+    const bare = await S(p, async () => { const a = window.__game, m = a.manor; m.ruins.clear(); m.cache.delete("porch_web"); a.g.s.wallet.stars = 1; a.g.s.stats.merges = 3; await a.goManor(); await new Promise((r) => setTimeout(r, 500)); return { shown: m.shown, ruined: !!m.ruin, screen: a.screen }; });
+    ok(bare.shown === "porch" && bare.screen === "manor" && bare.ruined, "слой паутины не пришёл — место показано без него: " + JSON.stringify(bare)); await p.context().close();
+  },
+  async wreck() {
+    // Главы 2–3: нарисованного «до» ещё нет, поломка каждого ремонта лежит отдельным слоем (zone-damage.json, src/view/damage.ts).
+    // Место выглядит разрушенным, кольцо зовёт к следующей поломке, ремонт чинит своё, остальное остаётся сломанным.
+    // Слой поломки подменяется файлом художника. Телефон, телефон на боку и большой экран в три колонки, мышью.
+    const DMG = JSON.parse(readFileSync(new URL("../../src/config/zone-damage.json", import.meta.url), "utf8")), combos = [[390, 844, "ru"], [1920, 1080, "ru"], [844, 390, "en"], [375, 667, "pt"]];
+    // Доля заметно разных точек между двумя снимками сцены: в куске каждого ремонта (in) и вне всех кусков (out). red — доля точек второго снимка цвета подставного файла (пурпурный: такого в картинах нет).
+    const shares = (p, a, b, regs, limit = 60) => S(p, async ([a, b, regs, limit]) => {
+      const load = async (s) => createImageBitmap(await (await fetch("data:image/png;base64," + s)).blob()), A = await load(a), B = await load(b), W = A.width, H = A.height, px = (im) => { const c = new OffscreenCanvas(W, H), x = c.getContext("2d"); x.drawImage(im, 0, 0, W, H); return x.getImageData(0, 0, W, H).data; }, P = px(A), Q = px(B);
+      const inside = (q, u, v, k) => [q, ...(q.also ?? [])].some((s) => ((u - s.x) / s.rx) ** 2 + ((v - s.y) / s.ry) ** 2 < k * k), out = { in: {}, red: {}, out: 0, redOut: 0 }; let far = 0, hit = 0, red = 0;
+      const differ = (i) => Math.abs(P[i] - Q[i]) + Math.abs(P[i + 1] - Q[i + 1]) + Math.abs(P[i + 2] - Q[i + 2]) > limit, isRed = (i) => Q[i] - Q[i + 1] > 100 && Q[i + 2] - Q[i + 1] > 100;
+      for (const [name, q] of Object.entries(regs)) { let n = 0, d = 0, r = 0; for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) { if (!inside(q, x / W, y / H, 0.75)) continue; const i = (y * W + x) * 4; n++; if (differ(i)) d++; if (isRed(i)) r++; } out.in[name] = n ? d / n : 0; out.red[name] = n ? r / n : 0; }
+      for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) { if (Object.values(regs).some((q) => inside(q, x / W, y / H, 1.2))) continue; const i = (y * W + x) * 4; far++; if (differ(i)) hit++; if (isRed(i)) red++; }
+      out.out = far ? hit / far : 0; out.redOut = far ? red / far : 0; return out;
+    }, [a, b, regs, limit]);
+    const pct = (o) => Object.entries(o).map(([k, x]) => k + " " + (x * 100).toFixed(0) + " %").join(", ");
+    for (const [w, h, lang] of part("wreck", combos)) {
+      const p = await open({ w, h, lang }), tag = `${w}×${h} ${lang}`, desk = w >= 1200;
+      await grow(p, 18); await S(p, () => { const a = window.__game, t = a.g.nextTask(); a.g.s.wallet.stars = t.stars; a.g.s.wallet.coins = Math.max(a.g.s.wallet.coins, t.coins); return a.goManor(); });
+      const there = await p.waitForFunction(() => window.__game.screen === "manor" && window.__game.manor.shown === "living", null, { timeout: 20000 * K }).then(() => true, () => false);
+      ok(there, tag + ": после главы 1 усадьба открывается на гостиной"); if (!there) { await p.context().close(); continue; }
+      // Экран усадьбы проявляется: снимок раньше вышел бы полупрозрачным. Ждём конец перехода, а не миллисекунды.
+      await p.waitForFunction(() => !window.__game.going, null, { timeout: 15000 * K }).catch(() => {}); await still(p, ".frame"); await p.waitForTimeout(500);
+      const calm = async () => { await S(p, () => { const a = window.__game; a.lastInput = performance.now() + 6e4; a.board.stopHand(); a.spot.hide(true); }); await frames2(p); }; await calm();
+      const look = () => S(p, () => {
+        const a = window.__game, m = a.manor, g = m.glints[0], next = a.g.nextTask(), [zone, obj] = next.id.split("."), img = document.querySelector(".task .fix img"), L = a.L, box = (n) => { const b = n.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; };
+        return { zone, obj, shown: m.shown, ruined: !!m.ruin, wrecked: m.wrecked(zone), clean: !!m.clean, glints: m.glints.length, on: !!g && g.visible && g.alpha > 0.05, at: g ? { x: g.x / m.r.w, y: g.y / m.r.h } : null, q: a.regions[zone][obj],
+          img: (img?.src ?? "").slice(0, 5), drawn: (img?.naturalWidth ?? 0) > 0, seen: img ? getComputedStyle(img).opacity : "", mode: L.mode, wide: document.documentElement.scrollWidth - innerWidth, tall: document.documentElement.scrollHeight - innerHeight,
+          scene: box(document.querySelector(".scenehit")), panel: box(document.querySelector(".mpanel")), card: box(document.querySelector(".task")), view: { w: innerWidth, h: innerHeight }, cursor: document.querySelector(".repair") ? getComputedStyle(document.querySelector(".repair")).cursor : "" };
+      });
+      // Вырезка в карточке — из собранной картинки со сломанным предметом: её ждём событием, она приходит вслед за картиной места.
+      await p.waitForFunction(() => { const i = document.querySelector(".task .fix img"); return !!i && i.src.startsWith("blob:") && i.naturalWidth > 0 && getComputedStyle(i).opacity === "1"; }, null, { timeout: 15000 * K }).catch(() => {});
+      let v = await look();
+      ok(v.ruined && v.wrecked && !v.clean, tag + ": гостиная собрана разрушенной, как места главы 1 " + JSON.stringify({ ruined: v.ruined, wrecked: v.wrecked, clean: v.clean }));
+      ok(v.obj === "fireplace" && v.glints === 1 && v.on && Math.abs(v.at.x - v.q.x) < 0.01 && Math.abs(v.at.y - v.q.y) < 0.01, tag + ": кольцо света стоит на камине: " + JSON.stringify({ obj: v.obj, n: v.glints, on: v.on, at: v.at }));
+      ok(v.img === "blob:" && v.drawn && v.seen === "1", tag + ": в карточке задачи — вырезка сломанного камина из собранной картинки " + JSON.stringify({ img: v.img, drawn: v.drawn, seen: v.seen }));
+      ok(v.wide <= 0 && v.card.x >= 0 && v.card.x + v.card.w <= v.view.w + 0.5 && v.card.y + v.card.h <= v.view.h + 0.5 && v.scene.x >= 0 && v.scene.x + v.scene.w <= v.view.w + 0.5 && v.scene.y >= 0 && v.scene.y + v.scene.h <= v.view.h + 0.5, tag + ": картина и карточка целиком на экране " + JSON.stringify({ scene: v.scene, card: v.card, wide: v.wide }));
+      if (desk) {
+        // Большой экран. На поле три колонки — заказы, поле, карточка; в усадьбе на их месте картина и панель задачи. Никто ни на кого
+        // не наезжает и не выходит за фрейм; на экране картина и панель стоят там, где посчитала раскладка. Мышь над картиной ничего не ломает.
+        const cols = await S(p, () => { const L = window.__game.L, f = document.querySelector(".frame").getBoundingClientRect(), k = f.width / L.frame.w; return { mode: L.mode, orders: L.orders, board: L.board, bottom: L.bottom, scene: L.scene, panel: L.panel, frame: L.frame, fx: f.x, k }; }), apart = (a, b) => a.x + a.w <= b.x + 0.5 || b.x + b.w <= a.x + 0.5, fits = (c) => c.w >= 170 && c.x >= 0 && c.x + c.w <= cols.frame.w + 0.5;
+        ok(cols.mode === "wide" && apart(cols.orders, cols.board) && apart(cols.board, cols.bottom) && [cols.orders, cols.board, cols.bottom].every(fits) && apart(cols.scene, cols.panel) && [cols.scene, cols.panel].every(fits), tag + ": три колонки поля и картина с панелью не наезжают друг на друга " + JSON.stringify(cols));
+        ok(Math.abs(v.scene.x - (cols.fx + cols.scene.x * cols.k)) <= 2 && Math.abs(v.scene.w - cols.scene.w * cols.k) <= 2 && v.panel.x >= v.scene.x + v.scene.w - 1, tag + ": картина стоит в своей колонке, панель задачи — справа от неё " + JSON.stringify({ scene: v.scene, panel: v.panel }));
+        await p.mouse.move(v.scene.x + v.scene.w * v.q.x, v.scene.y + v.scene.h * v.q.y, { steps: 6 }); await p.mouse.move(v.card.x + v.card.w / 2, v.card.y + v.card.h / 2, { steps: 6 }); await frames2(p);
+        const hov = await look(); ok(hov.cursor === "pointer" && hov.glints === 1 && hov.obj === "fireplace" && hov.shown === "living", tag + ": мышь над картиной и карточкой — кольцо на месте, кнопка ремонта под курсором-рукой " + JSON.stringify({ cursor: hov.cursor, n: hov.glints }));
+      }
+      const regs = await S(p, () => window.__game.regions.living), before = await sceneShot(p); await shot(p, `wreck-before-${w}-${lang}`);
+      // Та же гостиная без поломок: вместо каждого слоя — пустой файл художника. Так проверяется и сама подмена слоя файлом.
+      const swap = (how) => S(p, async (how) => {
+        const a = window.__game, m = a.manor, dot = (c) => { const k = document.createElement("canvas"); k.width = k.height = 8; if (c) { const x = k.getContext("2d"); x.fillStyle = c; x.fillRect(0, 0, 8, 8); } return k.toDataURL("image/png"); };
+        window.__art ??= m.art; m.art = how === "own" ? window.__art : how === "blank" ? () => dot("") : (zone, task) => (task === "fireplace" ? dot("#ff00ff") : window.__art(zone, task));
+        m.ruins.delete("living"); await m.show("living", how === "red+fix" ? [...a.g.s.manor.done, "living.fireplace"] : a.g.s.manor.done); return !!m.ruin;
+      }, how).then(async (r) => { await calm(); if (soft) await p.waitForTimeout(400); return r; });
+      ok(await swap("blank"), tag + ": место с пустыми слоями собралось"); const bare = await sceneShot(p); await shot(p, `wreck-bare-${w}-${lang}`);
+      let d = await shares(p, bare, before, regs);
+      ok(Object.values(d.in).every((x) => x >= 0.05) && d.out <= 0.002, tag + ": у каждого ремонта гостиной своя заметная поломка, вне кусков картинка та же: " + pct(d.in) + "; вне кусков " + (d.out * 100).toFixed(2) + " %");
+      await swap("red"); const red = await sceneShot(p); d = await shares(p, bare, red, regs);
+      ok(d.red.fireplace >= 0.5 && d.redOut <= 0.001 && Object.entries(d.red).every(([k, x]) => k === "fireplace" || x <= 0.1), tag + ": файл художника лёг на место поломки камина и не вышел за его кусок: " + pct(d.red) + "; вне кусков " + (d.redOut * 100).toFixed(2) + " %");
+      await swap("red+fix"); await shot(p, `wreck-redfix-${w}-${lang}`); d = await shares(p, bare, await sceneShot(p), regs); ok(d.red.fireplace <= 0.02, tag + ": после ремонта камина слоя его поломки нет: красного " + (d.red.fireplace * 100).toFixed(1) + " %");
+      await swap("own"); d = await shares(p, before, await sceneShot(p), regs, 36); ok(Object.values(d.in).every((x) => x <= 0.003) && d.out <= 0.003, tag + ": собранная заново картинка та же самая: " + pct(d.in));
+      // Ремонт мышью или касанием: пыль и щепки, чинится камин, остальное остаётся сломанным, кольцо переходит на диван.
+      await S(p, () => { const a = window.__game, m = (window.__marks = { chips: 0, dust: 0, sparks: 0 }); for (const k of ["chips", "dust", "sparks"]) { const f = a.fx[k].bind(a.fx); a.fx[k] = (...x) => { m[k]++; return f(...x); }; } });
+      await p.locator(".repair").click(); await p.waitForFunction(() => window.__game.manor.playing, null, { timeout: 4000 * K }).catch(() => {});
+      await p.waitForFunction(() => !window.__game.manor.playing && window.__game.g.s.manor.done.length === 19, null, { timeout: 12000 * K });
+      const m = await S(p, () => window.__marks); ok(m.chips === 1 && m.dust === 1 && m.sparks === 1, tag + ": ремонт — пыль и щепки, потом золотые искры " + JSON.stringify(m));
+      await endTalk(p); await calm(); await p.waitForTimeout(600); const after = await sceneShot(p); await shot(p, `wreck-after-${w}-${lang}`);
+      d = await shares(p, before, after, regs, 90);
+      ok(d.in.fireplace >= 0.5 && d.in.fireplace > 2 * Math.max(d.in.sofa, d.in.bookcase, d.in.carpet), tag + ": после ремонта сильно изменился камин, а не диван, шкаф и ковёр: " + pct(d.in));
+      v = await look(); ok(v.obj === "sofa" && v.glints === 1 && Math.abs(v.at.x - v.q.x) < 0.01 && Math.abs(v.at.y - v.q.y) < 0.01 && v.ruined, tag + ": кольцо перешло на диван: " + JSON.stringify({ obj: v.obj, n: v.glints, at: v.at }));
+      ok(await swap("blank"), tag + ": место после ремонта с пустыми слоями собралось"); d = await shares(p, await sceneShot(p), after, regs); await swap("own");
+      ok(d.in.fireplace <= 0.01 && ["sofa", "carpet", "bookcase", "drapes", "chandelier"].every((k) => d.in[k] >= 0.05), tag + ": камин починен, остальные пять поломок на месте: " + pct(d.in));
+      const fit = await audit(p, ".mpanel"); ok(!fit.length, `${tag}, панель задачи: ${fit.slice(0, 4).join(" | ")}`);
+      ok(p.errors.length === 0, tag + ": ошибки: " + p.errors.join("; ")); await p.context().close();
+    }
+    if (!part("wreck", combos).some(([w]) => w === 390)) return;
+    // Все шесть мест глав 2–3 по точкам собранной картинки «до»: у каждого из 36 ремонтов своя поломка, вне кусков поломок нет.
+    const p = await open({ w: 390, h: 844 });
+    const all = await S(p, async (zones) => {
+      const a = window.__game, m = a.manor, own = m.art, blank = document.createElement("canvas").toDataURL("image/png"), out = {};
+      const bake = async (z) => { m.ruins.delete(z); m.want = z; await m.preload(z, []); return (await m.ruins.get(z))?.px ?? null; };
+      const inside = (q, u, v, k) => [q, ...(q.also ?? [])].some((s) => ((u - s.x) / s.rx) ** 2 + ((v - s.y) / s.ry) ** 2 < k * k);
+      for (const z of zones) {
+        m.art = own; const A = await bake(z); m.art = () => blank; const B = await bake(z); m.art = own; m.ruins.delete(z);
+        if (!A || !B) { out[z] = null; continue; }
+        const W = A.w, H = A.h, P = A.old, Q = B.old, regs = a.regions[z], res = { in: {}, out: 0, web: !!A.web, tone: A.tone.every((x) => Number.isFinite(x)) }; let far = 0, hit = 0;
+        const differ = (i) => Math.abs(P[i] - Q[i]) + Math.abs(P[i + 1] - Q[i + 1]) + Math.abs(P[i + 2] - Q[i + 2]) > 60;
+        for (const [name, q] of Object.entries(regs)) { let n = 0, d = 0; for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) { if (!inside(q, x / W, y / H, 0.75)) continue; n++; if (differ((y * W + x) * 4)) d++; } res.in[name] = n ? d / n : 0; }
+        for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) { if (Object.values(regs).some((q) => inside(q, x / W, y / H, 1.2))) continue; far++; if (differ((y * W + x) * 4)) hit++; }
+        res.out = far ? hit / far : 0; out[z] = res;
+      }
+      return out;
+    }, Object.keys(DMG.zones));
+    for (const [z, r] of Object.entries(all)) {
+      ok(!!r && r.web && r.tone, z + ": место собрано, паутина снята в отдельный слой, подгонка цвета посчитана " + JSON.stringify(r && { web: r.web, tone: r.tone }));
+      if (r) ok(Object.keys(r.in).length === 6 && Object.values(r.in).every((x) => x >= 0.04) && r.out <= 0.002, z + ": у каждого ремонта своя заметная поломка, вне кусков её нет: " + pct(r.in) + "; вне кусков " + (r.out * 100).toFixed(2) + " %");
+    }
+    console.log("  доля точек куска, которую меняет поломка: " + Object.entries(all).map(([z, r]) => z + " — " + (r ? pct(r.in) : "нет")).join("; "));
+    ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
+    // Сцена ремонта просит следующее место только загрузить (preload без списка починенного): место со слоями поломок при этом
+    // не собирается — сборка отняла бы у сцены кадры. Со списком — собирается заранее, как места главы 1.
+    let q = await open({ w: 390, h: 844 });
+    const lazy = await S(q, async () => { const m = window.__game.manor; m.ruins.delete("library"); await m.preload("library"); const idle = m.ruins.has("library"); await m.preload("library", []); const r = await m.ruins.get("library"); return { idle, built: !!r, ready: r?.ready.size ?? 0 }; });
+    ok(!lazy.idle && lazy.built && lazy.ready === 1, "загрузка места посреди сцены его не собирает, а заранее по списку починенного — собирает: " + JSON.stringify(lazy));
+    // Картинки места не приехали к первой отрисовке карточки: вырезка пуста (целый предмет не показан), спрашивает снова и встаёт сама.
+    // Плитка места, которое чинят, берёт ту же собранную картинку; закрытое место дальше по главе ради плитки не собирается.
+    await grow(q, 18); await S(q, () => { const a = window.__game, m = a.manor, real = m.before.bind(m); let n = 0; window.__asks = () => n; m.before = (z) => { n++; return window.__came ? real(z) : Promise.resolve(null); }; return a.goManor(); });
+    await q.waitForFunction(() => window.__game.screen === "manor" && !!document.querySelector(".task .fix img"), null, { timeout: 20000 * K });
+    const early = await S(q, () => { const i = document.querySelector(".task .fix img"), v = { src: i.src.slice(0, 5), seen: getComputedStyle(i).opacity, asks: window.__asks() }; window.__came = true; return v; });
+    const got = await q.waitForFunction(() => { const i = document.querySelector(".task .fix img"); return i.src.startsWith("blob:") && i.naturalWidth > 0 && getComputedStyle(i).opacity === "1"; }, null, { timeout: 12000 * K }).then(() => true, () => false);
+    ok(early.seen === "0" && early.src !== "blob:" && early.asks >= 1 && got, "вырезка в карточке: пока собранной картинки нет — пусто, потом она встаёт сама " + JSON.stringify({ early, got, asks: await S(q, () => window.__asks()) }));
+    const tiles = await q.waitForFunction(() => document.querySelector('.zone[data-zone="living"] .place')?.src.startsWith("blob:"), null, { timeout: 12000 * K }).then(() => S(q, () => Object.fromEntries([...document.querySelectorAll(".zone")].map((b) => [b.dataset.zone, [...b.querySelectorAll(".place")].map((n) => n.src.slice(0, 5)).join("+")]))), () => null);
+    ok(!!tiles && tiles.living === "blob:" && tiles.bedroom !== "blob:" && !(await S(q, () => window.__game.manor.ruins.has("bedroom"))), "плитка гостиной — собранная сломанная картинка, спальня ради плитки не собирается: " + JSON.stringify(tiles));
+    ok(q.errors.length === 0, "ошибки: " + q.errors.join("; ")); await q.context().close();
+  },
+  async rest() {
+    // Ящик опустел. Игра сразу показывает, чем заняться: готовый заказ, пара, другой ящик, ремонт — подсветкой и строкой в
+    // карточке ящика; первый раз в жизни игрока говорит об этом сообщением. Делать нечего — окно «Генераторы отдыхают».
+    const UI = Object.fromEntries(["ru", "en", "pt"].map((l) => [l, JSON.parse(readFileSync(new URL(`../../src/i18n/ui.${l}.json`, import.meta.url), "utf8"))]));
+    const NAMES = Object.fromEntries(["ru", "en", "pt"].map((l) => [l, JSON.parse(readFileSync(new URL(`../../src/i18n/content.${l}.json`, import.meta.url), "utf8"))]));
+    const MIN = { ru: "8 мин", en: "8m", pt: "8 min" };
+    /** Поле: только ящик с одним зарядом и то, что названо. Заказы просят то, чего нет; подарков и ремонта нет. */
+    const CHAINS = Object.fromEntries(Object.entries(JSON.parse(readFileSync(new URL("../../src/config/balance.json", import.meta.url), "utf8")).chains).map(([k, c]) => [k, c.levels]));
+    /** Слова как на экране: игра ставит неразрывные пробелы, а хвост фразы после «|» в узкой карточке прячет, но из текста не убирает. */
+    const plain = (x) => String(x ?? "").replace(/\u00a0/g, " ").replace("|", "");
+    const lay = (p, o = {}) => S(p, (o) => {
+      const a = window.__game, g = a.g; Object.assign(g.s.wallet, { energy: o.energy ?? 50, coins: 0, gems: o.gems ?? 20, stars: 0 }); g.s.energyAt = g.now;
+      g.s.board.forEach((c) => { if (c.p && c.p.id !== "gen:toolbox") c.p = null; if (c.s === 1 || c.s === 2) c.s = 0; });
+      g.s.storage.items = []; g.s.pending = []; g.s.daily.boxClaimed = !o.box; g.s.calendar.lastDay = o.calendar ? "" : "9999-12-31";
+      // Коллекция собрана и награды взяты: новая находка из ящика не добавляет в окно ссылку на неё.
+      const all = Object.entries(o.chains).flatMap(([c, n]) => Array.from({ length: n }, (_, k) => `${c}.${k + 1}`)); Object.assign(g.s.collection, { found: [...all], claimed: [...all], chains: Object.keys(o.chains), album: true });
+      g.s.ftue.tips = g.s.ftue.tips.filter((x) => x !== "rest"); if (o.told) g.s.ftue.tips.push("rest");
+      g.s.orders = [0, 1, 2, 3].map((k) => ({ id: 901 + k, slot: k, who: k ? "vera" : "mark", items: [k === 0 && o.order ? o.order : ["garden.8", "garden.6", "garden.7", "garden.8"][k]], diff: "easy", coins: 7, xp: 3, stars: 1 }));
+      const box = g.s.board.findIndex((c) => c.p?.id === "gen:toolbox"), free = g.s.board.map((c, i) => (c.s === 0 && !c.p ? i : -1)).filter((i) => i >= 0);
+      Object.assign(g.s.board[box].p, { charges: 1, lvl: 1 }); delete g.s.board[box].p.readyAt; delete g.s.board[box].p.adUsed;
+      // Из ящика выпадает гвоздь, а не монета (3 % случаев): монету собирают нажатием, и это уже дело — окна бы не было.
+      g.rng.weighted = (list) => list[0];
+      // Предметы кладём подальше от ящика: его последний предмет ляжет рядом с ним и пару им не составит.
+      const far = free.slice().reverse(), put = (o.items ?? []).map((x) => { const i = far.shift(); g.s.board[i].p = { uid: ++g.s.uidSeq, ...x, ...(x.rest ? { charges: 0, readyAt: g.now + x.rest } : {}) }; delete g.s.board[i].p.rest; return i; });
+      if (o.repair) { const t = g.nextTask(); g.s.wallet.stars = t.stars; g.s.wallet.coins = t.coins; }
+      // Поле заполнено так, что свободна одна клетка — под последний предмет из ящика; пар нет, заказам ничего не подходит.
+      if (o.fill) { const ids = all.filter((id) => !/^(coins|gems)\./.test(id) && !["tools.1", "garden.6", "garden.7", "garden.8"].includes(id)), top = `tools.${o.chains.tools}`;
+        g.s.board.map((c, i) => (c.s === 0 && !c.p ? i : -1)).filter((i) => i >= 0).slice(1).forEach((i, k) => { g.s.board[i].p = { uid: ++g.s.uidSeq, id: ids[k] ?? top }; }); }
+      a.restSeenAt = -1e9; a.restHint = null; a.eagerUntil = 0; a.queue.length = 0; a.toastQueue.length = 0; if (a.win.isOpen) a.win.close(); document.querySelector(".toasts").replaceChildren();
+      if (window.__laid) for (const k of Object.keys(window.__laid)) delete window.__laid[k];
+      window.__analytics.length = 0; a.board.select(-1); a.refresh(); return { box, put };
+    }, { ...o, chains: CHAINS });
+    const events = (p, name) => S(p, (n) => window.__analytics.filter((e) => e.name === n).map((e) => e.params), name);
+    /** Совет, чем заняться: строкой в карточке ящика, где ей хватает места, иначе сообщением над карточкой. */
+    const adviceOf = (p) => S(p, () => { const n = document.querySelector(".card .txt .adv"); if (n && n.offsetParent) return { where: "card", text: n.innerText }; return { where: "toast", text: document.querySelector(".toast:not(.out)")?.textContent ?? "" }; });
+    const cardOf = (p) => S(p, () => ({ adv: document.querySelector(".card .txt .adv")?.textContent ?? "", sub: document.querySelector(".card .txt small")?.textContent ?? "", btns: [...document.querySelectorAll(".card .mini")].map((b) => ({ cls: b.className, text: b.textContent })) }));
+    const cross = (a, b) => a.l < b.r - 0.5 && a.r > b.l + 0.5 && a.t < b.b - 0.5 && a.b > b.t + 0.5;
+    const watch = (p) => S(p, () => { const laid = (window.__laid = {}), box = (n) => { const b = n.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; }, norm = (x) => String(x ?? "").replace(/\u00a0/g, " ").replace("|", "");
+      const snap = (n) => { if (!n?.isConnected || n.classList.contains("out")) return; const play = n.style.animation; n.style.animation = "none"; laid[norm(n.textContent)] = { text: n.textContent, toast: box(n), orders: box(document.querySelector(".orders")), go: [...document.querySelectorAll(".orders .go")].map(box), bottom: box(document.querySelector(".bottom")), mode: document.querySelector(".frame").dataset.mode, view: { w: innerWidth, h: innerHeight } }; n.style.animation = play; };
+      const scan = () => snap(document.querySelector(".toast:not(.out)"));
+      window.__laidObs?.disconnect(); window.__laidObs = new MutationObserver(scan); window.__laidObs.observe(document.querySelector(".toasts"), { childList: true, subtree: true }); scan(); });
+    const laid = async (p, text) => { await soon(p, (t) => !!window.__laid?.[t], plain(text), 3000); return S(p, (t) => window.__laid?.[t] ?? null, plain(text)); };
+    const said = (p, text, ms = 2500) => p.waitForFunction((t) => { const norm = (x) => String(x ?? "").replace(/\u00a0/g, " ").replace("|", ""), n = document.querySelector(".card .txt .adv"); if (n && n.offsetParent && norm(n.innerText) === t) return "card"; if (norm(document.querySelector(".toast:not(.out)")?.textContent) === t || window.__laid?.[t]) return "toast"; return ""; }, plain(text), { timeout: K > 1 ? 1e4 : ms, polling: 16 }).then((h) => h.jsonValue(), () => "");
+    const adviceNow = async (p, text) => { const where = await said(p, text); if (where === "card") return adviceOf(p); const rec = await laid(p, text); return { where: where || "toast", text: rec?.text ?? "" }; };
+    const winOf = (p) => S(p, () => { const w = document.querySelector(".modal:not([hidden]) .win.w-rest"); if (!w) return null; const r = w.getBoundingClientRect(), rest = window.__game.g.restIn(), s = rest ? Math.max(0, Math.ceil(rest.ms / 1000)) : 0, left = rest ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : ""; return { title: w.querySelector("h2").textContent, timer: w.querySelector(".huge")?.textContent ?? "", left, leftMs: rest?.ms ?? 0, first: w.querySelector(".hero p")?.textContent ?? "", note: [...w.querySelectorAll("p.dim")].at(-1)?.textContent ?? "", ad: w.querySelector(".btn.ad")?.textContent ?? null, gem: w.querySelector(".btn.gem")?.textContent ?? null, gemOff: !!w.querySelector(".btn.gem")?.disabled, tiles: [...w.querySelectorAll(".tile span")].map((x) => x.textContent), inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth + 0.5 && r.bottom <= innerHeight + 0.5, wide: document.documentElement.scrollWidth - innerWidth, fits: w.querySelector(".scroll").scrollHeight <= w.querySelector(".scroll").clientHeight + 1 }; });
+    const sameTime = (a, b) => { const sec = (x) => { const m = /^(\d+):(\d\d)$/.exec(x ?? ""); return m ? +m[1] * 60 + +m[2] : NaN; }; return Number.isFinite(sec(a)) && Math.abs(sec(a) - sec(b)) <= 2; };
+    const opened = (p) => p.waitForSelector(".modal:not([hidden]) .win.w-rest", { timeout: 6000 * K }).then(() => true, () => false);
+    /**
+     * Окно встало поверх ящика, на который только что нажали. Касание в то же место в первые полсекунды после смены экрана
+     * игра отбрасывает как второе нажатие двойного щелчка, поэтому перед нажатием в окне ждём саму защиту, а не
+     * миллисекунды: под нагрузкой окно встаёт позже.
+     */
+    const past = (p) => p.waitForFunction(() => { const g = window.__game.ghosts; return g.at !== Infinity && performance.now() - g.at > 600; }, null, { timeout: 8000 * K }).catch(() => {});
+    const combos = [[375, 667], [390, 844], [844, 390], [1440, 900]].flatMap(([w, h]) => ["ru", "en", "pt"].map((lang) => [w, h, lang]));
+    for (const [w, h, lang] of part("rest", combos)) {
+      const p = await open({ w, h, lang }), at = `${w}×${h} ${lang}`, T = UI[lang], full = w === 375 && lang === "ru"; await grow(p, 6); await watch(p);
+      if (lang === "ru" || w === 375) await p.waitForTimeout(1600); // награды за ремонты долетают до счётчиков: на снимках для приёмки их быть не должно
+      // 1. Есть готовый заказ: первое опустошение — сообщение с временем из настроек ящика, заказ подсвечен, в карточке строка.
+      let L = await lay(p, { order: "tools.3", items: [{ id: "tools.3" }] }); await tap(p, L.box);
+      const tip = T["tip.rest"].replace("{t}", MIN[lang]);
+      let r = await laid(p, tip), c = await cardOf(p), ev = await events(p, "gen_empty");
+      ok(!!r, `${at}: после последнего заряда появилось сообщение`);
+      ok(r && plain(r.text) === plain(tip), `${at}: первое опустошение — подсказка со временем отдыха из настроек: «${r?.text}»`);
+      ok(r && !cross(r.toast, r.orders) && r.go.every((g) => !cross(r.toast, g)), `${at}: сообщение не закрывает панель заказов и кнопки «Сдать»: ${JSON.stringify(r && { toast: r.toast, orders: r.orders })}`);
+      if (h > w) ok(r && Math.abs(r.bottom.t - r.toast.b - 8) <= 1, `${at}: сообщение лежит над нижней панелью в 8 px от неё: зазор ${r && (r.bottom.t - r.toast.b).toFixed(1)}`);
+      ok(r && r.toast.l >= 0 && r.toast.r <= r.view.w + 0.5 && r.toast.t >= 0, `${at}: сообщение целиком на экране`);
+      ok(ev.length === 1 && ev[0].id === "toolbox" && ev[0].ready_orders === 1 && ev[0].pairs === 0 && ev[0].other_gens === 0, `${at}: событие gen_empty с тем, что было доступно: ${JSON.stringify(ev)}`);
+      ok(await S(p, () => document.querySelector(".orders").classList.contains("nudge") && !!document.querySelector(".orders .ready")), `${at}: готовый заказ подсвечен`);
+      // Строка совета — в карточке, где она помещается; в узкой карточке телефона стоя название ящика обрезать нельзя, и совет
+      // приходит сообщением над карточкой: сразу, если подсказка уже была, а после первой подсказки — по нажатию на пустой ящик.
+      const where = h > w ? "toast" : "card"; let adv = await adviceOf(p);
+      ok(/7:5\d|8:00/.test(c.sub) && (where === "card" ? adv.where === "card" && plain(adv.text) === plain(T["rest.order"]) : adv.where === "toast"), `${at}: в карточке ящика время${where === "card" ? ` и строка «${T["rest.order"]}»` : ", строки совета в узкой карточке нет"}: ${JSON.stringify([c, adv])}`);
+      const name = await S(p, () => { const b = document.querySelector(".card .txt b"); return { w: b.clientWidth, cut: b.scrollWidth > b.clientWidth + 1 || b.scrollHeight > b.clientHeight + 6 }; });
+      ok(name.w > 60 && !name.cut, `${at}: название ящика в карточке видно целиком: ${JSON.stringify(name)}`);
+      const free = c.btns.find((b) => /\bfree\b/.test(b.cls)), gem = c.btns.find((b) => /\bgem\b/.test(b.cls));
+      ok(T["rest.ad"] === T["card.free"], `${at}: подпись ролика в окне и на карточке одна: «${T["card.free"]}»`);
+      ok(free && free.text.startsWith(T["card.free"]) && gem && gem.text.startsWith(T["card.speed"]) && /3$/.test(gem.text) && c.btns.length === 2, `${at}: в карточке «${T["card.free"]}» за ролик и «${T["card.speed"]}» с ценой: ${JSON.stringify(c.btns)}`);
+      let bad = await audit(p, ".bottom"); ok(!bad.length, `${at}, карточка отдыхающего ящика: ${bad.slice(0, 4).join(" | ")}`);
+      if (lang === "ru" || w === 375) await shot(p, `rest-hint-${w}-${lang}`);
+      if (where === "toast") {
+        await tap(p, L.box); r = await laid(p, T["rest.order"]); adv = { where: "toast", text: r?.text ?? "" };
+        ok(adv.where === "toast" && plain(adv.text) === plain(T["rest.order"]), `${at}: нажатие на пустой ящик — сообщение «${T["rest.order"]}»: ${JSON.stringify(adv)}`);
+        ok(r && !cross(r.toast, r.orders) && r.go.every((g) => !cross(r.toast, g)) && Math.abs(r.bottom.t - r.toast.b - 8) <= 1, `${at}: сообщение с советом лежит над карточкой и не закрывает заказы: ${JSON.stringify(r && { toast: r.toast, orders: r.orders, bottom: r.bottom })}`);
+        ok((await events(p, "gen_empty")).length === 1, `${at}: нажатие на пустой ящик не считается новым опустошением`);
+        if (lang === "ru" || w === 375) await shot(p, `rest-advice-${w}-${lang}`);
+      }
+      // Сданный заказ после подсказки — событие «игрок сделал подсказанное».
+      await p.locator(".orders .ready .go").first().click(); await soon(p, () => window.__analytics.some((e) => e.name === "gen_recharge_action"), null, 3000); ev = await events(p, "gen_recharge_action");
+      ok(ev.length === 1 && ev[0].action === "order" && ev[0].from === "hint", `${at}: сданный заказ записан как действие по подсказке: ${JSON.stringify(ev)}`);
+      // 2. Ходов нет совсем: окно с живым временем до первого ящика, ускорением и подписью. Подсказку о делах оно не тратит.
+      L = await lay(p, { items: [{ id: "gen:shed", rest: 125000 }] }); await tap(p, L.box);
+      ok(await opened(p), `${at}: ходов нет — открылось окно «${T["rest.title"]}»: ${await S(p, () => JSON.stringify([window.__game.g.restAdvice(), window.__game.queue.length, window.__game.win.kind]))}`); await p.waitForTimeout(350);
+      await soon(p, () => { const t = document.querySelector(".w-rest .huge")?.textContent ?? "", r = window.__game.g.restIn(); if (!r) return false; const s = Math.max(0, Math.ceil(r.ms / 1000)), left = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; const sec = (x) => { const m = /^(\d+):(\d\d)$/.exec(x); return m ? +m[1] * 60 + +m[2] : NaN; }; return Math.abs(sec(t) - sec(left)) <= 2; }, null, 3000);
+      let v = await winOf(p); const shed = NAMES[lang]["gen.shed"];
+      ok(v && plain(v.title) === plain(T["rest.title"]) && sameTime(v.timer, v.left) && v.leftMs > 0 && v.leftMs <= 125000 && plain(v.first) === plain(T["rest.first"].replace("{name}", shed)) && plain(v.note) === plain(T["rest.pause"]), `${at}: в окне заголовок, ближайший ящик и время до него, подпись: ${JSON.stringify(v)}`);
+      ok(v && v.ad?.includes(T["card.free"]) && v.gem?.startsWith(T["card.speed"]) && /1$/.test(v.gem) && !v.gemOff && v.tiles.length === 0, `${at}: в окне «${T["card.free"]}» за ролик и «${T["card.speed"]}» с ценой, подарков нет — ссылок нет: ${JSON.stringify(v)}`);
+      ok(v && v.inside && v.wide <= 0 && v.fits, `${at}: окно целиком на экране, ничего не прокручивается ни по горизонтали, ни внутри окна: ${JSON.stringify(v && { inside: v.inside, wide: v.wide, fits: v.fits })}`);
+      bad = await audit(p, ".win"); ok(!bad.length, `${at}, окно «Генераторы отдыхают»: ${bad.slice(0, 4).join(" | ")}`); await shot(p, `rest-window-${w}-${lang}`);
+      const was = v?.timer; ok(await soon(p, (was) => document.querySelector(".w-rest .huge")?.textContent !== was, was, 2500), `${at}: время в окне идёт`);
+      ev = await events(p, "no_moves_modal"); const told = await S(p, () => window.__game.g.s.ftue.tips.includes("rest"));
+      ok(ev.length === 1 && !told && (await events(p, "gen_empty")).length === 1, `${at}: событие no_moves_modal одно, подсказка о делах не потрачена: ${JSON.stringify(ev)}`);
+      if (!full) { ok(p.errors.length === 0, `${at}: ошибки: ${p.errors.join("; ")}`); await p.context().close(); continue; }
+      // Закрыли, ничего не выбрав, — «подождать». Сразу же нажали на пустой ящик — окно не возвращается, пока не пройдёт пауза.
+      await p.locator(".w-rest .x").click({ force: true }); await soon(p, () => !document.querySelector(".modal:not([hidden]) .win.w-rest"), null, 3000); ev = await events(p, "gen_recharge_action");
+      ok(ev.length === 1 && ev[0].action === "wait" && ev[0].from === "window", `${at}: закрытое окно записано как «подождать»: ${JSON.stringify(ev)}`);
+      await tap(p, L.box); await p.waitForTimeout(900); ok(!(await winOf(p)), `${at}: нажатие на пустой ящик сразу после окна его не возвращает`);
+      await S(p, () => { window.__game.restSeenAt = -1e9; }); await tap(p, L.box); ok(await opened(p), `${at}: после паузы нажатие на пустой ящик снова открывает окно`); await p.waitForTimeout(350);
+      // Ускорение за кристаллы: ближайший ящик наполнен, окно закрылось само.
+      const gems = (await state(p)).wallet.gems; await past(p); await p.locator(".w-rest .btn.gem").click({ force: true });
+      ok(await soon(p, () => !document.querySelector(".modal:not([hidden]) .win.w-rest"), null, 1500), `${at}: после ускорения окно закрылось`); let s = await state(p); ev = await events(p, "gen_recharge_action");
+      ok(s.wallet.gems === gems - 1 && s.board[L.put[0]].p.charges > 0 && !s.board[L.put[0]].p.readyAt && ev.at(-1).action === "gems" && ev.at(-1).from === "window", `${at}: кристаллы списаны, сарай наполнен, действие записано: ${JSON.stringify(ev.at(-1))}`);
+      // Ролик из окна; ждут подарки — в окне ссылки на них. Кристаллов не хватает — кнопка ждёт и говорит сколько.
+      L = await lay(p, { box: true, calendar: true, gems: 0 }); await tap(p, L.box); ok(await opened(p), `${at}: окно с подарками открылось`); await p.waitForTimeout(350);
+      await soon(p, () => { const t = document.querySelector(".w-rest .huge")?.textContent ?? "", r = window.__game.g.restIn(); if (!r) return false; const s = Math.max(0, Math.ceil(r.ms / 1000)), left = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; const sec = (x) => { const m = /^(\d+):(\d\d)$/.exec(x); return m ? +m[1] * 60 + +m[2] : NaN; }; return Math.abs(sec(t) - sec(left)) <= 2; }, null, 3000); v = await winOf(p);
+      ok(v && v.tiles.join() === [T["menu.calendar"], T["nav.shop"]].join() && v.gemOff && sameTime(v.timer, v.left) && v.leftMs > 0 && v.leftMs <= 480000 && v.inside && v.fits, `${at}: в окне ссылки на календарь и магазин, кристаллов нет — кнопка ждёт, всё на виду: ${JSON.stringify(v)}`);
+      bad = await audit(p, ".win"); ok(!bad.length, `${at}, окно со ссылками: ${bad.slice(0, 4).join(" | ")}`); await shot(p, "rest-window-links");
+      await past(p); await p.locator(".w-rest .btn.ad").click({ force: true }); ok(await soon(p, () => { const a = window.__game; return !a.g.restIn() && !a.win.isOpen; }, null, 9000), `${at}: досмотренный ролик из окна наполнил ящик и закрыл окно: ${await S(p, () => JSON.stringify({ win: window.__game.win.kind, open: window.__game.win.isOpen, rest: !!window.__game.g.restIn(), sent: window.__analytics.filter((e) => e.name === "gen_recharge_action").map((e) => e.params?.action ?? e.action) }))}`);
+      ev = await events(p, "gen_recharge_action"); ok(ev.at(-1)?.action === "ad" && ev.at(-1)?.from === "window", `${at}: ролик из окна записан: ${JSON.stringify(ev.at(-1))}`);
+      L = await lay(p, { box: true }); await tap(p, L.box); ok(await opened(p), `${at}: окно с подарком в магазине`);
+      await past(p); await p.locator(".w-rest .tile").click({ force: true });
+      ok(await soon(p, () => !!document.querySelector(".modal:not([hidden]) .win.w-shop"), null, 1500), `${at}: ссылка из окна ведёт в магазин`); ev = await events(p, "gen_recharge_action"); ok(ev.at(-1)?.action === "shop", `${at}: переход записан: ${JSON.stringify(ev.at(-1))}`);
+      await S(p, () => window.__game.win.close()); await p.waitForTimeout(250);
+      // 3. Пара для слияния: строка в карточке, пара качается через полторы секунды, а не через четыре. Подсказка уже была — сообщение обычное.
+      L = await lay(p, { told: true, items: [{ id: "garden.3" }, { id: "garden.3" }] });
+      await S(p, () => { const a = window.__game, m = (window.__rest = {}), tick = () => { if (a.board.hintPair.length) m.at = performance.now() - a.lastInput; else requestAnimationFrame(tick); }; tick(); });
+      // Совет сообщением живёт меньше двух секунд, а пара качается через полторы: читаем его, когда он появился, а не после
+      // ожидания пары — на занятом сервере к тому времени сообщение уже ушло с экрана.
+      await tap(p, L.box); adv = await adviceNow(p, T["rest.pair"]);
+      c = await cardOf(p); ev = await events(p, "gen_empty");
+      await p.waitForFunction(() => window.__rest.at !== undefined, null, { timeout: 8000 * K }).catch(() => {}); const wig = await S(p, () => ({ at: window.__rest.at, n: window.__game.board.hintPair.length }));
+      ok(wig.n === 2 && wig.at >= 1250 && wig.at <= (K > 1 ? 3400 : 1900), `${at}: пара закачалась через ${Math.round(wig.at)} мс после нажатия, нужно около 1500`);
+      ok(adv.where === where && plain(adv.text) === plain(T["rest.pair"]) && ev[0]?.pairs === 1 && ev[0]?.ready_orders === 0, `${at}: совет «${plain(T["rest.pair"])}» (${where === "card" ? "в карточке" : "сообщением"}), в событии одна пара: ${JSON.stringify([adv, ev])}`);
+      const drag2 = await S(p, () => { const a = window.__game; return a.board.hintPair.map((v) => v.index); }); await drag(p, drag2[0], drag2[1]); await p.waitForTimeout(250); ev = await events(p, "gen_recharge_action");
+      ok(ev.length === 1 && ev[0].action === "merge" && ev[0].from === "hint", `${at}: слияние после подсказки записано: ${JSON.stringify(ev)}`);
+      // 4. Другой ящик с зарядами: он качается сразу, в карточке его имя.
+      L = await lay(p, { told: true, items: [{ id: "gen:shed", charges: 5 }] }); await tap(p, L.box); adv = await adviceNow(p, T["rest.gen"].replace("{name}", shed)); c = await cardOf(p);
+      const other = await S(p, () => window.__game.board.hintPair.map((v) => v.index)); ev = await events(p, "gen_empty");
+      ok(other.length === 1 && other[0] === L.put[0] && adv.where === where && plain(adv.text) === plain(T["rest.gen"].replace("{name}", shed)) && ev[0]?.other_gens === 1, `${at}: другой ящик качается, совет «${adv.text}» (${adv.where}): ${JSON.stringify([other, ev])}`);
+      bad = await audit(p, ".bottom"); ok(!bad.length, `${at}, карточка со строкой про другой ящик: ${bad.slice(0, 4).join(" | ")}`);
+      // 5. Хватает на ремонт: строка про усадьбу, окна нет. Нажатие на уже пустой ящик событие gen_empty не повторяет.
+      L = await lay(p, { told: true, repair: true }); await tap(p, L.box); c = await cardOf(p);
+      if (where === "toast") {
+        // Про ремонт и подарки сообщение приходит по нажатию на пустой ящик: когда опустел последний, сначала сказано, когда он вернётся.
+        await soon(p, (name) => Object.values(window.__laid ?? {}).some((x) => x.text.includes(name) && /8:00|7:5\d/.test(x.text)), NAMES[lang]["gen.toolbox"], 3000);
+        const first = { text: (await S(p, (name) => Object.values(window.__laid ?? {}).find((x) => x.text.includes(name))?.text ?? "", NAMES[lang]["gen.toolbox"])) }; ok(/8:00|7:5\d/.test(first.text) && first.text.includes(NAMES[lang]["gen.toolbox"]), `${at}: опустел последний ящик — сообщение, когда он вернётся: «${first.text}»`);
+        await tap(p, L.box); adv = await adviceNow(p, T["rest.manor"]);
+      } else adv = await adviceNow(p, T["rest.manor"]);
+      ok(adv.where === where && plain(adv.text) === plain(T["rest.manor"]) && !(await winOf(p)), `${at}: можно чинить — совет «${adv.text}» (${adv.where}), окна нет`);
+      await p.waitForTimeout(700); await tap(p, L.box); await p.waitForTimeout(300); ok((await events(p, "gen_empty")).length === 1, `${at}: нажатие на пустой ящик не считается новым опустошением`);
+      // 6. Ускорение ящика должно давать ход. Кончилась энергия или поле полно — нажатие на ящик ответит отказом, поэтому
+      // окно «Генераторы отдыхают» не открывается, а другой ящик с зарядами игра не советует. Говорит только, когда ящик вернётся.
+      const quiet = async (tag, o, rest) => {
+        L = await lay(p, { told: true, ...o });
+        // Сообщение живёт полторы секунды, а окна ждём дольше (под нагрузкой оно встаёт позже): страница сама записывает всё, что было сказано.
+        await S(p, () => { const box = document.querySelector(".toasts"), said = (window.__said = []); window.__saidObs?.disconnect(); window.__saidObs = new MutationObserver(() => { const t = box.querySelector(".toast")?.textContent; if (t && said.at(-1) !== t) said.push(t); }); window.__saidObs.observe(box, { childList: true, subtree: true, characterData: true }); });
+        await tap(p, L.box); await soon(p, (i) => !!window.__game.g.cell(i).p.readyAt, L.box, 1500); await p.waitForTimeout(K > 1 ? 2500 : 900);
+        const q = await S(p, () => { const a = window.__game, g = a.g, m = g.restAdvice(); window.__saidObs.disconnect(); return { win: a.win.isOpen ? a.win.kind : "", queued: a.queue.includes(a.askRest), said: window.__said, hint: a.board.hintPair.length, energy: g.s.wallet.energy, free: g.freeCells(), stuck: m.stuck, idle: m.idle, gens: m.moves.gens.length }; });
+        ev = await events(p, "gen_empty");
+        ok(!q.win && !q.queued && !(await winOf(p)) && (await events(p, "no_moves_modal")).length === 0, `${at}, ${tag}: окно «${T["rest.title"]}» не открылось: ${JSON.stringify(q)}`);
+        ok(q.hint === 0 && q.gens === 0 && ev.length === 1 && ev[0].other_gens === (o.items ? 1 : 0) && !q.said.some((t) => plain(t) === plain(T["rest.gen"].replace("{name}", shed))), `${at}, ${tag}: другой ящик игра не советует и не качает, а в событии он посчитан: ${JSON.stringify([q, ev])}`);
+        ok(rest ? q.said.length === 1 && /8:00|7:5\d/.test(q.said[0]) && q.said[0].includes(NAMES[lang]["gen.toolbox"]) : q.said.length === 0, `${at}, ${tag}: ${rest ? "сказано, когда ящик вернётся" : "сообщения нет"}: ${JSON.stringify(q.said)}`);
+        return q;
+      };
+      let q = await quiet("энергия кончилась на последнем заряде", { energy: 1 }, true); ok(q.energy === 0 && q.idle && !q.stuck, `${at}: энергии нет — делать нечего, но окно не положено: ${JSON.stringify(q)}`);
+      await p.waitForTimeout(700); await tap(p, L.box); await p.waitForTimeout(K > 1 ? 2500 : 900); ok(!(await winOf(p)) && (await events(p, "no_moves_modal")).length === 0, `${at}: нажатие на пустой ящик без энергии окно тоже не открывает`);
+      q = await quiet("энергии нет, у сарая заряды", { energy: 1, items: [{ id: "gen:shed", charges: 5 }] }, false); ok(q.energy === 0, `${at}: энергия потрачена: ${JSON.stringify(q)}`);
+      q = await quiet("поле заполнено последним предметом", { fill: true }, true); ok(q.free === 0 && q.idle && !q.stuck, `${at}: поле полно — окно не положено: ${JSON.stringify(q)}`);
+      q = await quiet("поле полно, у сарая заряды", { fill: true, items: [{ id: "gen:shed", charges: 5 }] }, false); ok(q.free === 0, `${at}: поле полно: ${JSON.stringify(q)}`);
+      // Ящик наполнился сам, пока окно открыто: окно закрывает игра. Игрок ничего не выбирал — «подождать» не пишется.
+      L = await lay(p, { told: true }); await tap(p, L.box); ok(await opened(p), `${at}: окно открылось перед тем, как ящик наполнится`);
+      await S(p, (i) => { const g = window.__game.g; g.s.board[i].p.readyAt = g.now + 300; }, L.box);
+      ok(await soon(p, () => !window.__game.win.isOpen && !window.__game.g.restIn(), null, 4000), `${at}: ящик наполнился — окно закрылось само`); await p.waitForTimeout(300); ev = await events(p, "gen_recharge_action");
+      ok(ev.length === 0, `${at}: окно закрыла игра — выбор игрока не записан: ${JSON.stringify(ev)}`);
+      L = await lay(p, { told: true, repair: true }); await tap(p, L.box); await p.waitForTimeout(700);
+      // Ускорение из карточки записано тоже.
+      await p.waitForTimeout(500); await p.locator(".card .mini.gem").click(); await p.waitForTimeout(300); ev = await events(p, "gen_recharge_action");
+      ok(ev.some((e) => e.action === "gems" && e.from === "card"), `${at}: ускорение из карточки записано: ${JSON.stringify(ev)}`);
+      ok(p.errors.length === 0, `${at}: ошибки: ${p.errors.join("; ")}`); await p.context().close();
+    }
+    if (!part("rest", combos).some(([w, , lang]) => w === 375 && lang === "ru")) return;
+    // Площадка без роликов: подсказка не обещает ролик, в карточке и в окне его нет.
+    let p = await open({ params: "&demo=0" }); await grow(p, 6); await watch(p); let L = await lay(p, { order: "tools.3", items: [{ id: "tools.3" }] }); await tap(p, L.box);
+    let hint = (await laid(p, UI.ru["tip.restNoAd"].replace("{t}", MIN.ru)))?.text ?? "", c = await cardOf(p);
+    ok(plain(hint) === plain(UI.ru["tip.restNoAd"].replace("{t}", MIN.ru)) && c.btns.length === 1 && /\bgem\b/.test(c.btns[0].cls), `без роликов: подсказка без ролика «${hint}», в карточке только кристаллы ${JSON.stringify(c.btns)}`);
+    L = await lay(p, {}); await tap(p, L.box); ok(await opened(p), "без роликов: окно открылось"); await p.waitForTimeout(350); let v = await winOf(p);
+    ok(v && v.ad === null && /\bcta\b/.test(await S(p, () => document.querySelector(".w-rest .btn.gem").className)), `без роликов: в окне только кристаллы, и это главная кнопка: ${JSON.stringify(v)}`); ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.context().close();
+    // Телефон на боку, самые низкие экраны: окно со ссылками и «не хватает кристаллов» видно целиком, прокручивать нечего.
+    for (const [w, h] of [[640, 360], [667, 375]]) {
+      p = await open({ w, h }); await grow(p, 6); L = await lay(p, { box: true, calendar: true, gems: 0 }); await tap(p, L.box); ok(await opened(p), `${w}×${h}: окно открылось`); await p.waitForTimeout(350); v = await winOf(p);
+      ok(v && v.inside && v.fits && v.wide <= 0 && v.tiles.length === 2 && v.gemOff && !!v.ad, `${w}×${h}: окно со ссылками видно целиком, без прокрутки: ${JSON.stringify(v)}`);
+      const bad = await audit(p, ".win"); ok(!bad.length, `${w}×${h}, окно «Генераторы отдыхают» на боку: ${bad.slice(0, 4).join(" | ")}`); await shot(p, `rest-window-${w}x${h}-links`);
+      ok(p.errors.length === 0, `${w}×${h}: ошибки: ${p.errors.join("; ")}`); await p.context().close();
+    }
+    // В обучении окно и подсказка не появляются: там ведёт рука. Событие всё равно пишется.
+    p = await open(); await S(p, () => { const a = window.__game, g = a.g, box = g.s.board.findIndex((c) => c.p?.id === "gen:toolbox"); g.s.board[box].p.charges = 1; window.__analytics.length = 0; window.__box = box; a.refresh(); });
+    await tap(p, await S(p, () => window.__box)); await p.waitForTimeout(1200); const learn = await S(p, () => ({ done: window.__game.g.s.ftue.done, win: window.__game.win.isOpen, tips: window.__game.g.s.ftue.tips, rest: !!window.__game.g.cell(window.__box).p.readyAt, n: window.__analytics.filter((e) => e.name === "gen_empty").length }));
+    ok(!learn.done && learn.rest && !learn.win && !learn.tips.includes("rest") && learn.n === 1, `обучение: ящик опустел — окна и одноразовой подсказки нет, событие записано: ${JSON.stringify(learn)}`); await p.context().close();
+  },
   async perf() {
     const p = await open(); await grow(p, 20); const cdp = await p.context().newCDPSession(p); await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
     await S(p, () => { const g = window.__game.g; g.s.board.forEach((c, i) => { if (c.s !== 3) { c.s = 0; if (!c.p?.id.startsWith("gen")) c.p = { uid: ++g.s.uidSeq, id: "tools.1" }; } }); window.__game.refresh(); }); await p.waitForTimeout(500);
@@ -2314,7 +2762,7 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
           return { cells: cells.every((i) => { const q = a.board.global(i); return inside(q.x, q.y); }), sels: sels.map((q) => dom(q)), tip: !t || dom(".coach p"),
             fits: !t || (b.top >= c.top - 1 && b.bottom <= c.bottom + 1 && b.left >= c.left - 1 && t.scrollWidth <= t.clientWidth + 1 && (!ask || b.right <= ask.left + 1)), font: t ? parseFloat(getComputedStyle(t).fontSize) : 14, holes: holes.length }; }, [cells, sels]);
         ok(r.cells && r.sels.every(Boolean), `${at}, ${what}: подсветка лежит на цели (клетки ${r.cells}, остальное ${r.sels.join()}, окон ${r.holes})`);
-        ok(r.tip && r.fits && r.font >= 14, `${at}, ${what}: подсказка подсвечена и помещается в карточку, буквы ${r.font} px`);
+        ok(r.tip && r.fits && r.font >= 14, `${at}, ${what}: подсказка подсвечена и помещается в карточку, буквы ${r.font} px${r.tip && r.fits ? "" : ` (подсвечена: ${r.tip}, помещается: ${r.fits})`}`);
       };
       const pair = (web) => S(p, (w) => (w ? window.__game.g.hint(true, 1) : window.__game.g.hint(false, 0)), web);
       const toolbox = await gen(p);
@@ -2348,7 +2796,21 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       ok((await now()) === 5, `${at}: первый ремонт — шаг 5`); await talkOut(p);
       // После разговора рука ведёт обратно: чинить пока не на что, кнопка задачи — «К заказам».
       ok(await soon(p, () => { const a = window.__game, b = document.querySelector(".mpanel .task .btn"); return a.screen === "manor" && !!b && !b.classList.contains("repair") && a.board.handShown && a.spot.shown; }, null, 5000), `${at}: после ремонта рука на «К заказам»`);
-      await p.locator(".mpanel .task .btn").click(); ok(await soon(p, () => window.__game.screen === "board", null, 4000), `${at}: вернулись на поле`);
+      // Возвращение на поле на шаге 5: подсветка встаёт через 0,3 с, и сообщение «Задание выполнено», которое ждало в усадьбе,
+      // её не задерживает и не гасит. Страница сама отмечает, когда вернулись, когда зажглась подсветка и было ли при этом сообщение.
+      // Миг возвращения берём у самой игры (boardAt), а не по кадрам: на сервере кадр идёт четверть секунды, отсчёт начинался бы
+      // с опозданием и 300 мс выглядели бы как 60. Что это именно нынешнее возвращение, видно по тому, что оно позже начала слежки.
+      const backWatch = (key) => S(p, ([key, text]) => { const a = window.__game, m = (window[key] = { t0: performance.now() }); a.toast(text, true);
+        const tick = () => { const t = performance.now(), on = a.spot.shown && a.board.handShown, toast = !!document.querySelector(".toast:not(.out)");
+          if (a.screen === "board" && a.boardAt >= m.t0) { m.back ??= a.boardAt; if (toast) m.toasts = (m.toasts ?? 0) + 1; if (on && m.lit === undefined) { m.lit = t - m.back; m.with = toast; } if (m.lit !== undefined && toast && !on) m.lost = (m.lost ?? 0) + 1; if (m.toasts && !toast) m.gone = true; }
+          if (!m.gone || m.lit === undefined) requestAnimationFrame(tick); }; tick(); }, [key, say("toast.dailyDone")]);
+      const backLit = async (key, step) => {
+        ok(await soon(p, () => window.__game.screen === "board", null, 4000), `${at}: шаг ${step}, вернулись на поле`);
+        await p.waitForFunction((key) => window[key].gone && window[key].lit !== undefined, key, { timeout: 9000 * K }).catch(() => {}); const m = await S(p, (key) => window[key], key);
+        ok(m.lit >= 280 && m.lit <= (K > 1 ? 4000 : 900), `${at}: шаг ${step}, подсветка зажглась через ${Math.round(m.lit)} мс после возвращения на поле, нужно около 300`);
+        ok(m.toasts > 0 && m.with === true && !m.lost, `${at}: шаг ${step}, сообщение «${say("toast.dailyDone")}» подсветку не задержало и не погасило: ${JSON.stringify(m)}`);
+      };
+      await backWatch("__s5"); await p.locator(".mpanel .task .btn").click(); await backLit("__s5", 5);
       // Шаг 5, обязательный: ящик и энергия. Подсвечены ящик и счётчик энергии; раннее нажатие не засчитано.
       ok(await soon(p, (t) => document.querySelector(".coach p")?.textContent.replace(/\s+/g, " ") === t, say("coach.s5").replace("⚡", "").replace(/\s+/g, " "), 3000), `${at}: шаг 5, подсказка про ящик и энергию: «${await coach()}»`);
       ok(await S(p, () => !!document.querySelector(".coach p .ic")), `${at}: в подсказке значок энергии игры`);
@@ -2361,6 +2823,12 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       pr = await pair(false); await lit("шаг 5, пара", pr); await drag(p, ...pr); ok(await reached(6), `${at}: молоток для Веры — шаг 6`);
       // Шаг 6, обязательный: паутина. Рука ведёт открытый предмет к такому же в паутине, рядом с которой ящик.
       ok(await soon(p, (t) => document.querySelector(".coach p")?.textContent === t, say("coach.s6"), 3000), `${at}: шаг 6, подсказка про паутину: «${await coach()}»`);
+      // То же на шаге 6: игрок заглянул в усадьбу и вернулся, а на поле его встречает сообщение — подсветка встаёт через 0,3 с и не гаснет.
+      // Сообщений на экране и в очереди нет ни до прогулки, ни после: недочитанную новость игра вернула бы на поле второй раз,
+      // а проверка ниже («одно за раз» при выстреле луча) считает сообщением первое, что увидит.
+      const hushed = () => p.waitForFunction(() => !document.querySelector(".toasts").firstElementChild && !window.__game.toastQueue.length, null, { timeout: 15000 * K }).catch(() => {});
+      await hushed(); await S(p, () => { void window.__game.goManor(); }); ok(await soon(p, () => window.__game.screen === "manor" && !window.__game.going, null, 6000), `${at}: шаг 6, зашли в усадьбу`); await p.waitForTimeout(300);
+      await backWatch("__s6"); await S(p, () => window.__game.goBoard()); await backLit("__s6", 6); ok((await now()) === 6, `${at}: прогулка в усадьбу шаг не сдвинула`); await hushed();
       pr = await pair(true); s = await state(p);
       const near = (i) => [i - 7, i + 7, i % 7 ? i - 1 : -1, i % 7 < 6 ? i + 1 : -1].filter((j) => j >= 0 && j < 63);
       ok(!!pr && s.board[pr[0]].s === 0 && s.board[pr[1]].s === 1 && s.board[pr[0]].p.id === s.board[pr[1]].p.id && near(pr[1]).some((j) => s.board[j].s === 2), `${at}: шаг 6 показывает пару «открытый — в паутине» у ящика: ${JSON.stringify(pr)}`);
@@ -2643,13 +3111,516 @@ ok(p.errors.length === 0, "ошибки: " + p.errors.join("; ")); await p.conte
       ok(p.errors.length === 0, `${at}: ошибки ${p.errors.join("; ")}`); await ctx.close();
     }
   },
+  async ready() {
+    const twice = (log) => log.some((x, i) => i && x === log[i - 1]);
+    const hide = (p, on) => S(p, (on) => { Object.defineProperty(document, "hidden", { value: on, configurable: true }); document.dispatchEvent(new Event("visibilitychange")); }, on);
+    const snap = (p) => S(p, () => { const a = window.__game; return { hush: [...a.hush], frozen: !!a.st.frozen, paused: !!a.audio.paused, hidden: document.hidden, win: a.win.kind ?? "", screen: a.screen, dialog: !!a.inDialog, play: [...(window.__sdk?.play ?? [])], ready: window.__sdk?.ready ?? 0, load: [...(window.__sdk?.load ?? [])], ads: a.ads.available, adBtns: document.querySelectorAll(".btn.ad, .mini.ad").length }; });
+    const boot = async (mode, mock, extra = {}) => {
+      const env = extra.basic ? { CG_BASIC: "1" } : {};
+      const prev = process.env.CG_BASIC; if (extra.basic) process.env.CG_BASIC = "1"; else delete process.env.CG_BASIC;
+      const srv = await createServer({ mode, cacheDir: `node_modules/.vite-e2e-ready-${mode}-${extra.basic ? "b" : "f"}-${process.pid}`, server: { port: 6100 + Math.floor(Math.random() * 80), host: "127.0.0.1", hmr: false, watch: null }, logLevel: "error", define: extra.basic ? { __CG_BASIC__: "true" } : undefined });
+      await srv.listen();
+      if (prev === undefined) delete process.env.CG_BASIC; else process.env.CG_BASIC = prev;
+      const p = await (await browser.newContext({ viewport: extra.w ? { width: extra.w, height: extra.h } : { width: 375, height: 667 }, locale: extra.lang === "en" ? "en-US" : "ru-RU" })).newPage();
+      p.errors = []; p.setDefaultTimeout(8000 * K); p.on("pageerror", (e) => p.errors.push(String(e)));
+      await p.addInitScript(() => { window.__sdk = { ready: 0, play: [], load: [], ads: 0 }; });
+      await p.route(mock.url, (r) => r.fulfill({ contentType: "text/javascript", body: mock.body }));
+      await p.goto(srv.resolvedUrls.local[0] + `?debug=1&lang=${extra.lang ?? "ru"}`);
+      await p.waitForFunction(() => window.__game?.hud, null, { timeout: 20000 * K });
+      return { p, srv };
+    };
+    const shut = async ({ p, srv }, mode, basic) => { ok(!p.errors.length, `${mode}${basic ? " basic" : ""}: ошибки ${p.errors.join("; ")}`); await p.context().close(); await srv.close(); rmSync(`node_modules/.vite-e2e-ready-${mode}-${basic ? "b" : "f"}-${process.pid}`, { recursive: true, force: true }); };
+
+    const yaMock = { url: "**/sdk.js", body: `window.YaGames={init:async()=>({features:{LoadingAPI:{ready(){window.__sdk.ready++}},GameplayAPI:{start(){window.__sdk.play.push("start")},stop(){window.__sdk.play.push("stop")}}},environment:{i18n:{lang:"ru"}},serverTime:()=>Date.now(),getPlayer:async()=>({getData:async()=>({}),setData:async()=>{}}),getPayments:async()=>{throw new Error("нет")},adv:{showRewardedVideo:({callbacks:c})=>{window.__sdk.ads++;c.onOpen&&c.onOpen();setTimeout(()=>{c.onRewarded&&c.onRewarded();c.onClose&&c.onClose()},400)},showFullscreenAdv:({callbacks:c})=>{window.__sdk.ads++;c.onOpen&&c.onOpen();setTimeout(()=>c.onClose&&c.onClose(true),400)}}})}` };
+    const cgMock = { url: "**/crazygames-sdk-v3.js", body: `window.CrazyGames={SDK:{environment:"local",init:async()=>{},game:{loadingStart(){window.__sdk.load.push("start")},loadingStop(){window.__sdk.ready++;window.__sdk.load.push("stop")},gameplayStart(){window.__sdk.play.push("start")},gameplayStop(){window.__sdk.play.push("stop")},settings:{muteAudio:false},addSettingsChangeListener(){}},ad:{requestAd(type,cb){window.__sdk.ads++;cb.adStarted&&cb.adStarted();setTimeout(()=>cb.adFinished&&cb.adFinished(),400)}},data:{getItem(){return null},setItem(){}},user:{systemInfo:{locale:"ru"}}}}` };
+    const pokiMock = { url: "**/poki-sdk.js", body: `window.PokiSDK={init:async()=>{},gameLoadingFinished(){window.__sdk.ready++},gameplayStart(){window.__sdk.play.push("start")},gameplayStop(){window.__sdk.play.push("stop")},commercialBreak:async(on)=>{on&&on();await new Promise(r=>setTimeout(r,400))},rewardedBreak:async(on)=>{window.__sdk.ads++;on&&on();await new Promise(r=>setTimeout(r,400));return true}}` };
+
+    {
+      const g = await boot("yandex", yaMock, { lang: "ru" }); const { p } = g;
+      let v = await snap(p); ok(v.ready === 1, `Яндекс: LoadingAPI.ready один раз при готовности, сейчас ${v.ready}`);
+      ok(v.dialog && !v.play.includes("start"), `Яндекс: на вступлении геймплей ещё не начат: ${v.play.join(",")}`);
+      await skipIntro(p); await p.waitForTimeout(200); v = await snap(p);
+      ok(v.play.at(-1) === "start" && !twice(v.play), `Яндекс: после «Начать ремонт» gameplayStart, без двойных вызовов: ${v.play.join(",")}`);
+      await p.keyboard.press("p"); await p.waitForTimeout(350); v = await snap(p);
+      ok(v.win === "menu" && v.play.at(-1) === "stop" && !twice(v.play), `Яндекс: P открывает меню и gameplayStop: ${JSON.stringify({ win: v.win, play: v.play })}`);
+      await p.keyboard.press("Escape"); await p.waitForTimeout(350); v = await snap(p);
+      ok(!v.win && v.play.at(-1) === "start" && !twice(v.play), `Яндекс: Escape закрывает меню и gameplayStart: ${v.play.join(",")}`);
+      const sound0 = await S(p, () => ({ music: window.__game.g.s.settings.music, sfx: window.__game.g.s.settings.sfx }));
+      await p.keyboard.press("m"); await p.waitForTimeout(80); const sound1 = await S(p, () => ({ music: window.__game.g.s.settings.music, sfx: window.__game.g.s.settings.sfx }));
+      ok(sound1.music === !sound0.music && sound1.sfx === !sound0.sfx, `M переключает звук: ${JSON.stringify(sound0)} → ${JSON.stringify(sound1)}`);
+      await p.keyboard.press("m");
+      await hide(p, true); await p.waitForTimeout(80); v = await snap(p);
+      ok(v.hush.includes("hidden") && v.paused && v.play.at(-1) === "stop" && !twice(v.play), `Яндекс: вкладка скрыта — звук и геймплей стоят: ${JSON.stringify(v)}`);
+      await hide(p, false); await p.waitForTimeout(80); v = await snap(p);
+      ok(!v.hush.includes("hidden") && !v.paused && v.play.at(-1) === "start" && !twice(v.play), `Яндекс: вкладка снова видна — звук и геймплей вернулись: ${JSON.stringify(v)}`);
+      await S(p, () => { const a = window.__game, g = a.g; g.s.wallet.energy = 0; g.s.energyAt = g.now; a.refresh(); a.open("energy"); });
+      await p.waitForTimeout(400); await p.locator(".w-energy .btn.ad").click(); await p.waitForTimeout(80); v = await snap(p);
+      ok(v.frozen && v.hush.includes("platform") && v.paused && v.play.at(-1) === "stop" && !twice(v.play), `Яндекс: ролик ставит игру и звук на паузу: ${JSON.stringify(v)}`);
+      await p.waitForTimeout(500); v = await snap(p);
+      ok(!v.frozen && !v.hush.includes("platform") && v.ready === 1 && !twice(v.play), `Яндекс: после ролика игра продолжается, ready по-прежнему один: ${JSON.stringify({ frozen: v.frozen, ready: v.ready, play: v.play })}`);
+      await shot(p, "ready-yandex"); await shut(g, "yandex");
+    }
+    {
+      const g = await boot("poki", pokiMock); const { p } = g;
+      let v = await snap(p); ok(v.ready === 1, `Poki: gameLoadingFinished один раз, сейчас ${v.ready}`);
+      ok(!v.play.includes("start"), `Poki: до первого действия gameplayStart нет: ${v.play.join(",")}`);
+      await skipIntro(p); await p.waitForTimeout(200); v = await snap(p);
+      ok(v.play.at(-1) === "start" && !twice(v.play), `Poki: после первого действия gameplayStart: ${v.play.join(",")}`);
+      await hide(p, true); await p.waitForTimeout(80); v = await snap(p);
+      ok(v.paused && v.play.at(-1) === "stop" && !twice(v.play), `Poki: вкладка скрыта: ${JSON.stringify({ paused: v.paused, play: v.play })}`);
+      await hide(p, false); await p.waitForTimeout(80); v = await snap(p);
+      ok(!v.paused && v.play.at(-1) === "start" && !twice(v.play), `Poki: вкладка видна: ${v.play.join(",")}`);
+      await S(p, () => { const a = window.__game, g = a.g; g.s.wallet.energy = 0; g.s.energyAt = g.now; a.refresh(); a.open("energy"); });
+      await p.waitForTimeout(400); await p.locator(".w-energy .btn.ad").click(); await p.waitForTimeout(80); v = await snap(p);
+      ok(v.frozen && v.paused && v.play.at(-1) === "stop" && !twice(v.play), `Poki: ролик — пауза: ${JSON.stringify({ frozen: v.frozen, play: v.play })}`);
+      await p.waitForTimeout(500); v = await snap(p);
+      ok(!v.frozen && v.ready === 1 && !twice(v.play), `Poki: после ролика без двойных stop/start: ${v.play.join(",")}`);
+      await shut(g, "poki");
+    }
+    {
+      const g = await boot("crazygames", cgMock); const { p } = g;
+      let v = await snap(p); ok(v.ready === 1 && v.load.includes("start") && v.load.includes("stop"), `CrazyGames: loadingStart/Stop, ready один: ${JSON.stringify(v.load)} ready=${v.ready}`);
+      await skipIntro(p); await p.waitForTimeout(200); v = await snap(p);
+      ok(v.play.at(-1) === "start" && !twice(v.play), `CrazyGames Full: gameplayStart: ${v.play.join(",")}`);
+      ok(v.ads, "CrazyGames Full: ролики доступны");
+      await hide(p, true); await p.waitForTimeout(80); v = await snap(p);
+      ok(v.paused && v.play.at(-1) === "stop" && !twice(v.play), `CrazyGames: вкладка скрыта: ${v.play.join(",")}`);
+      await hide(p, false); await p.waitForTimeout(80);
+      await S(p, () => { const a = window.__game, g = a.g; g.s.wallet.energy = 0; g.s.energyAt = g.now; a.refresh(); a.open("energy"); });
+      await p.waitForTimeout(400); ok(await p.locator(".w-energy .btn.ad").count() === 1, "CrazyGames Full: кнопка ролика на месте");
+      await p.locator(".w-energy .btn.ad").click(); await p.waitForTimeout(80); v = await snap(p);
+      ok(v.frozen && v.paused && v.play.at(-1) === "stop" && !twice(v.play), `CrazyGames: ролик — пауза: ${v.play.join(",")}`);
+      await p.waitForTimeout(500); v = await snap(p); ok(!v.frozen && !twice(v.play) && v.ready === 1, `CrazyGames: после ролика: ${v.play.join(",")}`);
+      await shut(g, "crazygames");
+    }
+    {
+      const g = await boot("crazygames", cgMock, { basic: true }); const { p } = g;
+      await skipIntro(p); await grow(p, 6);
+      await S(p, () => { const a = window.__game, g = a.g; Object.assign(g.s.ftue, { step: 7, done: true }); g.s.wallet.energy = 0; g.s.energyAt = g.now; a.refresh(); a.open("energy"); });
+      await p.waitForTimeout(450);
+      let v = await snap(p); const ads = await S(p, () => ({ available: window.__game.ads.available, rewarded: window.__game.pf.hasRewarded(), labels: [...document.querySelectorAll("button")].map((b) => b.textContent).filter((t) => /ролик|видео|реклам|бесплатн/i.test(t ?? "")) }));
+      ok(!ads.available && !ads.rewarded && ads.labels.length === 0 && (await p.locator(".btn.ad, .mini.ad").count()) === 0, `CrazyGames Basic: кнопок ролика нет: ${JSON.stringify(ads)} energy=${JSON.stringify(v)}`);
+      await shot(p, "ready-cg-basic");
+      await S(p, () => window.__game.win.close()); await p.waitForTimeout(200);
+      await S(p, () => { const a = window.__game, g = a.g; Object.assign(g.s.wallet, { gems: 50, coins: 500, energy: 20 }); g.s.ftue.done = true; a.refresh(); a.open("shop"); });
+      await p.waitForTimeout(400);
+      ok((await p.locator(".btn.ad, .mini.ad").count()) === 0, "CrazyGames Basic: в магазине нет кнопок ролика");
+      const asked = await S(p, () => window.__sdk.ads); ok(asked === 0, `CrazyGames Basic: SDK рекламы не вызывался (${asked})`);
+      await shut(g, "crazygames", true);
+    }
+  },
+  /**
+   * Список «Нельзя сломать» версии 0.4: по одной короткой проверке на пункт, на экранах из списка — телефон 390×844 и
+   * 375×667, компьютер 1280×800 и 1920×1080, по-русски и по-английски. Номер в квадратных скобках — пункт списка:
+   * [1] крыльцо разрушено, а не затемнено, ремонт чинит своё; [2] кольцо света, вырезка поломки и «Цена»; [3] подсказка первого
+   * отдыха ящика и порядок советов; [4] ролик на отдыхающем ящике и окно «Генераторы отдыхают»; [5] сообщения не закрывают
+   * заказы; [6] рука и подсветка на шагах 5 и 6, семь шагов, перезагрузка; [7] компьютер: три колонки, берег по бокам, без
+   * прокрутки, мышь; [8] ремонт за звёзды и монеты; [9] реклама между делами по часам; [10] в консоли нет ошибок — в конце
+   * каждой части. Пункт [11], сборки площадок, проверяет tools/check-builds.mjs. Подробности каждого пункта разбирают свои
+   * сценарии (ruin, rest, steps, desk, ads), а этот держит список целиком: упавшая строка называет пункт.
+   */
+  async guard() {
+    const every = [[390, 844], [375, 667], [1280, 800], [1920, 1080]].flatMap((s) => ["ru", "en"].map((l) => [...s, l]));
+    /** Каждый экран по разу, языки чередуются. */
+    const once = [[390, 844, "ru"], [375, 667, "en"], [1280, 800, "en"], [1920, 1080, "ru"]];
+    const NAMES = (lang) => JSON.parse(readFileSync(new URL(`../../src/i18n/content.${lang}.json`, import.meta.url), "utf8"));
+    /** Слова как на экране: игра ставит неразрывные пробелы, а «|» в строке — место, где узкая карточка прячет хвост фразы. */
+    const plain = (x) => String(x ?? "").replace(/\u00a0/g, " ").replace("|", "");
+    const end = async (p, at) => { ok(p.errors.length === 0, `${at} [10]: в консоли ошибки: ${p.errors.slice(0, 3).join(" | ")}`); await p.context().close(); };
+    /** Рука и подсказка бездействия убраны, затемнение снято: снимок картины от них не зависит. */
+    const calm = async (p) => { await S(p, () => { const a = window.__game; a.lastInput = performance.now() + 6e4; a.board.stopHand(); a.spot.hide(true); }); await frames2(p); };
+
+    /** Снимок картины места, когда она встала: два снимка подряд совпали. После входа в усадьбу и после сцены ремонта она ещё движется. */
+    const steadyShot = async (p) => { let was = await sceneShot(p); for (let k = 0; k < 14; k++) { await p.waitForTimeout(150); const now = await sceneShot(p), moved = (await compare(p, [was, now])).changed[0]; if (moved < 0.002) return now; was = now; } return was; };
+
+    // [1] и [2]. Крыльцо до ремонта нарисовано сломанным; ремонт ступеней чинит ступени, остальное остаётся сломанным.
+    const ruin = async (w, h, lang) => {
+      const p = await open({ w, h, lang }), at = `${w}×${h} ${lang}`, U = UI(lang), N = NAMES(lang), porch = ZONES.find((z) => z.id === "porch").tasks;
+      await S(p, () => { const a = window.__game; a.g.s.wallet.stars = 1; a.g.s.stats.merges = 3; return a.goManor(); });
+      ok(await soon(p, () => { const a = window.__game; return a.screen === "manor" && !a.going && !!a.manor.ruin && a.manor.glints.length === 1 && !!document.querySelector(".task .fix img")?.naturalWidth; }, null, 6000), `${at} [1]: усадьба открылась, картина крыльца собрана`);
+      await calm(p);
+      const look = () => S(p, () => {
+        const a = window.__game, m = a.manor, g = m.glints[0], next = a.g.nextTask(), obj = next?.id.split(".")[1], q = a.regions.porch[obj], card = document.querySelector(".task"), c = card.getBoundingClientRect(), f = document.querySelector(".frame").getBoundingClientRect();
+        // Слово, вырезка и цена не только есть в разметке, но и видны: у каждого есть размер, и оно лежит внутри карточки.
+        const seen = (s) => { const n = card.querySelector(s), b = n?.getBoundingClientRect(); return !!b && b.width > 8 && b.height > 8 && b.left >= c.left - 1 && b.right <= c.right + 1 && b.top >= c.top - 1 && b.bottom <= c.bottom + 1 && n.checkVisibility({ visibilityProperty: true, opacityProperty: true }); };
+        const img = card.querySelector(".fix img"), fix = card.querySelector(".fix")?.getBoundingClientRect(), lbl = card.querySelector(".lbl"), rw = [...card.querySelectorAll(".rws .rw")];
+        return { ruined: !!m.ruin, eraser: !!m.clean, obj, rings: m.glints.length, lit: !!g && g.visible && g.alpha > 0.05, off: g && q ? Math.hypot(g.x / m.r.w - q.x, g.y / m.r.h - q.y) : 9,
+          // Вырезка — вся картина «до», увеличенная вокруг точки: какой кусок попал в окошко, видно по тому, что лежит в его середине.
+          thumb: { src: (img?.src ?? "").split("/").pop(), drawn: (img?.naturalWidth ?? 0) > 0, seen: seen(".fix .hole"), side: fix ? Math.min(fix.width, fix.height) / a.L.scale : 0,
+            // miss — насколько середина куска ремонта далека от края окошка: меньше единицы — она в окошке (у края картины окошко сдвинуто внутрь).
+            miss: (() => { if (!img || !q) return 9; const b = img.getBoundingClientRect(), h = card.querySelector(".fix .hole").getBoundingClientRect(); return +Math.max(Math.abs(b.left + q.x * b.width - h.left - h.width / 2) / (h.width / 2), Math.abs(b.top + q.y * b.height - h.top - h.height / 2) / (h.height / 2)).toFixed(3); })(), mid: img ? [0, 1].map((k) => { const b = img.getBoundingClientRect(), h = card.querySelector(".fix .hole").getBoundingClientRect(); return +(k ? (h.top + h.height / 2 - b.top) / b.height : (h.left + h.width / 2 - b.left) / b.width).toFixed(3); }) : [], zoom: img ? img.getBoundingClientRect().width / card.querySelector(".fix .hole").getBoundingClientRect().width : 0 },
+          label: lbl?.textContent ?? "", labelSeen: seen(".lbl"), labelPx: lbl ? parseFloat(getComputedStyle(lbl).fontSize) : 0, price: rw.map((n) => n.textContent), star: !!rw[0]?.querySelector(".ic"), priceSeen: seen(".rws .rw"), name: card.querySelector("b")?.textContent ?? "",
+          whole: c.left >= f.left - 1 && c.right <= f.right + 1 && c.top >= f.top - 1 && c.bottom <= f.bottom + 1 };
+      });
+      let v = await look();
+      ok(v.ruined && !v.eraser, `${at} [1]: крыльцо до ремонта — нарисованная разруха, а не затемнённая готовая картина: ${JSON.stringify({ ruined: v.ruined, eraser: v.eraser })}`);
+      ok(v.obj === "steps" && v.rings === 1 && v.lit && v.off < 0.01, `${at} [2]: кольцо света одно и стоит на следующем ремонте (ступени): ${JSON.stringify({ obj: v.obj, rings: v.rings, lit: v.lit, off: +v.off.toFixed(3) })}`);
+      ok(/porch_old/.test(v.thumb.src) && v.thumb.drawn && v.thumb.seen && v.thumb.side >= 44 && v.thumb.zoom > 1.2 && v.thumb.miss < 0.7, `${at} [2]: в карточке вырезка поломки из картины «до», в окошке — ступени: ${JSON.stringify(v.thumb)}`);
+      const stepsMid = v.thumb.mid;
+      ok(v.label === U["manor.price"] && v.labelSeen && v.labelPx >= 14 && v.price.length === 1 && v.price[0] === "1/1" && v.star && v.priceSeen && v.whole && plain(v.name) === plain(N["task.porch.steps"]), `${at} [2]: в карточке «${U["manor.price"]}» и цена со звездой: ${JSON.stringify({ label: v.label, seen: v.labelSeen, px: v.labelPx, price: v.price, star: v.star, whole: v.whole, name: v.name })}`);
+      const before = await steadyShot(p);
+      await p.locator(".repair").click();
+      await p.waitForFunction(() => !window.__game.manor.playing && window.__game.g.s.manor.done.length === 1, null, { timeout: 15000 * K });
+      await endTalk(p); await soon(p, () => !window.__game.manor.playing && !window.__game.inDialog, null, 3000); await calm(p); await still(p, ".mpanel");
+      v = await look();
+      ok(v.obj === "door" && v.rings === 1 && v.off < 0.01 && /porch_old/.test(v.thumb.src) && v.thumb.miss < 0.7 && Math.hypot(v.thumb.mid[0] - stepsMid[0], v.thumb.mid[1] - stepsMid[1]) > 0.1 && plain(v.name) === plain(N["task.porch.door"]), `${at} [2]: после ремонта кольцо и вырезка перешли на дверь: ${JSON.stringify({ obj: v.obj, rings: v.rings, off: +v.off.toFixed(3), name: v.name, thumb: v.thumb, was: stepsMid })}`);
+      const after = await steadyShot(p);
+      // Готовое крыльцо — для сравнения: то, что починено, с ним совпадает, а что не починено — нет.
+      await S(p, (all) => window.__game.manor.show("porch", all), porch); await frames2(p); const full = await steadyShot(p);
+      const d = await S(p, async ([shots, regs]) => {
+        const load = async (s) => createImageBitmap(await (await fetch("data:image/png;base64," + s)).blob()), ims = await Promise.all(shots.map(load)), W = ims[0].width, H = ims[0].height;
+        const [A, B, F] = ims.map((im) => { const c = new OffscreenCanvas(W, H), x = c.getContext("2d"); x.drawImage(im, 0, 0, W, H); return x.getImageData(0, 0, W, H).data; });
+        const inside = (q, u, v, k) => [q, ...(q.also ?? [])].some((s) => ((u - s.x) / s.rx) ** 2 + ((v - s.y) / s.ry) ** 2 < k * k), names = Object.keys(regs);
+        const areas = { around: (u, v) => names.every((k) => !inside(regs[k], u, v, 1.3)), ...Object.fromEntries(names.map((k) => [k, (u, v) => inside(regs[k], u, v, 0.75)])) };
+        const solve = (G, r) => { const M = G.map((row, i) => [...row, r[i]]); for (let i = 0; i < 4; i++) { let p = i; for (let j = i + 1; j < 4; j++) if (Math.abs(M[j][i]) > Math.abs(M[p][i])) p = j; [M[i], M[p]] = [M[p], M[i]]; for (let j = 0; j < 4; j++) if (j !== i) { const k = M[j][i] / M[i][i]; for (let c = i; c < 5; c++) M[j][c] -= k * M[i][c]; } } return M.map((row, i) => row[4] / row[i]); };
+        /**
+         * Насколько в этом куске картина P — другой рисунок, чем Q, а не тот же рисунок другим тоном: от 0 до 1. Тон места меняется
+         * с каждым ремонтом, поэтому точки прямо не сравнить. Для куска подбирается лучшая перекраска Q (своя смесь трёх цветов и
+         * сдвиг на каждый цвет, как tone в zone-ruined.json), и считается, какую долю разброса цвета в P она не объясняет.
+         * Затемнённая или перекрашенная картина объясняется почти целиком; нарисованная заново — нет.
+         */
+        const redrawn = (P, Q, where) => { const G = Array.from({ length: 4 }, () => [0, 0, 0, 0]), R = Array.from({ length: 3 }, () => [0, 0, 0, 0]), sum = [0, 0, 0], sq = [0, 0, 0]; let n = 0;
+          for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) { if (!where(x / W, y / H)) continue; const i = (y * W + x) * 4, v = [Q[i] / 255, Q[i + 1] / 255, Q[i + 2] / 255, 1]; n++;
+            for (let a = 0; a < 4; a++) for (let b = 0; b < 4; b++) G[a][b] += v[a] * v[b];
+            for (let c = 0; c < 3; c++) { const p = P[i + c] / 255; sum[c] += p; sq[c] += p * p; for (let a = 0; a < 4; a++) R[c][a] += v[a] * p; } }
+          let left = 0, all = 0; for (let c = 0; c < 3; c++) { const T = solve(G, R[c]); left += sq[c] - T.reduce((s, t, a) => s + t * R[c][a], 0); all += sq[c] - sum[c] * sum[c] / n; }
+          return all > 0 ? Math.max(0, Math.min(1, left / all)) : 0; };
+        const over = (P, Q) => Object.fromEntries(Object.entries(areas).map(([k, where]) => [k, redrawn(P, Q, where)]));
+        return { ruined: over(A, F), fixed: over(B, A), left: over(B, F) };
+      }, [[before, after, full], await S(p, () => window.__game.regions.porch)]);
+      const others = Object.keys(d.fixed).filter((k) => k !== "steps" && k !== "around"), pct = (o) => Object.entries(o).map(([k, x]) => `${k === "around" ? "вокруг" : k} ${(x * 100).toFixed(0)} %`).join(", ");
+      // Затемнённая картина была бы готовой картиной другого тона — вся, точка в точку, и перекраска объяснила бы её целиком.
+      // Здесь в куске каждого ремонта рисунок другой. На компьютере с видеокартой: ступени 74 %, дверь 73 %, перила 49 %, фонарь 77 %,
+      // скамья 79 %, цветы 85 %; вокруг поломок до первого ремонта лежит паутина, поэтому «вокруг» судим после него (18–20 %).
+      ok(["steps", ...others].every((k) => d.ruined[k] >= 0.35), `${at} [1]: крыльцо до ремонта разрушено, а не затемнено — в куске каждого ремонта нарисовано другое, чем на готовом крыльце: ${pct(d.ruined)}`);
+      // Ремонт ступеней: ступени 56 %, остальное до 13 %.
+      ok(d.fixed.steps >= 0.4 && others.every((k) => d.fixed[k] <= 0.25) && d.fixed.around <= 0.25, `${at} [1]: ремонт ступеней перерисовал ступени и только их: ${pct(d.fixed)}`);
+      // После него: ступени 6 %, несломанное вокруг 18–20 %, остальные поломки от 42 %.
+      ok(d.left.steps <= 0.15 && d.left.around <= 0.3 && others.every((k) => d.left[k] >= 0.3), `${at} [1]: ступени теперь как на готовом крыльце, остальное ещё сломано — отличия от готового: ${pct(d.left)}`);
+      await end(p, at);
+    };
+
+    // [3], [4], [5]. Ящик опустел: сообщение первого отдыха, совет по порядку важности, ролик в карточке, окно, когда делать нечего.
+    const CHAINS = Object.fromEntries(Object.entries(BAL.chains).map(([k, c]) => [k, c.levels])), MIN = { ru: "8 мин", en: "8m" };
+    /**
+     * Поле: ящик с одним зарядом и только то, что названо. order — собранный заказ, pair — пара для слияния, gen — второй ящик
+     * с зарядами, repair — хватает на ремонт, gift — подарок в магазине, asleep — второй ящик тоже отдыхает, told — подсказка
+     * первого отдыха уже была.
+     */
+    const lay = (p, o = {}) => S(p, (o) => {
+      const a = window.__game, g = a.g; Object.assign(g.s.wallet, { energy: 50, coins: 0, gems: 20, stars: 0 }); g.s.energyAt = g.now;
+      g.s.board.forEach((c) => { if (c.p && c.p.id !== "gen:toolbox") c.p = null; if (c.s === 1 || c.s === 2) c.s = 0; });
+      g.s.storage.items = []; g.s.pending = []; g.s.daily.boxClaimed = !o.gift; g.s.calendar.lastDay = "9999-12-31";
+      // Коллекция собрана и награды взяты: находка из ящика не становится ещё одним делом.
+      const all = Object.entries(o.chains).flatMap(([c, n]) => Array.from({ length: n }, (_, k) => `${c}.${k + 1}`)); Object.assign(g.s.collection, { found: [...all], claimed: [...all], chains: Object.keys(o.chains), album: true });
+      g.s.ftue.tips = g.s.ftue.tips.filter((x) => x !== "rest"); if (o.told) g.s.ftue.tips.push("rest");
+      g.s.orders = [0, 1, 2, 3].map((k) => ({ id: 901 + k, slot: k, who: k ? "vera" : "mark", items: [k === 0 && o.order ? "tools.3" : ["garden.8", "garden.6", "garden.7", "garden.8"][k]], diff: "easy", coins: 7, xp: 3, stars: 1 }));
+      const box = g.s.board.findIndex((c) => c.p?.id === "gen:toolbox"), far = g.s.board.map((c, i) => (c.s === 0 && !c.p ? i : -1)).filter((i) => i >= 0).reverse();
+      Object.assign(g.s.board[box].p, { charges: 1, lvl: 1 }); delete g.s.board[box].p.readyAt; delete g.s.board[box].p.adUsed;
+      g.rng.weighted = (list) => list[0]; // из ящика выпадает гвоздь, а не монета: монету собирают нажатием, и это уже дело
+      const items = [...(o.order ? [{ id: "tools.3" }] : []), ...(o.pair ? [{ id: "garden.3" }, { id: "garden.3" }] : []), ...(o.gen ? [{ id: "gen:shed", charges: 5 }] : []), ...(o.asleep ? [{ id: "gen:shed", charges: 0, readyAt: g.now + 125000 }] : [])];
+      for (const x of items) g.s.board[far.shift()].p = { uid: ++g.s.uidSeq, ...x };
+      if (o.repair) { const t = g.nextTask(); g.s.wallet.stars = t.stars; g.s.wallet.coins = t.coins; }
+      a.restSeenAt = -1e9; a.restHint = null; a.eagerUntil = 0; a.queue.length = 0; a.toastQueue.length = 0; if (a.win.isOpen) a.win.close(); document.querySelector(".toasts").replaceChildren();
+      a.board.select(-1); a.board.sync(); a.refresh(); return box;
+    }, { ...o, chains: CHAINS });
+    /**
+     * Где лежат сообщение, панель заказов, её карточки и кнопки «Сдать». Короткое сообщение живёт полторы секунды, и медленный
+     * сервер посмотрел бы на него слишком поздно, поэтому страница сама записывает каждое сообщение в тот кадр, когда оно встало
+     * на место: window.__laid, по тексту.
+     */
+    const watch = (p) => S(p, () => { const laid = (window.__laid = {}), box = (n) => { const b = n.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; }, norm = (x) => String(x ?? "").replace(/\u00a0/g, " ").replace("|", "");
+      const tick = () => { const n = document.querySelector(".toast:not(.out)"); if (n && !n.getAnimations().some((a) => a.playState === "running")) laid[norm(n.textContent)] = { text: n.textContent, toast: box(n), orders: box(document.querySelector(".orders")), cards: [...document.querySelectorAll(".orders .order,.orders .go")].map(box), view: { w: innerWidth, h: innerHeight } }; requestAnimationFrame(tick); }; tick(); });
+    const laid = async (p, text) => { await soon(p, (t) => !!window.__laid[t], plain(text), 3000); return S(p, (t) => window.__laid[t] ?? null, plain(text)); };
+    const cross = (a, b) => a.l < b.r - 0.5 && a.r > b.l + 0.5 && a.t < b.b - 0.5 && a.b > b.t + 0.5;
+    const clear = (r) => !!r && !cross(r.toast, r.orders) && r.cards.every((c) => !cross(r.toast, c)) && r.toast.l >= 0 && r.toast.t >= 0 && r.toast.r <= r.view.w + 0.5 && r.toast.b <= r.view.h + 0.5;
+    const rest = async (w, h, lang) => {
+      const p = await open({ w, h, lang, params: "&demo=1" }), at = `${w}×${h} ${lang}`, U = UI(lang), N = NAMES(lang), phone = h > w; await grow(p, 6); await watch(p);
+      /** Совет на экране: строкой в карточке ящика (card), а где ей нет места — сообщением над карточкой (toast). Нет совета — пустая строка. */
+      const said = (text, ms = 2500) => p.waitForFunction((t) => { const norm = (x) => String(x ?? "").replace(/\u00a0/g, " ").replace("|", ""), n = document.querySelector(".card .txt .adv"); return !!n && !!n.offsetParent && norm(n.innerText) === t ? "card" : norm(document.querySelector(".toast:not(.out)")?.textContent) === t ? "toast" : ""; }, plain(text), { timeout: K > 1 ? 1e4 : ms, polling: 16 }).then((x) => x.jsonValue(), () => "");
+      // Первый отдых в жизни игрока, и доступно всё сразу: сообщение с временем отдыха, а совет — про самое важное, про заказ.
+      const tip = U["tip.rest"].replace("{t}", MIN[lang]);
+      let box = await lay(p, { order: true, pair: true, gen: true, repair: true, gift: true }); await tap(p, box);
+      let r = await laid(p, tip);
+      ok(!!r && (lang !== "ru" || plain(r.text).startsWith("Ящик отдыхает 8 мин")), `${at} [3]: ящик опустел — подсказка первого отдыха со временем из настроек ящика «${plain(tip)}»: на экране было ${await S(p, () => JSON.stringify(Object.keys(window.__laid)))}`);
+      ok(clear(r) && r.cards.length >= 5, `${at} [5]: подсказка отдыха не закрывает заказы и лежит на экране целиком: ${JSON.stringify(r && { toast: r.toast, orders: r.orders, cards: r.cards.length })}`);
+      // Ролик за отдыхающий ящик — в карточке ящика: кнопка видна, не мельче 44 px и ничем не закрыта.
+      const free = await S(p, () => { const n = document.querySelector(".card .mini.free"); if (!n) return null; const b = n.getBoundingClientRect(), z = window.__game.L.scale, top = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return { text: n.textContent, w: Math.round(b.width / z), h: Math.round(b.height / z), seen: n.checkVisibility({ visibilityProperty: true, opacityProperty: true }), open: !!top && n.contains(top), off: n.disabled }; });
+      ok(free && free.text.startsWith(U["card.free"]) && free.w >= 44 && free.h >= 44 && free.seen && free.open && !free.off, `${at} [4]: на отдыхающем ящике кнопка ролика «${U["card.free"]}»: ${JSON.stringify(free)}`);
+      // Порядок важности: заказ, слияние, другой ящик, ремонт, награда. Каждый раз доступно и всё, что ниже по списку.
+      const ladder = [["order", "rest.order", { order: true, pair: true, gen: true, repair: true, gift: true }], ["pair", "rest.pair", { pair: true, gen: true, repair: true, gift: true }], ["gen", "rest.gen", { gen: true, repair: true, gift: true }], ["manor", "rest.manor", { repair: true, gift: true }], ["shop", "rest.shop", { gift: true }]];
+      for (const [kind, key, o] of ladder) {
+        const text = U[key].replace("{name}", N["gen.shed"]);
+        if (kind !== "order") { box = await lay(p, { ...o, told: true }); await tap(p, box); await soon(p, (i) => !!window.__game.g.cell(i).p.readyAt, box, 2000); }
+        const core = await S(p, () => { const m = window.__game.g.restAdvice(); return { kind: m.kind, idle: m.idle, stuck: m.stuck }; });
+        if (kind === "shop") {
+          // Остался только подарок: на поле и в усадьбе делать нечего, поэтому игра открывает окно «Генераторы отдыхают»,
+          // а награда в нём — ссылка на магазин.
+          const opened = await p.waitForSelector(".modal:not([hidden]) .win.w-rest .tile", { timeout: 6000 * K }).then(() => true, () => false), tiles = await S(p, () => [...document.querySelectorAll(".w-rest .tile span")].map((x) => x.textContent));
+          ok(core.kind === kind && core.stuck && opened && tiles.join() === U["nav.shop"], `${at} [3]: доступна только награда — совет последний по важности, в окне ссылка «${U["nav.shop"]}»: ${JSON.stringify({ core, tiles })}`);
+          await shut(p); continue;
+        }
+        // На телефоне стоя строка совета в карточку не помещается: совет приходит сообщением, а после сообщения о времени
+        // отдыха — по нажатию на пустой ящик. Поэтому, если совета ещё нет, нажимаем на ящик, как сделал бы игрок.
+        let where = await said(text, 1800);
+        for (let k = 0; !where && k < 2; k++) { await p.waitForTimeout(700); await tap(p, box); where = await said(text, 2500); }
+        const win = await S(p, () => window.__game.win.kind ?? "");
+        ok(core.kind === kind && !core.stuck && where === (phone ? "toast" : "card") && !win, `${at} [3]: доступно ${Object.keys(o).join(", ")} — совет «${plain(text)}» (${kind}) ${phone ? "сообщением" : "строкой в карточке"}: ${JSON.stringify({ core, where, win })}`);
+        if (where === "toast") { r = await laid(p, text); ok(clear(r), `${at} [5]: сообщение «${plain(text)}» не закрывает заказы: ${JSON.stringify(r && { toast: r.toast, orders: r.orders })}`); }
+      }
+      // Самое длинное сообщение игры на этом языке тоже не ложится на заказы.
+      const long = Object.entries(U).filter(([k, x]) => /^(toast|tip)\./.test(k) && !x.includes("{")).map(([, x]) => x).sort((a, b) => b.length - a.length)[0];
+      box = await lay(p, { order: true, told: true }); await S(p, (t) => window.__game.toast(t, true), long); r = await laid(p, long);
+      ok(clear(r) && r.cards.length >= 5, `${at} [5]: самое длинное сообщение (${long.length} букв) не закрывает заказы и кнопку «Сдать»: ${JSON.stringify(r && { toast: r.toast, orders: r.orders, cards: r.cards.length })}`);
+      // Ходов нет совсем, все ящики отдыхают: окно «Генераторы отдыхают» с ускорением за ролик.
+      box = await lay(p, { asleep: true, told: true }); await tap(p, box);
+      ok(await p.waitForSelector(".modal:not([hidden]) .win.w-rest", { timeout: 6000 * K }).then(() => true, () => false), `${at} [4]: ходов нет — открылось окно «${U["rest.title"]}»: ${await S(p, () => { const m = window.__game.g.restAdvice(); return JSON.stringify({ kind: m.kind, idle: m.idle, stuck: m.stuck }); })}`);
+      await still(p, ".modal");
+      const win = await S(p, () => { const n = document.querySelector(".modal:not([hidden]) .win.w-rest"); if (!n) return null; const b = n.getBoundingClientRect(), ad = n.querySelector(".btn.ad"); return { title: n.querySelector("h2").textContent, ad: ad?.textContent ?? null, adOn: !!ad && !ad.disabled, timer: n.querySelector(".huge")?.textContent ?? "", inside: b.left >= -0.5 && b.top >= -0.5 && b.right <= innerWidth + 0.5 && b.bottom <= innerHeight + 0.5, wide: document.documentElement.scrollWidth - innerWidth }; });
+      ok(win && plain(win.title) === plain(U["rest.title"]) && /^\d:\d\d$/.test(win.timer) && win.inside && win.wide <= 0, `${at} [4]: окно «${U["rest.title"]}» с временем до ближайшего ящика, целиком на экране: ${JSON.stringify(win)}`);
+      ok(U["rest.ad"] === U["card.free"] && win?.ad?.includes(U["card.free"]) && win.adOn, `${at} [4]: с ?demo=1 в окне есть «${U["card.free"]}», та же подпись, что на карточке: ${JSON.stringify({ ad: win?.ad, rest: U["rest.ad"], card: U["card.free"] })}`);
+      await shut(p);
+      // Ролик из карточки досмотрен: ящик снова полон. Перед нажатием ждём защиту от двойного касания: ящик нажат только что.
+      box = await lay(p, { order: true, told: true }); await tap(p, box); await p.waitForSelector(".card .mini.free", { timeout: 4000 * K }).catch(() => {}); await p.waitForTimeout(560);
+      await p.locator(".card .mini.free").click({ timeout: 4000 * K }).catch(() => {});
+      ok(await soon(p, (i) => { const x = window.__game.g.cell(i).p; return x.charges > 0 && !x.readyAt; }, box, 9000), `${at} [4]: ролик из карточки досмотрен — ящик наполнен: ${await S(p, (i) => JSON.stringify(window.__game.g.cell(i).p), box)}`);
+      await end(p, at);
+    };
+
+    // [6]. Обучение из семи шагов мышью; на шагах 5 и 6 рука и подсветка стоят на цели и возвращаются после простоя; перезагрузка.
+    const ftue = async (w, h, lang) => {
+      const p = await open({ w, h, lang }), at = `${w}×${h} ${lang}`;
+      const now = () => S(p, () => window.__game.g.ftueNow()), reached = (n) => soon(p, (k) => window.__game.g.ftueNow() === k, n, 4000);
+      const pair = (web) => S(p, (w) => (w ? window.__game.g.hint(true, 1) : window.__game.g.hint(false, 0)), web);
+      const merge = async () => { const n = (await state(p)).stats.merges; await drag(p, ...(await pair(false))); return soon(p, (n) => window.__game.g.s.stats.merges === n + 1, n, 3000); };
+      /** Рука и подсветка на экране, и окна подсветки лежат на том, о чём урок: клетки поля и элементы панелей. Ответ — чего не хватает. */
+      const lit = async (cells, sels = []) => {
+        if (!(await soon(p, () => window.__game.board.handShown && window.__game.spot.shown, null, 5000))) return S(p, () => `рука ${window.__game.board.handShown}, подсветка ${window.__game.spot.shown}`);
+        // Рука встаёт на место кадром позже, чем появляется: ждём её у цели, а не меряем первый кадр.
+        await soon(p, (cells) => { const a = window.__game, hd = a.board.hand, pts = cells.map((i) => a.board.global(i)), m = a.L.board.cell; return !pts.length || (hd.x >= Math.min(...pts.map((q) => q.x)) - m && hd.x <= Math.max(...pts.map((q) => q.x)) + m && hd.y >= Math.min(...pts.map((q) => q.y)) - m && hd.y <= Math.max(...pts.map((q) => q.y)) + m); }, cells, 2500);
+        return S(p, ([cells, sels]) => { const a = window.__game, k = a.L.scale, f = document.querySelector(".frame").getBoundingClientRect(), holes = a.spot.holes, inside = (x, y) => holes.some((o) => x >= o.x && x <= o.x + o.w && y >= o.y && y <= o.y + o.h);
+          // Сама рука — у цели: на клетке урока, а для пары — на пути от одной клетки к другой (с запасом в клетку: она качается).
+          const hd = a.board.hand, pts = cells.map((i) => a.board.global(i)), m = a.L.board.cell, away = pts.length && !(hd.x >= Math.min(...pts.map((q) => q.x)) - m && hd.x <= Math.max(...pts.map((q) => q.x)) + m && hd.y >= Math.min(...pts.map((q) => q.y)) - m && hd.y <= Math.max(...pts.map((q) => q.y)) + m);
+          return [...(away ? [`рука в стороне от цели: ${Math.round(hd.x)}, ${Math.round(hd.y)} при цели ${pts.map((q) => Math.round(q.x) + ", " + Math.round(q.y)).join(" и ")}`] : []), ...cells.filter((i) => { const q = a.board.global(i); return !inside(q.x, q.y); }).map((i) => "клетка " + i + " не подсвечена"), ...sels.filter((s) => { const n = document.querySelector(s); if (!n) return true; const b = n.getBoundingClientRect(); return !inside((b.left + b.width / 2 - f.left) / k, (b.top + b.height / 2 - f.top) / k); }).map((s) => s + " не подсвечен")].join(", "); }, [cells, sels]);
+      };
+      /**
+       * Простой. Игрок нажал на ящик — рука и затемнение уходят: он занят. Дальше он ничего не трогает, и они возвращаются сами,
+       * к тому же уроку. Что рука уходила, страница отмечает сама: медленный сервер посмотрел бы слишком поздно.
+       */
+      const idle = async (step, cells, sels) => {
+        await S(p, () => { window.__gone = false; const a = window.__game, t0 = performance.now(), tick = () => { if (!a.board.handShown && !a.spot.shown) window.__gone = true; else if (performance.now() - t0 < 6000) requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
+        const n = (await state(p)).stats.taps; await tap(p, toolbox);
+        ok(await soon(p, (n) => window.__game.g.s.stats.taps === n + 1, n, 2500) && await soon(p, () => window.__gone, null, 2500), `${at} [6]: шаг ${step}, игрок нажал на ящик — рука и затемнение ушли`);
+        const back = await lit(await cells(), sels); ok(!back && (await now()) === step, `${at} [6]: шаг ${step}, простой — рука и подсветка вернулись сами к тому же уроку${back ? ": " + back : ""}`);
+      };
+      const toolbox = await gen(p);
+      ok((await now()) === 1, `${at} [6]: новая игра начинается с шага 1`);
+      ok(await merge() && await reached(2), `${at} [6]: шаг 1 — первое слияние`);
+      ok(await merge() && await merge() && await reached(3), `${at} [6]: шаг 2 — отвёртка собрана`);
+      ok(await soon(p, () => !!document.querySelector(".order.ready"), null, 3000), `${at} [6]: шаг 3 — заказ собран`);
+      await p.locator(".order.ready").first().click(); ok(await reached(4), `${at} [6]: шаг 3 — заказ сдан`);
+      await p.locator(".n-manor").click(); await p.waitForSelector(".repair", { timeout: 8000 * K }); await p.locator(".repair").click();
+      await p.waitForSelector(".dialog:visible", { timeout: 15000 * K }); ok((await now()) === 5, `${at} [6]: шаг 4 — первый ремонт`); await talkOut(p);
+      await p.waitForSelector(".mpanel .task .btn:not(.repair)", { timeout: 6000 * K }); await p.locator(".mpanel .task .btn").click();
+      ok(await soon(p, () => window.__game.screen === "board" && !window.__game.going, null, 6000), `${at} [6]: шаг 5 — вернулись на поле`);
+      // Шаг 5: ящик и энергия.
+      let miss = await lit([toolbox], [".chip.energy"]); ok(!miss, `${at} [6]: шаг 5 — рука и подсветка на ящике и счётчике энергии${miss ? ": " + miss : ""}`);
+      await idle(5, () => [toolbox], [".chip.energy"]);
+      // Перезагрузка посреди обучения: шаг тот же, рука и подсветка снова на месте.
+      const mid = await state(p); await p.waitForTimeout(400); await p.reload(); await p.waitForFunction(() => window.__game?.hud, null, { timeout: 20000 * K }); await p.waitForTimeout(350); await skipIntro(p);
+      let s = await state(p); ok((await now()) === 5 && s.manor.done.join() === mid.manor.done.join() && s.stats.merges === mid.stats.merges, `${at} [6]: перезагрузка на шаге 5 — тот же шаг, ремонт и слияния на месте: шаг ${await now()}, ${s.manor.done}, слияний ${s.stats.merges}`);
+      miss = await lit([toolbox], [".chip.energy"]); ok(!miss, `${at} [6]: шаг 5 после перезагрузки — рука и подсветка снова на ящике${miss ? ": " + miss : ""}`);
+      // Одно нажатие из нужных уже сделано до перезагрузки; остальные — сейчас.
+      const taps = s.stats.taps, left = await S(p, () => window.__game.g.ftueTapsLeft()); ok(left === BAL.ftue.genTaps - 1, `${at} [6]: шаг 5 — нажатие на ящик до перезагрузки засчитано, осталось ${left}`);
+      for (let k = 0; k < left; k++) { await tap(p, toolbox); ok(await soon(p, (n) => window.__game.g.s.stats.taps === n, taps + k + 1, 2500), `${at} [6]: шаг 5 — ещё нажатие на ящик`); }
+      ok(await merge() && await reached(6), `${at} [6]: шаг 5 — молоток собран`);
+      // Шаг 6: паутина. Пара «открытый предмет — такой же в паутине».
+      await p.waitForFunction(() => !document.querySelector(".toasts").firstElementChild && !window.__game.toastQueue.length, null, { timeout: 15000 * K }).catch(() => {});
+      const web = await pair(true); s = await state(p);
+      ok(!!web && s.board[web[0]].s === 0 && s.board[web[1]].s === 1, `${at} [6]: шаг 6 — есть пара с предметом в паутине: ${JSON.stringify(web)}`);
+      miss = await lit(web); ok(!miss, `${at} [6]: шаг 6 — рука и подсветка на паре с паутиной${miss ? ": " + miss : ""}`);
+      await idle(6, () => pair(true), []);
+      await drag(p, ...(await pair(true))); ok(await reached(7), `${at} [6]: шаг 6 — паутина снята`);
+      // Шаг 7: заказ Веры и второй ремонт. Луч маяка стреляет сам; ждём, пока заказ станет собранным.
+      ok(await soon(p, () => !!document.querySelector(".order.ready"), null, 8000), `${at} [6]: шаг 7 — заказ собран`);
+      await p.locator(".order.ready").first().click(); ok(await soon(p, () => window.__game.g.canRepair(), null, 4000), `${at} [6]: шаг 7 — звезда на второй ремонт`);
+      await p.waitForFunction(() => !window.__game.going && !window.__game.board.beaming, null, { timeout: 8000 * K }).catch(() => {});
+      await p.locator(".n-manor").click(); await p.waitForSelector(".repair", { timeout: 8000 * K }); await p.locator(".repair").click();
+      await p.waitForSelector(".dialog:visible", { timeout: 15000 * K }); await talkOut(p);
+      s = await state(p); ok(s.ftue.done && s.ftue.step === 7 && s.manor.done.join() === "porch.steps,porch.door", `${at} [6]: семь шагов пройдены, обучение закончено: ${JSON.stringify(s.ftue)}, ${s.manor.done}`);
+      const ev = await S(p, () => window.__analytics.filter((e) => e.name === "ftue_step").map((e) => e.params.step));
+      ok(ev.join() === "5,6,7", `${at} [6]: после перезагрузки шаги 5, 6 и 7 отмечены по одному разу, пройденные до неё не повторились: ${ev.join()}`);
+      // Перезагрузка после обучения: сохранение то же до предмета на поле.
+      const sign = (s) => JSON.stringify({ done: s.manor.done, ftue: s.ftue, stars: s.wallet.stars, coins: s.wallet.coins, gems: s.wallet.gems, merges: s.stats.merges, orders: s.stats.orders, board: s.board.map((c) => [c.s, c.p?.id ?? ""]) });
+      await p.waitForFunction(() => !window.__game.manor.playing && !window.__game.going, null, { timeout: 8000 * K }).catch(() => {}); await p.waitForTimeout(400);
+      const was = sign(await state(p)); await p.reload(); await p.waitForFunction(() => window.__game?.hud, null, { timeout: 20000 * K }); await p.waitForTimeout(350);
+      ok(!(await p.locator(".intro:not(.out)").count()), `${at} [6]: после перезагрузки вступление новой игры не показано`);
+      const got = sign(await state(p)); ok(got === was, `${at} [6]: сохранение пережило перезагрузку${got === was ? "" : ": было " + was.slice(0, 300) + " стало " + got.slice(0, 300)}`);
+      // В обучении рука приходит через 1,3 с покоя: смотрим позже этого срока, а не сразу.
+      await p.waitForFunction(() => performance.now() - window.__game.lastInput > 2200, null, { timeout: 8000 * K }).catch(() => {});
+      ok(!(await S(p, () => window.__game.spot.shown || window.__game.board.handShown)), `${at} [6]: после обучения ни руки, ни затемнения и после двух секунд покоя`);
+      await end(p, at);
+    };
+
+    // [8]. Ремонт стоит звёзды, а часть ремонтов — ещё и монеты.
+    const TASKS = BAL.chapters.filter((c) => !c.draft).flatMap((c) => c.zones.flatMap((z) => z.tasks.map(([t, stars, coins = 0]) => ({ id: z.id + "." + t, stars, coins })))), paid = TASKS.findIndex((t) => t.coins > 0);
+    const cost = async (w, h, lang) => {
+      const p = await open({ w, h, lang }), at = `${w}×${h} ${lang}`;
+      ok(TASKS.length === 54 && TASKS.every((t) => Number.isInteger(t.stars) && t.stars >= 1) && paid > 0 && TASKS.some((t) => t.coins === 0), `${at} [8]: в балансе каждый из 54 ремонтов стоит звёзды, часть — ещё и монеты (с монетами ${TASKS.filter((t) => t.coins > 0).length})`);
+      const card = () => S(p, () => { const n = document.querySelector(".mpanel .task"), rw = [...n.querySelectorAll(".rws .rw")]; return { two: !!n.querySelector(".rws.two"), price: rw.map((x) => x.textContent), miss: rw.map((x) => x.classList.contains("miss")), seen: rw.every((x) => x.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && x.getBoundingClientRect().width > 8), icons: rw.map((x) => !!x.querySelector(".ic")), repair: !!n.querySelector(".repair"), next: window.__game.g.nextTask().id, can: window.__game.g.canRepair() }; });
+      const wallet = () => S(p, () => ({ ...window.__game.g.s.wallet }));
+      // Что списано, записывает сама игра: после ремонта в кошелёк приходят награды, и по остатку монет цену не узнать.
+      await S(p, () => { const g = window.__game.g, spend = g.spend.bind(g); window.__spent = []; g.spend = (kind, n, why) => { if (why === "repair") window.__spent.push(`${kind} ${n}`); return spend(kind, n, why); }; });
+      const spent = () => S(p, () => window.__spent.splice(0).join(", "));
+      // Первый ремонт — только звёзды: монеты при нём не уходят.
+      await S(p, (t) => { const a = window.__game; a.g.s.wallet.stars = t.stars + 2; a.g.s.wallet.coins = 50; a.g.s.stats.merges = 3; return a.goManor(); }, TASKS[0]);
+      // Панель усадьбы въезжает вместе с экраном: цену смотрим, когда она уже видна.
+      const shown = () => soon(p, () => { const n = document.querySelector(".mpanel .task .rws .rw"); return !!n && n.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && !window.__game.going; }, null, 4000);
+      await p.waitForSelector(".repair", { timeout: 8000 * K }); await shown(); let c = await card();
+      ok(c.next === TASKS[0].id && !c.two && c.price.join() === `${TASKS[0].stars + 2}/${TASKS[0].stars}` && c.seen && c.icons.every(Boolean), `${at} [8]: ${TASKS[0].id} — в карточке цена только в звёздах: ${JSON.stringify(c)}`);
+      await p.locator(".repair").click(); await p.waitForFunction(() => window.__game.g.s.manor.done.length === 1, null, { timeout: 8000 * K }); let m = await wallet();
+      let paidFor = await spent(); ok(m.stars === 2 && m.coins >= 50 && paidFor === `stars ${TASKS[0].stars}, coins 0`, `${at} [8]: ${TASKS[0].id} — ушли ${TASKS[0].stars} зв., монеты целы: списано «${paidFor}», в кошельке ${JSON.stringify({ stars: m.stars, coins: m.coins })}`);
+      await p.waitForSelector(".dialog:visible", { timeout: 15000 * K }).catch(() => {}); await talkOut(p);
+      // Первый ремонт с монетами: звёзд хватает, монет на одну меньше — чинить нельзя, цена в монетах помечена.
+      const t = TASKS[paid]; await grow(p, paid);
+      const show = (coins) => S(p, async ([t, coins]) => { const a = window.__game; a.g.s.wallet.stars = t.stars; a.g.s.wallet.coins = coins; a.queue.length = 0; if (a.screen !== "manor") await a.goManor(); a.drawManor(); a.refresh(); window.__spent.length = 0; }, [t, coins]);
+      await show(t.coins - 1); await soon(p, (id) => window.__game.screen === "manor" && !window.__game.going && !!document.querySelector(".mpanel .task .rws.two") && window.__game.g.nextTask().id === id, t.id, 6000); await shown(); c = await card();
+      ok(c.next === t.id && c.two && c.price.join() === `${t.stars}/${t.stars},${t.coins}` && c.icons.every(Boolean) && c.seen, `${at} [8]: ${t.id} — в карточке цена в звёздах и в монетах: ${JSON.stringify(c)}`);
+      ok(!c.can && !c.repair && c.miss.join() === "false,true", `${at} [8]: ${t.id} — звёзд хватает, монет нет: кнопки «Починить» нет, монеты помечены: ${JSON.stringify(c)}`);
+      await show(t.coins + 5); await p.waitForSelector(".repair", { timeout: 6000 * K }).catch(() => {}); c = await card();
+      ok(c.can && c.repair && c.miss.join() === "false,false", `${at} [8]: ${t.id} — монет хватает: можно чинить: ${JSON.stringify(c)}`);
+      await p.locator(".repair").click({ timeout: 4000 * K }).catch(() => {}); await p.waitForFunction((n) => window.__game.g.s.manor.done.length === n + 1, paid, { timeout: 8000 * K }).catch(() => {}); m = await wallet();
+      paidFor = await spent(); ok(m.stars === 0 && m.coins < t.coins + 5 && paidFor === `stars ${t.stars}, coins ${t.coins}` && (await state(p)).manor.done.at(-1) === t.id, `${at} [8]: ${t.id} — ушли ${t.stars} зв. и ${t.coins} монет: списано «${paidFor}», в кошельке ${JSON.stringify({ stars: m.stars, coins: m.coins })}`);
+      await p.waitForFunction(() => !window.__game.manor.playing, null, { timeout: 15000 * K }).catch(() => {}); await talkOut(p);
+      await end(p, at);
+    };
+
+    // [7]. Компьютер: заказы, поле, карточка с видом усадьбы — три колонки; берег по бокам; окно не прокручивается; мышь.
+    const desk = async (w, h, lang) => {
+      const p = await open({ w, h, lang }), at = `${w}×${h} ${lang}`;
+      await p.waitForFunction(() => { const n = document.querySelector(".n-manor .place"); return !!n && n.complete && n.naturalWidth > 0; }, null, { timeout: 8000 * K }).catch(() => {});
+      // Карточка заказа и вид усадьбы появляются плавно: колонки меряем, когда они уже видны и стоят на месте.
+      await soon(p, () => [".orders .order", ".card", ".n-manor", ".n-manor .place"].every((s) => document.querySelector(s)?.checkVisibility({ visibilityProperty: true, opacityProperty: true })), null, 4000); await still(p, ".frame");
+      const c = await S(p, async () => {
+        const a = window.__game, L = a.L, z = L.scale, f = document.querySelector(".frame").getBoundingClientRect(), vis = (n) => n.checkVisibility({ visibilityProperty: true, opacityProperty: true }), R = (v) => +v.toFixed(1), box = (s) => { const n = document.querySelector(s); if (!n) return null; const b = n.getBoundingClientRect(); return { l: R(b.left), t: R(b.top), r: R(b.right), b: R(b.bottom), w: R(b.width), seen: vis(n) }; };
+        const pic = document.querySelector(".n-manor .place"), side = async (s) => { const n = document.querySelector(".scenery " + s), b = n.getBoundingClientRect(), src = /url\("(.+?)"\)/.exec(getComputedStyle(n).backgroundImage)?.[1] ?? "", im = new Image(); im.src = src; await im.decode().catch(() => {}); return { src: src.split("/").pop(), drawn: im.naturalWidth > 0, l: R(b.left), r: R(b.right), h: R(b.height), seen: vis(n) }; };
+        return { mode: L.mode, roomy: document.body.classList.contains("desk"), frame: { l: R(f.left), t: R(f.top), r: R(f.right), b: R(f.bottom) }, board: { l: R(f.left + L.board.x * z), r: R(f.left + (L.board.x + L.board.w) * z), t: R(f.top + L.board.y * z), b: R(f.top + (L.board.y + L.board.h) * z) },
+          orders: box(".orders"), order: box(".orders .order"), bottom: box(".bottom"), card: box(".card"), manor: box(".n-manor"), pic: pic ? { ...box(".n-manor .place"), drawn: pic.complete && pic.naturalWidth > 0 } : null, left: await side(".l"), right: await side(".r"), view: { w: innerWidth, h: innerHeight } };
+      });
+      const within = (a, b) => !!a && !!b && a.l >= b.l - 1 && a.r <= b.r + 1 && a.t >= b.t - 1 && a.b <= b.b + 1;
+      ok(c.mode === "wide" && c.roomy, `${at} [7]: раскладка компьютера: ${c.mode}, просторные колонки ${c.roomy}`);
+      ok(c.orders?.seen && c.order?.seen && c.bottom?.seen && c.orders.r <= c.board.l + 1 && c.board.r <= c.bottom.l + 1 && c.orders.w >= 150 && c.bottom.w >= 150 && within(c.order, c.orders) && [c.orders, c.board, c.bottom].every((x) => x.l >= c.frame.l - 1 && x.r <= c.frame.r + 1),
+        `${at} [7]: три колонки слева направо — заказы, поле, карточка: ${JSON.stringify({ orders: c.orders, order: c.order, board: c.board, bottom: c.bottom, frame: c.frame })}`);
+      ok(c.card?.seen && c.manor?.seen && within(c.card, c.bottom) && within(c.manor, c.bottom) && c.card.b <= c.manor.t + 1 && c.pic?.drawn && c.pic.seen && within(c.pic, c.manor) && c.pic.w >= 100, `${at} [7]: в правой колонке карточка, под ней вид усадьбы с картинкой: ${JSON.stringify({ card: c.card, manor: c.manor, pic: c.pic })}`);
+      ok(/side_l/.test(c.left.src) && /side_r/.test(c.right.src) && c.left.drawn && c.right.drawn && c.left.seen && c.right.seen && c.frame.l >= 40 && c.view.w - c.frame.r >= 40 && c.left.l <= 0.5 && c.left.r >= c.frame.l - 0.5 && c.right.l <= c.frame.r + 0.5 && c.right.r >= c.view.w - 0.5 && Math.abs(c.left.h - c.view.h) < 1,
+        `${at} [7]: по бокам от игры берег, обе картины загружены и закрывают полосы: ${JSON.stringify({ left: c.left, right: c.right, frame: c.frame })}`);
+      // Курсор: на поле — «взять», при нажатии — «держу»; на каждой кнопке — указатель.
+      const nails = await S(p, () => window.__game.g.s.board.map((c, i) => (c.s === 0 && c.p?.id === "tools.1" ? i : -1)).filter((i) => i >= 0)), A = await pos(p, nails[0]);
+      const under = () => S(p, ([x, y]) => { const n = document.elementFromPoint(x, y); return { on: n?.className ?? "", cursor: n ? getComputedStyle(n).cursor : "" }; }, [A.x, A.y]);
+      const buttons = (scope = "") => S(p, (scope) => [...document.querySelectorAll(scope + " button")].filter((n) => n.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && !n.disabled && n.getAttribute("aria-disabled") !== "true" && !n.closest("[inert]") && n.getBoundingClientRect().width > 0).map((n) => ({ cls: n.className, cursor: getComputedStyle(n).cursor })), scope);
+      const wrong = (bs) => JSON.stringify(bs.filter((b) => b.cursor !== "pointer"));
+      await p.mouse.move(A.x, A.y); const over = await under(); await p.mouse.down(); const held = await under(); await p.mouse.up();
+      ok(over.on === "hit" && over.cursor === "grab" && held.cursor === "grabbing", `${at} [7]: курсор на поле — grab, при нажатии — grabbing: ${JSON.stringify({ over, held })}`);
+      let bs = await buttons(); ok(bs.length >= 4 && bs.every((b) => b.cursor === "pointer"), `${at} [7]: на кнопках поля курсор pointer (${bs.length} кнопок): ${wrong(bs)}`);
+      // Прокрутки нет: ни полосы, ни сдвига от колеса — над полем, над заказами, над берегом и над карточкой, по обеим осям.
+      const scroll = () => S(p, () => { const d = document.documentElement, f = document.querySelector(".frame").getBoundingClientRect(); return { x: scrollX, y: scrollY, dx: d.scrollLeft + document.body.scrollLeft, wide: d.scrollWidth - innerWidth, tall: d.scrollHeight - innerHeight, body: document.body.scrollWidth - innerWidth, frame: [f.left, f.top].map((v) => +v.toFixed(1)).join(), inner: [...document.querySelectorAll(".frame,.orders,.bottom,.scenery")].map((n) => n.scrollLeft + n.scrollTop).join() }; });
+      const s0 = await scroll(); await S(p, () => { window.__wheels = 0; addEventListener("wheel", () => window.__wheels++, true); });
+      ok(s0.wide <= 0 && s0.tall <= 0 && s0.body <= 0 && s0.x === 0 && s0.y === 0, `${at} [7]: горизонтальной прокрутки нет: ${JSON.stringify(s0)}`);
+      for (const [x, y] of [[(c.board.l + c.board.r) / 2, (c.board.t + c.board.b) / 2], [(c.orders.l + c.orders.r) / 2, (c.orders.t + c.orders.b) / 2], [c.frame.l / 2, h / 2], [(c.bottom.l + c.bottom.r) / 2, (c.bottom.t + c.bottom.b) / 2], [w - 4, h - 4]]) { await p.mouse.move(x, y); await p.mouse.wheel(700, 0); await p.mouse.wheel(0, 700); await p.mouse.wheel(-300, -300); await p.keyboard.down("Shift"); await p.mouse.wheel(0, 700); await p.keyboard.up("Shift"); }
+      // Колесо дошло до страницы все двадцать раз, и после последнего прошло время на саму прокрутку: она плавная и кончается не сразу.
+      const wheels = await soon(p, () => window.__wheels >= 20, null, 3000); await p.waitForTimeout(400); await frames2(p); const s1 = await scroll();
+      ok(wheels && JSON.stringify(s1) === JSON.stringify(s0), `${at} [7]: колесо мыши ничего не сдвинуло: было ${JSON.stringify(s0)}, стало ${JSON.stringify(s1)}, событий колеса ${await S(p, () => window.__wheels)} из 20`);
+      // Мышью: гвоздь на гвоздь — молоток.
+      ok(nails.length >= 2, `${at} [7]: на поле есть два гвоздя: ${nails}`);
+      await drag(p, nails[0], nails[1], 10); ok(await soon(p, () => window.__game.g.s.stats.merges === 1, null, 3000), `${at} [7]: гвоздь перетащен на гвоздь мышью — слияние`);
+      const s = await state(p); ok(!s.board[nails[0]].p && s.board[nails[1]].p?.id === "tools.2", `${at} [7]: на месте второго гвоздя молоток, первая клетка пуста: ${JSON.stringify([s.board[nails[0]].p, s.board[nails[1]].p])}`);
+      // Кнопки усадьбы и окна — тоже с указателем; прокрутки нет и там.
+      await S(p, () => { const a = window.__game; a.g.s.wallet.stars = 1; return a.goManor(); }); await p.waitForSelector(".repair", { timeout: 8000 * K });
+      // Панель усадьбы проявляется четверть секунды: в первый кадр она ещё прозрачна, и кнопок в ней проверка бы не увидела.
+      await soon(p, () => document.querySelector(".repair").checkVisibility({ visibilityProperty: true, opacityProperty: true }), null, 3000);
+      bs = await buttons(); ok(bs.some((b) => /repair/.test(b.cls)) && bs.every((b) => b.cursor === "pointer"), `${at} [7]: на кнопках усадьбы курсор pointer (${bs.length} кнопок): ${wrong(bs)}`);
+      const s2 = await scroll(); ok(s2.wide <= 0 && s2.tall <= 0 && s2.x === 0 && s2.y === 0, `${at} [7]: на экране усадьбы прокрутки тоже нет: ${JSON.stringify(s2)}`);
+      await openWin(p, "menu"); bs = await buttons(".modal:not([hidden]) .win");
+      ok(bs.length >= 2 && bs.every((b) => b.cursor === "pointer"), `${at} [7]: на кнопках окна курсор pointer (${bs.length} кнопок): ${wrong(bs)}`);
+      await shut(p); await end(p, at);
+    };
+
+    // [9]. Реклама между делами: не раньше 180 с от начала сеанса и не чаще раза в 210 с. Время подменено: страница живёт по
+    // часам, которые проверка переводит вперёд; в решающий миг они стоят, поэтому граница проверена до миллисекунды.
+    const ads = async (w, h, lang) => {
+      const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: K > 1 && w * h > 7e5 ? 1 : 2, locale: LOCALE[lang] });
+      await ctx.addInitScript(() => { const real = performance.now.bind(performance), c = (window.__clock = { real, skew: 0, hold: null }); performance.now = () => c.hold ?? real() + c.skew; });
+      const p = await open({ ctx, lang }), at = `${w}×${h} ${lang}`, MIN = BAL.ads.interstitialMinSessionSec * 1000, GAP = BAL.ads.interstitialCooldownSec * 1000; await grow(p, 5);
+      ok(MIN === 180000 && GAP === 210000, `${at} [9]: в балансе первая реклама через ${MIN / 1000} с, пауза ${GAP / 1000} с (нужно 180 и 210)`);
+      // Площадка здесь подставная: показ засчитан сразу. Спрашивает её сама игра — на естественной паузе, при выходе из магазина.
+      await S(p, () => { const a = window.__game; window.__shown = []; a.ads.platform.showInterstitial = (placement, seen) => { window.__shown.push({ placement, at: Math.round(performance.now() - a.ads.sessionStart) }); seen(); return Promise.resolve("shown"); }; });
+      /** Игрок вышел из магазина, когда сеансу age мс (не задано — сейчас). Ответ — сколько раз игра показала рекламу. */
+      const leave = (age) => S(p, async (age) => { const a = window.__game, c = window.__clock, n = window.__shown.length; a.queue.length = 0; if (a.win.isOpen) a.win.close(); a.open("shop"); const kind = a.win.kind;
+        // Часы переводятся только вперёд и дальше стоят, пока проверка их не отпустит: между шагами плана не проходит ни миллисекунды.
+        if (age !== null) { const T = a.ads.sessionStart + age; if (T < performance.now()) return { shown: -1, kind, late: Math.round(performance.now() - a.ads.sessionStart) }; c.hold = T; }
+        a.win.close(); await new Promise((r) => setTimeout(r, 0)); return { shown: window.__shown.length - n, kind, busy: a.ads.busy }; }, age ?? null);
+      const release = () => S(p, () => { const c = window.__clock; if (c.hold !== null) { c.skew = c.hold - c.real(); c.hold = null; } });
+      const plan = [[null, 0, "в начале сеанса"], [MIN - 1, 0, "за миллисекунду до 180 с"], [MIN, 1, "ровно в 180 с"], [MIN + 1, 0, "сразу после показа"], [MIN + GAP - 1, 0, "за миллисекунду до конца паузы 210 с"], [MIN + GAP, 1, "через 210 с после показа"], [MIN + GAP + 1000, 0, "через секунду после второго показа"]];
+      for (const [age, want, when] of plan) { const r = await leave(age); ok(r.kind === "shop" && r.shown === want && !r.busy, `${at} [9]: выход из магазина ${when} — ${want ? "реклама показана" : "рекламы нет"}: ${JSON.stringify(r)}`); }
+      await release(); const seen = await S(p, () => ({ list: window.__shown, count: window.__game.g.s.stats.interstitials }));
+      ok(seen.list.length === 2 && seen.count === 2 && seen.list.every((x) => x.placement === "shop_exit") && seen.list[0].at === MIN && seen.list[1].at - seen.list[0].at === GAP, `${at} [9]: за всё время два показа, между ними ровно пауза: ${JSON.stringify(seen)}`);
+      // То же нажатием игрока: пауза прошла, он закрывает магазин крестиком.
+      await S(p, (ms) => { window.__clock.skew += ms; }, GAP + 1000); await openWin(p, "shop"); await p.locator(".win .x").click();
+      ok(await soon(p, () => window.__shown.length === 3 && !window.__game.win.isOpen, null, 3000), `${at} [9]: пауза прошла, магазин закрыт крестиком — реклама показана: ${await S(p, () => JSON.stringify(window.__shown))}`);
+      // Куплено «без рекламы»: её нет, сколько бы ни прошло.
+      await S(p, (ms) => { window.__clock.skew += ms; window.__game.g.s.purchases.noAds = true; }, GAP * 3); const off = await leave(null);
+      ok(off.shown === 0, `${at} [9]: куплено «без рекламы» — рекламы между делами нет: ${JSON.stringify(off)}`);
+      await end(p, at);
+    };
+
+    // [4] на собранной игре. Сервер разработки включает ролик-пример сам, а в готовой сборке его включает только ?demo=1:
+    // эту ветку видно лишь там. С ?demo=1 ролик есть и в карточке ящика, и в окне; без параметра и с ?demo=0 его нет нигде.
+    const demo = async (w, h, lang) => {
+      const { build, preview } = await import("vite"), out = `node_modules/.vite-e2e-dist-${process.pid}`, at = `${w}×${h} ${lang}, сборка`, U = UI(lang);
+      // Сервер разработки, поднятый этой же проверкой, оставил NODE_ENV=development, и сборка вышла бы сборкой для разработки.
+      const env = process.env.NODE_ENV; process.env.NODE_ENV = "production";
+      try { await build({ mode: "production", logLevel: "error", build: { outDir: out, emptyOutDir: true } }); } finally { if (env === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = env; }
+      const site = await preview({ logLevel: "error", build: { outDir: out }, preview: { port: 6100 + Math.floor(Math.random() * 400), host: "127.0.0.1" } });
+      try {
+        for (const [params, want] of [["&demo=1", true], ["", false], ["&demo=0", false]]) {
+          const p = await open({ w, h, lang, params, url: site.resolvedUrls.local[0] }), tag = `${at} ${params ? "с ?" + params.slice(1) : "без параметра"}`; await grow(p, 6);
+          let box = await lay(p, { order: true, told: true }); await tap(p, box); await soon(p, (i) => !!window.__game.g.cell(i).p.readyAt, box, 2500); await p.waitForSelector(".card .mini.gem", { timeout: 4000 * K }).catch(() => {});
+          const card = await S(p, () => ({ free: !!document.querySelector(".card .mini.free"), gem: !!document.querySelector(".card .mini.gem"), ads: window.__game.ads.available, dev: !!document.querySelector("script[src*='@vite/client']") }));
+          ok(!card.dev && card.gem && card.free === want && card.ads === want, `${tag} [4]: на отдыхающем ящике кнопка ролика ${want ? "есть" : "не показана"}: ${JSON.stringify(card)}`);
+          box = await lay(p, { asleep: true, told: true }); await tap(p, box);
+          const opened = await p.waitForSelector(".modal:not([hidden]) .win.w-rest", { timeout: 6000 * K }).then(() => true, () => false), win = await S(p, () => ({ ad: !!document.querySelector(".w-rest .btn.ad"), gem: !!document.querySelector(".w-rest .btn.gem"), title: document.querySelector(".w-rest h2")?.textContent ?? "" }));
+          ok(opened && plain(win.title) === plain(U["rest.title"]) && win.gem && win.ad === want, `${tag} [4]: ходов нет — окно «${U["rest.title"]}», ускорение за ролик ${want ? "есть" : "не показано"}: ${JSON.stringify(win)}`);
+          await shut(p);
+          if (want) {
+            box = await lay(p, { order: true, told: true }); await tap(p, box); await p.waitForSelector(".card .mini.free", { timeout: 4000 * K }).catch(() => {}); await p.waitForTimeout(560);
+            await p.locator(".card .mini.free").click({ timeout: 4000 * K }).catch(() => {});
+            ok(await soon(p, (i) => { const x = window.__game.g.cell(i).p; return x.charges > 0 && !x.readyAt; }, box, 9000), `${tag} [4]: ролик досмотрен — ящик наполнен`);
+          }
+          await end(p, tag);
+        }
+      } finally { await site.close(); rmSync(out, { recursive: true, force: true }); }
+    };
+
+    // Части «guard:k/n» берут каждую n-ю строку списка, поэтому в каждой оказываются разные пункты и разные экраны.
+    const jobs = [...every.map((x) => [ruin, x]), ...every.map((x) => [rest, x]), ...once.map((x) => [ftue, x]), ...once.map((x) => [cost, x]), ...every.filter(([w]) => w >= 1280).map((x) => [desk, x]), ...[[390, 844, "ru"], [1280, 800, "en"]].map((x) => [ads, x]), [demo, [390, 844, "ru"]]];
+    // GUARD=rest — только один пункт: так ищут, что сломалось, не дожидаясь остальных. Имя с опечаткой — ошибка, а не «всё прошло».
+    const only = (process.env.GUARD ?? "").split(",").filter(Boolean), known = new Set(jobs.map(([run]) => run.name)), wrong = only.filter((n) => !known.has(n));
+    if (wrong.length) { fails++; console.error(`  ✗ GUARD: нет такого пункта: ${wrong.join(", ")}. Есть: ${[...known].join(" ")}`); return; }
+    const mine = part("guard", jobs.filter(([run]) => !only.length || only.includes(run.name)));
+    if (!mine.length) { fails++; console.error("  ✗ в этой части guard нет ни одной проверки: частей больше, чем заданий"); }
+    for (const [run, [w, h, lang]] of mine) {
+      const n = checks, t = Date.now();
+      try { await run(w, h, lang); } catch (e) { fails++; console.error(`  ✗ ${w}×${h} ${lang}, ${run.name}: проверка упала: ${String(e).split("\n").slice(0, 8).join(" ")}`); }
+      console.log(`  ${run.name} ${w}×${h} ${lang}: ${checks - n} проверок, ${((Date.now() - t) / 1000).toFixed(0)} с`);
+    }
+  },
 };
 // Имя с опечаткой — ошибка, а не «все 0 проверок прошли»: иначе неверное имя в matrix или в all.mjs осталось бы зелёным.
 for (const [n, [k, of]] of PART) if (!(Number.isInteger(k) && Number.isInteger(of) && k >= 1 && k <= of)) { fails++; console.error(`✗ нет такой части: ${n}:${k}/${of}`); }
 const unknown = want.filter((n) => !Object.hasOwn(tests, n)); if (unknown.length) { fails++; console.error("✗ нет сценария: " + unknown.join(", ") + ". Есть: " + Object.keys(tests).join(" ")); }
 for (const [n, f] of Object.entries(tests)) {
   if (want.length && !want.includes(n)) continue;
-  const c = checks, t = Date.now(); console.log(n); try { await f(); } catch (e) { fails++; console.error("  ✗ сценарий упал: " + String(e).split("\n").slice(0, 3).join(" ")); } console.log(`  ${checks - c} проверок, ${((Date.now() - t) / 1000).toFixed(0)} с`);
+  const c = checks, t = Date.now(); console.log(n); try { await f(); } catch (e) { fails++; console.error("  ✗ сценарий упал: " + String(e).split("\n").slice(0, 14).join(" ")); } console.log(`  ${checks - c} проверок, ${((Date.now() - t) / 1000).toFixed(0)} с`);
 }
 for (const n of PART.keys()) if (Object.hasOwn(tests, n) && !divided.has(n)) { fails++; console.error(`✗ сценарий ${n} на части не делится`); }
 await browser.close(); await server.close(); rmSync(`node_modules/.vite-e2e-${process.pid}`, { recursive: true, force: true });

@@ -1,7 +1,12 @@
 import { defineConfig, loadEnv } from "vite";
 import { readFileSync } from "node:fs";
+import { damageArt as listDamageArt } from "./tools/damage-art.mjs";
 
 const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
+// Слои поломок от художника: положили файл в папку — сборка его увидела, и игра берёт его вместо рисунка из кода.
+// Папка и имя файла заданы в src/config/zone-damage.json, формат — в docs/ruins-assets.md.
+const damage = JSON.parse(readFileSync(new URL("./src/config/zone-damage.json", import.meta.url), "utf8"));
+const damageArt = listDamageArt(new URL(`./public/assets/${damage.dir}/`, import.meta.url));
 
 // Одна сборка под все площадки: площадка выбирается параметром --mode
 // (standalone по умолчанию, yandex, crazygames, poki, vk, gamedistribution). Пути только относительные:
@@ -9,6 +14,7 @@ const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), 
 export default defineConfig(({ mode }) => {
   const platform = ["yandex", "crazygames", "poki", "vk", "gamedistribution"].includes(mode) ? mode : "standalone";
   const env = loadEnv(mode, process.cwd(), "VITE_");
+  const cgBasic = platform === "crazygames" && (process.env.CG_BASIC === "1" || process.argv.includes("--basic"));
   return {
     base: "./",
     plugins: [
@@ -25,6 +31,8 @@ export default defineConfig(({ mode }) => {
     define: {
       __PLATFORM__: JSON.stringify(platform),
       __VERSION__: JSON.stringify(pkg.version),
+      __CG_BASIC__: JSON.stringify(cgBasic),
+      __DAMAGE_ART__: JSON.stringify(damageArt),
     },
     build: {
       target: "es2020",

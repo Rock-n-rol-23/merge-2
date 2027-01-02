@@ -643,7 +643,8 @@ export class BoardView {
 
   // ───────── подсказки ─────────
 
-  showHint(pair: [number, number]) {
+  /** Пара для слияния качается и тянется друг к другу; один предмет (ящик с зарядами) качается на месте. */
+  showHint(pair: number[]) {
     if (this.hintPair.length || this.drag) return;
     const vs = pair.map((i) => this.views.get(this.g.cell(i)?.p?.uid ?? -1)).filter((v): v is PieceView => !!v);
     this.hintPair = vs;

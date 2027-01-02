@@ -221,6 +221,39 @@ export interface SaveData {
 }
 
 /** События логики для слоя отображения и аналитики. */
+/** Чем заняться, пока ящик отдыхает (Game.restMoves). */
+export interface RestMoves {
+  /** Заказы, которые можно сдать сейчас. */
+  orders: number;
+  /** Пары, которые игра советует соединить, и все пары, какие вообще можно соединить. */
+  pairs: number; loose: number;
+  /** Клетки других ящиков, которыми можно воспользоваться прямо сейчас: остались заряды и нажатие сработает (tap). */
+  gens: number[];
+  /** Сколько других ящиков с зарядами всего: и тех, на которые сейчас не нажать. Для аналитики. */
+  charged: number;
+  /** Нажатие на наполненный ящик сейчас сработало бы: есть энергия и свободная клетка. Иначе игра ответит отказом. */
+  tap: boolean;
+  /** Хватает звёзд на ремонт (после финала — огоньков на гостей). */
+  repair: boolean;
+  /** Ждут подарки: коробка дня в магазине, день календаря, находки в коллекции. */
+  box: boolean; calendar: boolean; book: boolean;
+  /** Прочие дела на поле: сундук, сбор, подарок в очереди, пара к лежащему в хранилище. */
+  other: boolean;
+}
+export interface RestAdvice {
+  kind: "order" | "pair" | "gen" | "manor" | "shop" | "calendar" | "none";
+  /** Клетка ящика с зарядами, когда kind = gen; иначе −1. */
+  index: number;
+  /** Делать нечего: ни заказа, ни пары, ни другого ящика, ни ремонта, ни прочих дел на поле. */
+  idle: boolean;
+  /**
+   * Делать нечего, и дело только в ящиках: наполнится ближайший — можно играть. Тогда уместно окно «Генераторы отдыхают».
+   * Когда нет энергии или поле полно, ускорение ящика хода не даст, и окно его не предлагает.
+   */
+  stuck: boolean;
+  moves: RestMoves;
+}
+
 export type GameEvent =
   | { t: "spawn"; from: number; to: number; piece: Piece }
   | { t: "merge"; from: number; to: number; piece: Piece; combo: number; top: boolean; isNew: boolean }
@@ -233,7 +266,8 @@ export type GameEvent =
   | { t: "ask"; what: "sell"; index: number }
   | { t: "place"; index: number; piece: Piece; how: "undo" | "storage" | "pending" | "chest" | "bubble" | "pop" }
   | { t: "bubble"; index: number; piece: Piece }
-  | { t: "gen"; index: number; piece: Piece; state: "empty" | "ready" | "noEnergy" | "full" }
+  /** drained — ящик опустел этим самым нажатием; без него «empty» значит нажатие по уже пустому. */
+  | { t: "gen"; index: number; piece: Piece; state: "empty" | "ready" | "noEnergy" | "full"; drained?: true }
   | { t: "wallet"; cur: Currency; delta: number; reason: string; at?: number }
   | { t: "orders" }
   | { t: "order"; order: Order; cells: number[] }
